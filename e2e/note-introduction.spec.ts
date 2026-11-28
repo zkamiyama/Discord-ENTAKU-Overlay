@@ -3,22 +3,30 @@ import {readFileSync} from 'node:fs';
 import type {APIRequestContext} from '@playwright/test';
 import type {IntroducedNote,NoteIntroductionState} from '../src/contracts/note-introduction.ts';
 import type {NoteIntroductionOverlay} from '../src/web/overlay/note-introduction.ts';
+import type {StudioClient} from '../src/web/shared/client.ts';
 import {expect,test,type Page} from './fixtures.ts';
 test.use({chatFixture:true,noteIntroductionFixture:true});
 const control='http://127.0.0.1:31342/';
 const post=(request:APIRequestContext,id:string,note:string)=>request.post('http://127.0.0.1:31340/',{data:{cmd:'DISPATCH',evt:'MESSAGE_CREATE',data:{channel_id:'200',message:{id,author:{id:'42',username:'紹介する人'},content:`https://otomad.site/notes/${note}`,timestamp:new Date().toISOString()}}}});
 const note=(id:number,text:string):IntroducedNote=>({presentationId:id,id:'note'+id,url:'https://otomad.site/notes/note'+id,instanceUrl:'https://otomad.site',userId:'author',username:'creator',authorName:'映像実験室',userHost:null,text,createdAt:'2026-11-28T00:00:00.000Z',attachmentCount:2,sourceMessageId:String(id),sourceChannelId:'200',introducedBy:'紹介する人'});
 const state=(id:number,text:string):NoteIntroductionState=>({revision:id,status:'showing',card:note(id,text),pendingUrl:null,errorCode:null,retryAt:null});
-type Probe={introductionOverlay:NoteIntroductionOverlay};
-let probe='';
+type Probe={introductionOverlay:NoteIntroductionOverlay;introductionClient?:StudioClient};
+let probe='',clientProbe='';
 test.beforeAll(()=>{
  execFileSync('bun',['build','src/web/overlay/note-introduction.ts','--target=browser','--format=esm','--outfile=.work/note-introduction-probe.js']);
  probe=readFileSync('.work/note-introduction-probe.js','utf8');
+ execFileSync('bun',['build','src/web/shared/client.ts','--target=browser','--format=esm','--outfile=.work/note-introduction-client-probe.js']);
+ clientProbe=readFileSync('.work/note-introduction-client-probe.js','utf8');
 });
-async function openProbe(page:Page):Promise<void>{
- await page.route('**/note-introduction-layout-probe',route=>route.fulfill({contentType:'text/html',body:'<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/static/overlay.css"></head><body><section id="note-introduction-layer"></section><script type="module">import {NoteIntroductionOverlay} from "/static/note-introduction-probe.js";window.introductionOverlay=new NoteIntroductionOverlay(document.querySelector("#note-introduction-layer"));</script></body></html>'}));
+async function openProbe(page:Page,live=false):Promise<void>{
+ // Use the real client and DOM renderer for transport tests. Continuous
+ // SwiftShader rendering belongs to the separate camera/split integration.
+ const connect=live?'import {StudioClient} from "/static/note-introduction-client-probe.js";const client=window.introductionClient=new StudioClient();client.onNoteIntroduction=state=>window.introductionOverlay.update(state);client.watchNoteIntroduction();client.connect();':'';
+ await page.route('**/note-introduction-layout-probe',route=>route.fulfill({contentType:'text/html',body:`<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/static/overlay.css"></head><body><section id="note-introduction-layer"></section><script type="module">import {NoteIntroductionOverlay} from "/static/note-introduction-probe.js";window.introductionOverlay=new NoteIntroductionOverlay(document.querySelector("#note-introduction-layer"));${connect}</script></body></html>`}));
  await page.route('**/static/note-introduction-probe.js',route=>route.fulfill({contentType:'text/javascript',body:probe}));
+ await page.route('**/static/note-introduction-client-probe.js',route=>route.fulfill({contentType:'text/javascript',body:clientProbe}));
  await page.goto('/note-introduction-layout-probe');await page.waitForFunction(()=>!!(window as unknown as Probe).introductionOverlay);
+ if(live)await page.waitForFunction(()=>(window as unknown as Probe).introductionClient?.connected);
 }
 async function show(page:Page,id:number,text:string):Promise<void>{
  await page.evaluate(value=>(window as unknown as Probe).introductionOverlay.update(value),state(id,text));
@@ -34,7 +42,7 @@ async function dimensions(page:Page){
  });
 }
 
-test('a VC note stays in one viewport card across cameras and split, without fetching media, and Dock can dismiss it',async({page,context,request})=>{
+test('a VC note stays in one viewport card across cameras and split without fetching media',async({page,context,request})=>{
  test.setTimeout(90000);const errors:string[]=[],external:string[]=[];
  page.on('pageerror',error=>errors.push(error.message));await page.goto('/dock');await expect(page.locator('#vc-chat-status')).toContainText('受信中');
  const overlay=await context.newPage();overlay.on('pageerror',error=>errors.push(error.message));
@@ -48,13 +56,26 @@ test('a VC note stays in one viewport card across cameras and split, without fet
  await expect(article.locator('.note-introduction-source')).toContainText('otomad.site');await expect(article.locator('.note-introduction-introducer')).toHaveText('紹介する人');
  await expect(article.locator('.note-introduction-attachments')).toHaveText('添付 2件');await expect(article.locator('img,video,iframe')).toHaveCount(0);
  const wide=await dimensions(overlay);expect(wide.width).toBeCloseTo(1280*.8,1);expect(wide.height).toBeLessThan(720*.4);
- await overlay.screenshot({path:'.work/note-introduction-overlay.png',omitBackground:true});
  const people=page.locator('.person');for(const index of [1,2])await people.nth(index).getByRole('button',{name:'発話 ON',exact:true}).click();
  await expect(overlay.locator('#scene')).toHaveAttribute('data-split-count','2',{timeout:20000});
  const split=await dimensions(overlay);expect(split.x).toBeCloseTo(wide.x,2);expect(split.y).toBeCloseTo(wide.y,2);expect(split.width).toBeCloseTo(wide.width,2);expect(split.fitCount).toBe(wide.fitCount);
  await overlay.screenshot({path:'.work/note-introduction-split.png',omitBackground:true});
  await people.nth(0).getByRole('button',{name:'この人を撮る',exact:true}).click();await expect(overlay.locator('#scene')).toHaveAttribute('data-split-count','1');
  const single=await dimensions(overlay);expect(single.x).toBeCloseTo(wide.x,2);expect(single.y).toBeCloseTo(wide.y,2);expect(single.fitCount).toBe(wide.fitCount);
+ expect(await overlay.evaluate(()=>getComputedStyle(document.body).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+ expect(external).toEqual([]);expect(errors).toEqual([]);
+});
+
+test('live VC cards reconnect, obey Dock dismissal, reject late responses and clear on Discord disconnect',async({page,context,request})=>{
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/dock');await expect(page.locator('#vc-chat-status')).toContainText('受信中');
+ const overlay=await context.newPage();overlay.on('pageerror',error=>errors.push(error.message));await openProbe(overlay,true);
+ await request.post(control,{data:{action:'seed',id:'first',text:'最初に紹介したノート'}});await post(request,'1','first');
+ const article=overlay.locator('#note-introduction');await expect(article).toHaveAttribute('data-phase','shown');
+ await expect(overlay.locator('#note-introduction-text')).toHaveText('最初に紹介したノート');
+ await overlay.evaluate(()=>(window as unknown as Probe).introductionClient!.disconnect());await expect(article).toBeHidden();
+ await overlay.evaluate(()=>(window as unknown as Probe).introductionClient!.connect());
+ await expect(article).toHaveAttribute('data-note-id','first');await expect(article).toHaveAttribute('data-phase','shown');
  await page.locator('#note-introduction-dismiss').click();await expect(article).toBeHidden();await expect(page.locator('#note-introduction-current')).toBeHidden();
  // The fixture ignores abort: an obsolete HTTP response must never return on air.
  await request.post(control,{data:{action:'seed',id:'late',text:'古い応答',delayMs:2200}});await post(request,'2','late');
@@ -63,8 +84,7 @@ test('a VC note stays in one viewport card across cameras and split, without fet
  await expect(article).toHaveAttribute('data-note-id','latest');await expect(article).toHaveAttribute('data-phase','shown');
  await overlay.waitForTimeout(2300);await expect(overlay.locator('#note-introduction-text')).toHaveText('最後に紹介したノート');
  await request.post('http://127.0.0.1:31340/',{data:{action:'disconnect'}});await expect(article).toBeHidden();
- expect(await overlay.evaluate(()=>getComputedStyle(document.body).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
- expect(external).toEqual([]);expect(errors).toEqual([]);
+ expect(errors).toEqual([]);
 });
 
 test('intrinsic short cards and complete long text fit the same 80vw and 50vh bounds after resizing',async({page})=>{
@@ -102,4 +122,21 @@ test('replacement animations and cancelled fitting only reveal the newest card',
  await expect(page.locator('#note-introduction')).toBeHidden();await expect(page.locator('#note-introduction-text')).toBeEmpty();
  await page.evaluate(()=>(window as unknown as Probe).introductionOverlay.dispose());await expect(page.locator('#note-introduction')).toHaveCount(0);
  expect(errors).toEqual([]);
+});
+
+test('a completed old fit cannot reveal its replacement while the new text is still being measured',async({page})=>{
+ await openProbe(page);
+ const preparing=await page.evaluate(async([short,long])=>{
+  const overlay=(window as unknown as Probe).introductionOverlay,raf=window.requestAnimationFrame,cancel=window.cancelAnimationFrame;
+  // Keep the new cooperative fit pending while the old synchronous fit's
+  // promise settles. No animation or stale fit may reveal the unfinished card.
+  window.requestAnimationFrame=()=>123456789;window.cancelAnimationFrame=()=>{};
+  try{
+   overlay.update(short!);overlay.update(long!);await Promise.resolve();await Promise.resolve();
+   const host=document.querySelector<HTMLElement>('#note-introduction')!;
+   return {phase:host.dataset.phase,visibility:getComputedStyle(host).visibility,note:host.dataset.noteId};
+  }finally{overlay.update(null);window.requestAnimationFrame=raf;window.cancelAnimationFrame=cancel;}
+ },[state(201,'最初の短文'),state(202,'次の長文です。'.repeat(1500))]);
+ expect(preparing).toEqual({phase:'preparing',visibility:'hidden',note:'note202'});
+ await show(page,203,'計測を取り消した後のノート');
 });

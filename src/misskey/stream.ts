@@ -8,7 +8,8 @@ const RECOVERY_LIMIT = 100;
 const RECOVERY_REQUESTS = 3;
 const RECOVERY_COOLDOWN_MS = 15_000;
 const RECOVERY_LOOKBACK_MS = 120_000;
-const MAX_RETRY_AFTER_MS = 3_600_000;
+const MAX_RECOVERY_WAIT_SLICE_MS = 3_600_000;
+const MAX_RETRY_AT = 8_640_000_000_000_000;
 
 /** The transport owns sockets, timers and HTTP requests; the feed owns note policy. */
 export interface MisskeyStreamFeed {
@@ -82,7 +83,7 @@ function cursorNote(value: unknown, now: number): value is CursorNote {
   const at = Date.parse(value.createdAt);
   return Number.isFinite(at) && at >= 0 && at <= now + 60_000 && object(value.user) && noteId(value.user.id) &&
     (value.text === null || typeof value.text === 'string') &&
-    ['public', 'home', 'followers', 'specified'].includes(String(value.visibility));
+    typeof value.visibility === 'string' && ['public', 'home', 'followers', 'specified'].includes(value.visibility);
 }
 function frameText(data: unknown): string | null {
   if (typeof data === 'string') {
@@ -97,12 +98,12 @@ function frameText(data: unknown): string | null {
 }
 function retryAfter(response: Response, now: number): number {
   const header = response.headers.get('retry-after');
-  let delay = 60_000;
+  let retryAt = now + 60_000;
   if (header) {
-    const parsed = /^\d+(?:\.\d+)?$/.test(header.trim()) ? Number(header) * 1000 : Date.parse(header) - now;
-    if (Number.isFinite(parsed)) delay = parsed;
+    const parsed = /^\d+(?:\.\d+)?$/.test(header.trim()) ? now + Number(header) * 1000 : Date.parse(header);
+    if (!Number.isNaN(parsed)) retryAt = parsed;
   }
-  return now + Math.max(1000, Math.min(MAX_RETRY_AFTER_MS, delay));
+  return Math.min(MAX_RETRY_AT, Math.max(now + 1000, Math.ceil(retryAt)));
 }
 async function boundedJson(response: Response, signal: AbortSignal): Promise<unknown> {
   const length = Number(response.headers.get('content-length'));
@@ -217,6 +218,15 @@ export class MisskeyStream {
     handle = this.deps.setTimeout(() => { this.timers.delete(handle); if (this.current(epoch)) callback(); }, Math.max(0, delay));
     this.timers.add(handle);
     return handle;
+  }
+  private scheduleRecovery(recovery: Recovery, retryAt: number): void {
+    if (!this.current(recovery.epoch)) return;
+    // Preserve the server's deadline without overflowing the runtime timer.
+    const delay = Math.min(MAX_RECOVERY_WAIT_SLICE_MS, Math.max(0, retryAt - this.deps.now()));
+    this.schedule(recovery.epoch, delay, () => {
+      if (this.deps.now() < retryAt) this.scheduleRecovery(recovery, retryAt);
+      else void this.recoverPage(recovery);
+    });
   }
   private cancel(handle: unknown): void {
     if (handle === null) return;
@@ -336,9 +346,9 @@ export class MisskeyStream {
       this.reconcileCaptures();
       this.heartbeat(epoch);
       const recovery: Recovery = { epoch, cursor: this.checkpoint, cursorCreatedAt: this.checkpointCreatedAt, sinceDate: this.recoverySinceDate, attempts: 0 };
-      const wait = Math.max(this.lastSearchAt + RECOVERY_COOLDOWN_MS, this.retryAfterUntil) - now;
-      if (wait > 0) this.feed.setConnection('live', null, now + wait);
-      this.schedule(epoch, wait, () => { void this.recoverPage(recovery); });
+      const retryAt = Math.max(this.lastSearchAt + RECOVERY_COOLDOWN_MS, this.retryAfterUntil);
+      if (retryAt > now) this.feed.setConnection('live', null, retryAt);
+      this.scheduleRecovery(recovery, retryAt);
       return;
     }
     if (!this.acknowledged) return;
@@ -464,7 +474,7 @@ export class MisskeyStream {
       if (failure.retryable && recovery.attempts < RECOVERY_REQUESTS) {
         const retryAt = Math.max(this.lastSearchAt + RECOVERY_COOLDOWN_MS * 2 ** (recovery.attempts - 1), this.retryAfterUntil);
         this.feed.setConnection('live', failure.code, retryAt);
-        this.schedule(recovery.epoch, retryAt - this.deps.now(), () => { void this.recoverPage(recovery); });
+        this.scheduleRecovery(recovery, retryAt);
       } else this.feed.setConnection('live', failure.code);
     }
   }

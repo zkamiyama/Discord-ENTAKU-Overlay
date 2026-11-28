@@ -111,3 +111,14 @@ test('partial unretained content edits emit only invalidation and prevent stale 
  const count=changes.length;f.send('MESSAGE_UPDATE',{id:'5',edited_timestamp:new Date().toISOString()});f.send('MESSAGE_UPDATE',{id:'3',content:'wrong channel'},'201');
  expect(changes).toHaveLength(count);f.feed.disconnect();
 });
+
+test('stale history cannot restore deleted or blocked messages after the touched history is evicted',async()=>{
+ for(const blocked of [false,true]){
+  const f=setup();await f.feed.start(f.rpc,selected);f.send('MESSAGE_CREATE',message('1'));
+  f.send(blocked?'MESSAGE_UPDATE':'MESSAGE_DELETE',{id:'1',...(blocked?{blocked:true}:{})});
+  for(let i=2;i<=1003;i++)f.send('MESSAGE_UPDATE',{id:String(i),content:'unretained edit'});
+  expect(f.feed.snapshot().messages).toEqual([]);
+  f.feed.mergeHistory({...selected,messages:[message('1','stale deleted text')]});
+  expect(f.feed.snapshot().messages).toEqual([]);f.feed.disconnect();
+ }
+});

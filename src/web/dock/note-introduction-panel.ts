@@ -31,12 +31,16 @@ export class NoteIntroductionPanel {
   private current:Settings|null=null;
   private state:NoteIntroductionState|null=null;
   private loading=false;private busy=false;private dismissing=false;
+  private refreshPending=false;
   private request=0;private dismissRequest=0;private stopped=false;
   private downloadUrl?:string;
   constructor(private readonly client:StudioClient){
     client.onNoteIntroduction=state=>{
+      // Configuration changes reset the feed, including when another Dock
+      // saves them. Coalesce refreshes without invalidating an active import.
+      if(state&&state.revision!==this.state?.revision&&(state.status==='idle'||state.status==='disabled'))this.refreshPending=true;
       this.state=state;this.render();
-      if(state&&!this.current)void this.load();
+      if(state&&(!this.current||this.refreshPending))void this.load();
     };
     client.watchNoteIntroduction();
     get('import').onclick=()=>this.file.click();
@@ -49,12 +53,12 @@ export class NoteIntroductionPanel {
   }
   connectionChanged():void {
     if(!this.client.connected){
-      this.request++;this.dismissRequest++;this.loading=false;this.busy=false;this.dismissing=false;this.current=null;this.renderSettings();
+      this.request++;this.dismissRequest++;this.loading=false;this.busy=false;this.dismissing=false;this.refreshPending=false;this.current=null;this.renderSettings();
     }else if(!this.current)void this.load();
     this.controls();
   }
   reloadSettings():void {
-    this.request++;this.loading=false;this.busy=false;this.current=null;this.renderSettings();this.controls();void this.load();
+    this.request++;this.loading=false;this.busy=false;this.refreshPending=false;this.current=null;this.renderSettings();this.controls();void this.load();
   }
   private active(request:number):boolean{return !this.stopped&&request===this.request;}
   private feedback(message:string,error=false):void {
@@ -103,10 +107,10 @@ export class NoteIntroductionPanel {
   }
   private async load():Promise<void> {
     if(this.stopped||this.loading||this.busy||!this.client.connected)return;
-    this.loading=true;const request=++this.request;this.controls();
+    this.loading=true;this.refreshPending=false;const request=++this.request;this.controls();
     try{const value=await this.client.noteIntroductionSettings();if(this.active(request)){this.current=value;this.renderSettings();}}
     catch(error){if(this.active(request))this.report(error);}
-    finally{if(this.active(request)){this.loading=false;this.controls();}}
+    finally{if(this.active(request)){this.loading=false;this.controls();if(this.refreshPending)void this.load();}}
   }
   private async import(file:File):Promise<void> {
     if(this.busy||this.loading||!this.current||!this.client.connected)return;
@@ -134,7 +138,7 @@ export class NoteIntroductionPanel {
         try{const latest=await this.client.noteIntroductionSettings();if(this.active(request)){this.current=latest;this.renderSettings();}}catch{/* Keep the original conflict visible. */}
       }
       if(this.active(request))this.report(error);
-    }finally{if(this.active(request)){this.busy=false;this.controls();}}
+    }finally{if(this.active(request)){this.busy=false;this.controls();if(this.refreshPending)void this.load();}}
   }
   private revokeDownload():void {if(this.downloadUrl){URL.revokeObjectURL(this.downloadUrl);this.downloadUrl=undefined;}}
   private async export():Promise<void> {
@@ -148,7 +152,7 @@ export class NoteIntroductionPanel {
       setTimeout(()=>{if(this.downloadUrl===url)this.revokeDownload();},1000);
       this.feedback('設定JSONを書き出しました。');
     }catch(error){if(this.active(request))this.report(error);}
-    finally{if(this.active(request)){this.busy=false;this.controls();}}
+    finally{if(this.active(request)){this.busy=false;this.controls();if(this.refreshPending)void this.load();}}
   }
   private async dismiss():Promise<void> {
     if(this.dismissing||!this.client.connected||!this.state||!(this.state.card||this.state.pendingUrl))return;

@@ -69,3 +69,33 @@ test('Dock JSON configuration changes allowed origins, survives reload and expor
  }
  expect(errors).toEqual([]);
 });
+
+test('an open Dock follows introduction settings changed in another Dock',async({page,context})=>{
+ await page.goto('/dock');await expect(page.locator('#transport')).toHaveText('接続済み');
+ await page.locator('#note-introduction-settings > summary').click();
+ await expect(page.locator('#note-introduction-instances li')).toHaveText(['https://otomad.site']);
+ const second=await context.newPage();await second.goto('/dock');await expect(second.locator('#transport')).toHaveText('接続済み');
+ await second.locator('#note-introduction-settings > summary').click();await expect(second.locator('#note-introduction-import')).toBeEnabled();
+ const settings:NoteIntroductionSettings={schemaVersion:1,enabled:true,instances:['https://shared.example.org'],includeHome:true};
+ await importJson(second,JSON.stringify(settings));await expect(second.locator('#note-introduction-feedback')).toContainText('設定を読み込み、保存しました');
+ await expect(page.locator('#note-introduction-instances li')).toHaveText(settings.instances);
+ await expect(page.locator('#note-introduction-scope')).toHaveText('パブリック・ホーム');
+
+ // A second update must survive while the first refresh is still in flight.
+ // Hold an actual old response so its later arrival cannot leave stale values.
+ let held=false,release=()=>{};const pending=new Promise<void>(resolve=>{release=resolve;});
+ await page.route('**/api/note-introduction/settings',async route=>{
+  const response=await route.fetch();if(!held){held=true;await pending;}await route.fulfill({response});
+ });
+ try{
+  const middle={...settings,instances:['https://middle.example.org']};
+  await importJson(second,JSON.stringify(middle));await expect(second.locator('#note-introduction-instances li')).toHaveText(middle.instances);
+  await expect.poll(()=>held).toBe(true);
+  const latest={...settings,instances:['https://latest.example.org'],includeHome:false};
+  await importJson(second,JSON.stringify(latest));await expect(second.locator('#note-introduction-instances li')).toHaveText(latest.instances);
+  release();
+  await expect(page.locator('#note-introduction-instances li')).toHaveText(latest.instances);
+  await expect(page.locator('#note-introduction-scope')).toHaveText('パブリックのみ');
+  await expect(page.locator('#note-introduction-import')).toBeEnabled();
+ }finally{release();}
+});

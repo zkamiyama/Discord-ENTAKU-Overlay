@@ -210,6 +210,18 @@ test('timestamps more than sixty seconds in the future cannot advance the checkp
   f.stream.stop();
 });
 
+test('malformed visibility cannot throw in the live listener or advance the recovery cursor', async () => {
+  const f = setup(); f.stream.start(); const socket = await f.connect();
+  const receive = socket.historical.get('message')![0]!;
+  for (const visibility of [{ toString: null }, ['public'], null, true]) {
+    const data = JSON.stringify({ type: 'channel', body: { id: 'entaku-hashtag', type: 'note', body: note(900, { visibility }) } });
+    expect(() => receive(new MessageEvent('message', { data }))).not.toThrow();
+  }
+  socket.note(note(1)); socket.close(); await f.clock.advance(1000); await f.connect(); await f.clock.advance(14_000);
+  expect(f.requests[1]?.body.sinceId).toBe('n00001');
+  expect(f.feed.connection.status).toBe('live'); f.stream.stop();
+});
+
 test('429 Retry-After survives socket replacement and repeated errors have a finite retry budget', async () => {
   const f = setup([() => new Response(null, { status: 429, headers: { 'Retry-After': '90' } }),
     () => new Response(null, { status: 503 }), () => new Response(null, { status: 503 }), () => new Response(null, { status: 503 })]);
@@ -225,11 +237,31 @@ test('429 Retry-After survives socket replacement and repeated errors have a fin
   f.stream.stop();
 });
 
-test('Retry-After accepts HTTP dates and caps an excessive wait at one hour', async () => {
-  for (const [header, expected] of [[new Date(BASE + 45_000).toUTCString(), 45_000], ['999999999', 3_600_000]] as const) {
+test('Retry-After preserves HTTP dates and long server deadlines', async () => {
+  for (const [header, expected] of [[new Date(BASE + 45_000).toUTCString(), 45_000], ['999999999', 999_999_999_000]] as const) {
     const f = setup([() => new Response(null, { status: 429, headers: { 'Retry-After': header } })]);
     f.stream.start(); await f.connect(); expect(f.feed.connection.retryAt).toBe(BASE + expected); f.stream.stop();
   }
+});
+
+test('a long recovery cooldown cannot retry early after a reconnect and remains cancellable', async () => {
+  const f = setup([() => new Response(null, { status: 429, headers: { 'Retry-After': '7200' } })]);
+  f.stream.start(); const socket = await f.connect();
+  expect(f.feed.connection.retryAt).toBe(BASE + 7_200_000);
+  await f.clock.advance(3_600_000); expect(f.requests).toHaveLength(1);
+  socket.close(); await f.clock.advance(1000); await f.connect();
+  expect(f.feed.connection.retryAt).toBe(BASE + 7_200_000);
+  await f.clock.advance(3_598_999); expect(f.requests).toHaveLength(1);
+  await f.clock.advance(1); expect(f.requests).toHaveLength(2);
+  expect(f.requests[1]!.at).toBe(BASE + 7_200_000);
+  f.stream.stop(); expect(f.clock.timers.size).toBe(0);
+
+  const stopped = setup([() => new Response(null, { status: 429, headers: { 'Retry-After': '999999999' } })]);
+  stopped.stream.start(); await stopped.connect();
+  expect([...stopped.clock.timers.values()].every(timer => timer.at - stopped.clock.now <= 3_600_000)).toBe(true);
+  await stopped.clock.advance(3_600_000); expect(stopped.requests).toHaveLength(1);
+  stopped.stream.stop(); expect(stopped.clock.timers.size).toBe(0);
+  await stopped.clock.advance(7_200_000); expect(stopped.requests).toHaveLength(1);
 });
 
 test('capture subscriptions are unique and bounded; deleted and edited cards unsubscribe immediately', async () => {

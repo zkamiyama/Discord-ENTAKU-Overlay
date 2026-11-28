@@ -80,7 +80,7 @@ export class VcChatFeed {
     if(!channelId||channel?.id!==channelId||channel.type!==2||!Array.isArray(channel.messages))return;
     const before=JSON.stringify(this.state.messages),messages=new Map(this.state.messages.map(m=>[m.id,m]));
     for(const rawMessage of channel.messages.slice(0,500)){
-      const message=normalize(rawMessage,channelId);if(!message||Date.parse(message.timestamp)<this.sinceUtcMs||this.touched.has(message.id))continue;
+      const message=normalize(rawMessage,channelId);if(!message||Date.parse(message.timestamp)<this.sinceUtcMs||this.touched.has(message.id)||this.deleted.has(message.id))continue;
       messages.set(message.id,message);
     }
     this.replace([...messages.values()]);if(JSON.stringify(this.state.messages)!==before)this.publish();

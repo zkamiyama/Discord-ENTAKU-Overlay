@@ -108,7 +108,14 @@ export class NoteIntroductionFeed {
   }
   private reserve(target:NoteTarget,source:Source):void {
     if(this.pending?.target.url===target.url){this.pending.source=copySource(source);return;}
-    if(this.state.card?.url===target.url&&sameSource(this.state.card,source.sourceChannelId,source.sourceMessageId))return;
+    if(this.state.card?.url===target.url&&sameSource(this.state.card,source.sourceChannelId,source.sourceMessageId)){
+      // Reverting this source to its displayed URL invalidates its in-flight
+      // edit, but must not cancel another message's newer introduction.
+      if(this.pending&&sameSource(this.pending.source,source.sourceChannelId,source.sourceMessageId)){
+        this.cancel();this.state.status='showing';this.state.pendingUrl=null;this.state.errorCode=null;this.state.retryAt=null;this.publish();
+      }
+      return;
+    }
     this.cancel();const pending:Pending={target,source:copySource(source),generation:this.generation,attempts:0};this.pending=pending;
     const startAt=Math.max(this.deps.now(),this.nextRequestAt,this.cooldowns.get(target.instanceUrl)??0);
     this.state.status='loading';this.state.pendingUrl=target.url;this.state.errorCode=null;this.state.retryAt=startAt>this.deps.now()?Math.ceil(startAt):null;this.publish();

@@ -93,6 +93,18 @@ test('same-URL partial edit of the old source does not cancel another pending in
   late.resolve(Response.json(note('note2')));await flush();expect(f.feed.snapshot().card?.id).toBe('note2');f.feed.dispose();
 });
 
+test('editing the active source back to its displayed URL cancels its obsolete pending replacement',async()=>{
+  for(const partial of [false,true])for(const started of [false,true]){
+    const late=deferred<Response>(),f=setup();f.create('1');await flush();f.replies.push(()=>late.promise);
+    const edit=(id:string)=>f.feed.accept(partial?{type:'invalidate',messageId:'1',channelId:'200',content:url(id)}:{type:'update',message:message('1',url(id))});
+    edit('replacement');if(started)await f.clock.advance(1000);edit('note1');
+    if(started)expect(f.calls[1]?.signal.aborted).toBe(true);
+    expect(f.feed.snapshot()).toMatchObject({status:'showing',card:{id:'note1'},pendingUrl:null,errorCode:null,retryAt:null});
+    late.resolve(Response.json(note('replacement')));await f.clock.advance(2000);
+    expect(f.feed.snapshot().card?.id).toBe('note1');expect(f.calls).toHaveLength(started?2:1);expect(f.clock.timers.size).toBe(0);f.feed.dispose();
+  }
+});
+
 test('unknown partial changes are inert; removal or blocking of the current source withdraws its card and pending result',async()=>{
   const f=setup();f.feed.accept({type:'invalidate',messageId:'9',channelId:'200',content:url('ignored')});expect(f.calls).toHaveLength(0);
   f.create('1');await flush();const late=deferred<Response>();f.replies.push(()=>late.promise);f.feed.accept({type:'update',message:message('1',url('updated'))});await f.clock.advance(1000);

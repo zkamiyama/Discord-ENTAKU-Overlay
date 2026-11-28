@@ -71,7 +71,10 @@ export class NoteIntroductionOverlay {
   this.host.hidden=false;this.host.style.visibility='hidden';this.setPhase('preparing');void this.prepareEntrance();
  }
  private async prepareEntrance():Promise<void> {
-  if(!await this.fit()||this.disposed||this.phase!=='preparing')return;
+  const fitting=this.fit(),sequence=this.fitSequence;
+  // Even a synchronous fit resumes in a later microtask. A replacement or
+  // resize may already own the card by then, including another preparing fit.
+  if(!await fitting||sequence!==this.fitSequence||this.disposed||this.phase!=='preparing')return;
   this.host.style.visibility='';this.setPhase('entering');
   this.animate({transform:this.offscreen(),opacity:'0'},{transform:'translateY(0)',opacity:'1'},360,()=>{
    this.setPhase('shown');
@@ -122,7 +125,10 @@ export class NoteIntroductionOverlay {
   this.fitFrame=requestAnimationFrame(()=>{
    this.fitFrame=0;if(this.disposed||!this.displayed||this.phase==='leaving')return;
    if(this.phase==='preparing')void this.prepareEntrance();
-   else void this.fit().then(active=>{if(active)this.host.style.visibility='';});
+   else{
+    const fitting=this.fit(),sequence=this.fitSequence;
+    void fitting.then(active=>{if(active&&sequence===this.fitSequence&&!this.disposed)this.host.style.visibility='';});
+   }
   });
  }
  /** Measure only when content, viewport or fonts change. Text stays intact. */
