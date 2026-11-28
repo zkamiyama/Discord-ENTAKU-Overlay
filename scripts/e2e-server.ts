@@ -1,6 +1,6 @@
 import {VcChatFeed} from '../src/chat/vc-chat-feed.ts';
 import { AppEngine } from '../src/domain/engine.ts';
-import { startServer } from '../src/server/app.ts';
+import { startServer,type WebAssets } from '../src/server/app.ts';
 import { demoEvents } from '../src/replay/demo.ts';
 import {MisskeyFeed} from '../src/misskey/feed.ts';
 import {DEFAULT_MISSKEY_SETTINGS} from '../src/misskey/settings.ts';
@@ -32,7 +32,18 @@ const noteIntroduction=syntheticIntroductions?new NoteIntroductionFeed(settingsS
  }) as typeof fetch,
 }):undefined;
 if(syntheticMisskey)misskey.setConnection('live');
-const app=startServer({vcChat,engine,misskey,misskeyStream:null,noteIntroduction,settingsStore,assets:await Bun.file('.generated/web-assets.json').json(),port:31339,now:()=>performance.now()-start});
+const assets:WebAssets=await Bun.file('.generated/web-assets.json').json();
+if(syntheticIntroductions){
+ // Serve the lightweight DOM/transport probe through real loopback HTTP so
+ // Chromium assigns the same network address space as the production pages.
+ // This E2E-only entry point also preserves the app's CSP without inline JS.
+ const result=await Bun.build({entrypoints:['tests/helpers/note-introduction-probe.ts'],target:'browser',format:'esm'});
+ if(!result.success)throw new Error(result.logs.map(String).join('\n'));
+ const script=result.outputs.find(output=>output.kind==='entry-point');if(!script)throw new Error('NOTE_INTRODUCTION_PROBE_BUILD_FAILED');
+ assets['/static/note-introduction-layout-probe.js']={body:await script.text(),type:'text/javascript; charset=utf-8'};
+ assets['/note-introduction-layout-probe']={type:'text/html; charset=utf-8',body:'<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/static/overlay.css"></head><body><section id="note-introduction-layer"></section><script type="module" src="/static/note-introduction-layout-probe.js"></script></body></html>'};
+}
+const app=startServer({vcChat,engine,misskey,misskeyStream:null,noteIntroduction,settingsStore,assets,port:31339,now:()=>performance.now()-start});
 // Synthetic chat controller exists only in this E2E entry point, never in the app.
 let controller:ReturnType<typeof Bun.serve>|undefined;
 let misskeyController:ReturnType<typeof Bun.serve>|undefined;

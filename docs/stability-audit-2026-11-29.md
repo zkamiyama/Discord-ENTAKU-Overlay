@@ -59,7 +59,17 @@ Dockを2つ開き、片方で紹介設定を保存しても、もう片方の許
 
 分割後のローカル実行では、準備・終了処理を含め、描画側が52.838秒、通信側が10.285秒だった。ソフトウェア描画を使ったこの実行の所要時間であり、旧CIが90秒を超えた直接の原因まで確定したものではない。
 
+## CIハーネスの接続
+
+6件の製品修正を反映した`749e202`の[CI 46190726638](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/actions/runs/46190726638)では、browser (2)が45件成功・1件失敗となった。追加した通信試験が`StudioClient.connected`を待つ`openProbe`内で90秒のタイムアウトになり、traceのコンソールには`ERR_BLOCKED_BY_LOCAL_NETWORK_ACCESS_CHECKS`によるWebSocket接続の拒否が記録されていた。このCIも全体成功とは扱わない。
+
+通信試験は`route.fulfill`でトップレベルHTMLを合成していた。ローカルで`LocalNetworkAccessChecks`と`LocalNetworkAccessChecksWebSockets`を有効にすると同じ拒否を再現したため、試験用HTMLと外部moduleを既存の`WebAssets`から実HTTPで配信する構成へ変更した。起動時のブラウザエラーも即座に試験失敗として報告する。これはCIハーネスの修正であり、製品の`StudioClient`、CSP、ブラウザ権限、試験のタイムアウトと再試行回数は変更していない。
+
+修正後は同じローカルネットワーク検査を有効にした実行で、関連5ケースが19.8秒ですべて成功し、コンソールエラーは0件だった。対象は実通信・再接続、長文の寸法、差し替え・取消、計測世代、複数Dock間の設定更新である。試験ページのHTTP 200と製品と同じCSPもtraceで確認した。修正後のCI全体の結果は[新しいコミットのChecks](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/pull/9/checks)で確認する。
+
 ## 修正後の検証
+
+以下は`749e202`にまとめた6件の製品修正時のローカル結果である。CIハーネスの追加修正後に行った検査は前節に記録した。
 
 ローカルの`bun run check`は型検査を通過し、557テスト中545件成功・12件失敗だった。失敗した12件は既存のIPC模擬試験で、AF_UNIXのlisten時点で停止した。環境制約を避けるためのskipや期待値の緩和は追加していない。この結果を全体成功とは扱わない。
 

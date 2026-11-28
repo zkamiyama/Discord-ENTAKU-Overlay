@@ -1,6 +1,4 @@
-import {execFileSync} from 'node:child_process';
-import {readFileSync} from 'node:fs';
-import type {APIRequestContext} from '@playwright/test';
+import type {APIRequestContext,ConsoleMessage} from '@playwright/test';
 import type {IntroducedNote,NoteIntroductionState} from '../src/contracts/note-introduction.ts';
 import type {NoteIntroductionOverlay} from '../src/web/overlay/note-introduction.ts';
 import type {StudioClient} from '../src/web/shared/client.ts';
@@ -11,22 +9,19 @@ const post=(request:APIRequestContext,id:string,note:string)=>request.post('http
 const note=(id:number,text:string):IntroducedNote=>({presentationId:id,id:'note'+id,url:'https://otomad.site/notes/note'+id,instanceUrl:'https://otomad.site',userId:'author',username:'creator',authorName:'映像実験室',userHost:null,text,createdAt:'2026-11-28T00:00:00.000Z',attachmentCount:2,sourceMessageId:String(id),sourceChannelId:'200',introducedBy:'紹介する人'});
 const state=(id:number,text:string):NoteIntroductionState=>({revision:id,status:'showing',card:note(id,text),pendingUrl:null,errorCode:null,retryAt:null});
 type Probe={introductionOverlay:NoteIntroductionOverlay;introductionClient?:StudioClient};
-let probe='',clientProbe='';
-test.beforeAll(()=>{
- execFileSync('bun',['build','src/web/overlay/note-introduction.ts','--target=browser','--format=esm','--outfile=.work/note-introduction-probe.js']);
- probe=readFileSync('.work/note-introduction-probe.js','utf8');
- execFileSync('bun',['build','src/web/shared/client.ts','--target=browser','--format=esm','--outfile=.work/note-introduction-client-probe.js']);
- clientProbe=readFileSync('.work/note-introduction-client-probe.js','utf8');
-});
 async function openProbe(page:Page,live=false):Promise<void>{
- // Use the real client and DOM renderer for transport tests. Continuous
- // SwiftShader rendering belongs to the separate camera/split integration.
- const connect=live?'import {StudioClient} from "/static/note-introduction-client-probe.js";const client=window.introductionClient=new StudioClient();client.onNoteIntroduction=state=>window.introductionOverlay.update(state);client.watchNoteIntroduction();client.connect();':'';
- await page.route('**/note-introduction-layout-probe',route=>route.fulfill({contentType:'text/html',body:`<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/static/overlay.css"></head><body><section id="note-introduction-layer"></section><script type="module">import {NoteIntroductionOverlay} from "/static/note-introduction-probe.js";window.introductionOverlay=new NoteIntroductionOverlay(document.querySelector("#note-introduction-layer"));${connect}</script></body></html>`}));
- await page.route('**/static/note-introduction-probe.js',route=>route.fulfill({contentType:'text/javascript',body:probe}));
- await page.route('**/static/note-introduction-client-probe.js',route=>route.fulfill({contentType:'text/javascript',body:clientProbe}));
- await page.goto('/note-introduction-layout-probe');await page.waitForFunction(()=>!!(window as unknown as Probe).introductionOverlay);
- if(live)await page.waitForFunction(()=>(window as unknown as Probe).introductionClient?.connected);
+ // The fixture serves a real loopback document under the app's CSP. A
+ // synthetic route.fulfill document can fail Chromium's local-network checks.
+ // Surface browser startup errors instead of waiting for the test deadline.
+ let rejectStartup!:(error:Error)=>void;const failed=new Promise<never>((_,reject)=>{rejectStartup=reject;});
+ const consoleError=(message:ConsoleMessage)=>{if(message.type()==='error')rejectStartup(new Error(message.text()));};
+ page.on('pageerror',rejectStartup);page.on('console',consoleError);
+ try{
+  await Promise.race([failed,(async()=>{
+   await page.goto('/note-introduction-layout-probe'+(live?'?live=1':''));await page.waitForFunction(()=>!!(window as unknown as Probe).introductionOverlay);
+   if(live)await page.waitForFunction(()=>(window as unknown as Probe).introductionClient?.connected);
+  })()]);
+ }finally{page.off('pageerror',rejectStartup);page.off('console',consoleError);}
 }
 async function show(page:Page,id:number,text:string):Promise<void>{
  await page.evaluate(value=>(window as unknown as Probe).introductionOverlay.update(value),state(id,text));
