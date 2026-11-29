@@ -111,7 +111,7 @@ export class StudioPanel {
    const bundle=await this.client.importStudio(files);
    const collisionBoxes=await this.collisionBoxes(bundle.bundleId);
    await this.client.command({type:'studio-set',scene:{...state.studio,objects:[{id:'studio',kind:'model',bundleId:bundle.bundleId,collisionBoxes,transform:{position:[0,0,0],yawDeg:0,scale:[1,1,1]}}],camera:{blockers:[]},broadcast:{enabled:false,title:'',subtitle:''}}},state.revision);
-   get('studio-feedback').textContent='適用しました（衝突判定箱 '+collisionBoxes.length+'個）。';
+   get('studio-feedback').textContent='適用しました';
   }catch(e){this.report(e);}finally{input.value='';this.lock(false);if(this.client.state)this.update(this.client.state);}
  }
  private async reset():Promise<void>{
