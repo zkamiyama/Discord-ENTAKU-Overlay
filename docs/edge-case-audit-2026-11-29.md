@@ -46,7 +46,7 @@ raw Responseを返していたlocalFetchを、本文の読み取りまで管理�
 
 モデルの通信が終わった後にも終了しない経路があった。実GLTFLoaderを通してDracoのデコード完了だけを止めると、取消後も待機し、decoderと一時URLを解放できなかった。Three.js 0.187.0の[LoadingManager.abort](https://threejs.org/docs/pages/LoadingManager.html)と[DRACOLoader](https://threejs.org/docs/pages/DRACOLoader.html)の公開API・実装を確認した。managerのabortは対応するloaderの通信に作用するが、worker終了だけでは未完了のデコードPromiseがsettleしない。
 
-標準GLTFLoaderとdecoderを継続使用し、デコード待ちに120秒の期限と呼出元の取消を適用する。manager.abortとdecoder.disposeで終了処理を行い、遅れて完成したモデルは公開せず破棄する。独自のglTF解析・デコードは追加しない。[studio-loader-cancellation.test.ts](../tests/unit/studio-loader-cancellation.test.ts)で、本文の停止とnative decoderの未完了を検証する。
+標準GLTFLoaderとdecoderを継続使用し、デコード待ちに120秒の期限と呼出元の取消を適用する。manager.abortとdecoder.disposeで終了処理を行い、遅れて完成したモデルは公開せず破棄する。独自のglTF解析・デコードは追加しない。[studio-loader-cancellation.test.ts](../tests/unit/studio-loader-cancellation.test.ts)で、本文の停止とnative decoderの未完了を検証する。Dracoの試験はデコード完了コールバックを差し替え、完了しない状態を再現する。
 
 Dracoの先行preloadは初期化Promiseを呼出元へ返さないため、圧縮bufferが届く前の取消で未処理のAbortErrorも再現した。公開preloadを遅延する小さなサブクラスを使い、実際のnative decodeが初期化Promiseを所有してからcodec取得を始める。内部デコーダーの実装やprivateメンバーには変更を加えない。
 
@@ -64,7 +64,7 @@ glTFが相対パスで参照する外部KTX2テクスチャは、KTX2LoaderのFi
 
 固定のローカルcodec URLとモデル素材の参照を区別した。codecは正確に一致する既定パスだけを許可し、外部テクスチャはモデルのLoadingManagerで取得済みblobへ解決する。ネイティブのtranscode失敗もmanager.onErrorには届かず成功扱いになることを再現したため、[KTX2Loader.loadの公開onError](https://threejs.org/docs/pages/KTX2Loader.html)を捕捉する小さなサブクラスで記録する。参照拒否と読込・transcode失敗は候補モデル全体の失敗として報告する。
 
-[studio-ktx-routing.test.ts](../tests/unit/studio-ktx-routing.test.ts)は実GLTFLoader・KTX2Loader・FileLoaderを使い、GPUのtranscode workerへの境界だけを置き換える。正常な相対参照に加え、欠損ファイル・外部URL・transcode失敗を検証する。パーサーやテクスチャ形式の独自実装は追加しない。
+[studio-ktx-routing.test.ts](../tests/unit/studio-ktx-routing.test.ts)は実GLTFLoader・KTX2Loader・FileLoaderを使い、ネイティブのtranscode workerとの境界だけを置き換える。正常な相対参照に加え、欠損ファイル・外部URL・transcode失敗を検証する。パーサーやテクスチャ形式の独自実装は追加しない。
 
 ## 状態遷移で確認した条件
 
