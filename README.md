@@ -116,10 +116,9 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-実VCに接続する場合はデモを止め、Web素材を準備してから、上の互換認証に同意する場合だけ次を実行します。
+実VCに接続する場合はデモを止め、上の互換認証に同意する場合だけ次を実行します。`bun run start` も起動時にWeb素材をビルドするため、別途 `bun run build:web` を実行する必要はありません。
 
 ```powershell
-bun run build:web
 bun run start --live --compat-auth --accept-streamkit-compat
 ```
 

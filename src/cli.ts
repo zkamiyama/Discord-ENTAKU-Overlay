@@ -25,7 +25,8 @@ function openBrowser(url:string):void {
   const child=spawn(command[0]!,command.slice(1),{stdio:'ignore',detached:true});
   child.on('error',()=>console.error('BROWSER_OPEN_FAILED: open the Dock URL manually.'));child.unref();
 }
-export async function main(embeddedAssets?: WebAssets, compiled=false, args=process.argv.slice(2)):Promise<void> {
+type AssetSource=WebAssets|(()=>Promise<WebAssets>);
+export async function main(embeddedAssets?: AssetSource, compiled=false, args=process.argv.slice(2)):Promise<void> {
   const options=parseOptions(args);
   if(options.help){console.log(HELP);return;}
   if(options.version){console.log(VERSION);return;}
@@ -37,7 +38,7 @@ export async function main(embeddedAssets?: WebAssets, compiled=false, args=proc
     }
     console.log(JSON.stringify(report,null,2));return;
   }
-  const assets=embeddedAssets??JSON.parse(await readFile(resolve('.generated/web-assets.json'),'utf8')) as WebAssets;
+  const assets=typeof embeddedAssets==='function'?await embeddedAssets():embeddedAssets??JSON.parse(await readFile(resolve('.generated/web-assets.json'),'utf8')) as WebAssets;
   const dataDir=resolve(options.dataDir??(compiled?join(dirname(process.execPath),'data'):join(process.cwd(),'data')));
   const replay=options.replayPath?await (async()=>{if((await stat(options.replayPath!)).size>16*1024*1024)throw new Error('REPLAY_TOO_LARGE');return parseReplay(await readFile(options.replayPath!,'utf8'));})():null;
   const writableDirectory=options.safeMode||options.mode==='replay'?null:dataDir;
@@ -107,7 +108,7 @@ export async function main(embeddedAssets?: WebAssets, compiled=false, args=proc
     process.on('SIGINT',shutdown);process.on('SIGTERM',shutdown);
   });
 }
-export async function entry(assets?:WebAssets,compiled=false):Promise<void>{
+export async function entry(assets?:AssetSource,compiled=false):Promise<void>{
   try{await main(assets,compiled);}catch(error){
     const e=error as NodeJS.ErrnoException;
     const code=e.code==='EADDRINUSE'?'PORT_IN_USE':e.code==='EACCES'?'DATA_PATH_PERMISSION_DENIED':error instanceof Error&&/^[A-Z][A-Z0-9_]{2,80}$/.test(error.message)?error.message:'STARTUP_FAILED';

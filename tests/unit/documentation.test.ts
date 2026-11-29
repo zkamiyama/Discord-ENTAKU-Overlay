@@ -15,3 +15,12 @@ test('Dock templates contain no duplicate IDs or retired controls',async()=>{
  for(const text of ['今回のBlenderモデルとの比較','自然な仕上げ','写真風','@include'])expect(html).not.toContain(text);
  expect(html).toContain('camera-onset');expect(html).toContain('vc-chat-panel');
 });
+
+test('normal source startup builds current Web assets and the Dock permits zero seconds',async()=>{
+ const pkg=JSON.parse(await readFile('package.json','utf8'));
+ expect(pkg.scripts.start).toBe('bun run scripts/start-source.ts');
+ expect(pkg.scripts.dev).toBe('bun run scripts/start-source.ts --demo');
+ const html=await webTemplate('src/web/dock/index.html');
+ expect(html).toMatch(/<input\b[^>]*\bid="misskey-lifetime"[^>]*\bmin="0"/);
+ expect(html).toContain('misskey-lifetime-help');
+});
