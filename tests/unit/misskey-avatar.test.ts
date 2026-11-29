@@ -26,19 +26,19 @@ test('parallel requests share a single static image; retired keys and animated r
  let calls=0,active=true;const cache=new MisskeyAvatarCache((async(input:RequestInfo|URL,init?:RequestInit)=>{
   calls++;expect(new URL(String(input)).searchParams.get('static')).toBe('1');
   expect(init?.redirect).toBe('error');expect(init?.credentials).toBe('omit');return image();
- }) as typeof fetch);
+ }) as unknown as typeof fetch);
  try{
   const a=source(),[first,second]=await Promise.all([cache.get(a,()=>active),cache.get(a,()=>active)]);
   expect(first?.mime).toBe('image/png');expect(first).toEqual(second);expect(calls).toBe(1);
   expect(await cache.get(a,()=>active)).toEqual(first);expect(calls).toBe(1);
   active=false;expect(await cache.get(a,()=>active)).toBeNull();
  }finally{cache.dispose();}
- const animated=new MisskeyAvatarCache((async()=>new Response(new Uint8Array(png(64,64,true)),{headers:{'Content-Type':'image/png'}})) as typeof fetch);
+ const animated=new MisskeyAvatarCache((async()=>new Response(new Uint8Array(png(64,64,true)),{headers:{'Content-Type':'image/png'}})) as unknown as typeof fetch);
  try{expect(await animated.get(source(),()=>true)).toBeNull();}finally{animated.dispose();}
 });
 test('retired queued sources and late results do not publish stale avatars',async()=>{
  const pending:Array<{resolve:(r:Response)=>void;signal:AbortSignal}>=[],active=new Set<string>();
- const cache=new MisskeyAvatarCache(((_input:RequestInfo|URL,options?:RequestInit)=>new Promise<Response>(resolve=>pending.push({resolve,signal:options!.signal!}))) as typeof fetch);
+ const cache=new MisskeyAvatarCache(((_input:RequestInfo|URL,options?:RequestInit)=>new Promise<Response>(resolve=>pending.push({resolve,signal:options!.signal!}))) as unknown as typeof fetch);
  try{
   const items=Array.from({length:6},(_,i)=>source('https://cdn.example.com/'+i+'.gif'));items.forEach(x=>active.add(x.key));
   const results=items.map(x=>cache.get(x,()=>active.has(x.key)));
@@ -57,9 +57,9 @@ test('byte, dimension, type and 429 limits remain bounded',async()=>{
   ()=>new Response(new Uint8Array(png(1025,1)),{headers:{'Content-Type':'image/png'}}),
   ()=>new Response('GIF89a',{headers:{'Content-Type':'image/gif'}}),
  ]){
-  const cache=new MisskeyAvatarCache((async()=>response()) as typeof fetch);
+  const cache=new MisskeyAvatarCache((async()=>response()) as unknown as typeof fetch);
   try{expect(await cache.get(source(),()=>true)).toBeNull();}finally{cache.dispose();}
  }
- let calls=0;const cache=new MisskeyAvatarCache((async()=>{calls++;return new Response(null,{status:429,headers:{'Retry-After':'120'}});}) as typeof fetch);
+ let calls=0;const cache=new MisskeyAvatarCache((async()=>{calls++;return new Response(null,{status:429,headers:{'Retry-After':'120'}});}) as unknown as typeof fetch);
  try{expect(await cache.get(source(),()=>true)).toBeNull();expect(await cache.get(source('https://cdn.example.com/other.gif'),()=>true)).toBeNull();expect(calls).toBe(1);}finally{cache.dispose();}
 });
