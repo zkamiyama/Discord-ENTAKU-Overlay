@@ -1,3 +1,4 @@
+import {GaussianPlyDataError} from '../../contracts/gaussian-errors.ts';
 import {GAUSSIAN_LIMITS,validateGaussianFileSize} from '../../assets/gaussian-profile.ts';
 import {unpackStudioZip} from '../../studio/store.ts';
 import {MAX_IMAGE_BYTES} from '../../assets/image.ts';
@@ -39,7 +40,7 @@ export function assetRoutes(context:RouteContext):HttpRoute {
           let manifest:unknown;try{manifest=text===null?undefined:JSON.parse(text as string);}catch{throw new Error('GAUSSIAN_MANIFEST_INVALID');}
           const extras=[];for(const file of extraFiles)extras.push({path:file.name,bytes:new Uint8Array(await file.arrayBuffer())});
           return json(await gaussian.importRaw({path:splat.name,bytes:new Uint8Array(await splat.arrayBuffer())},extras,manifest),201);
-        }catch(e){const code=e instanceof Error&&/^GAUSSIAN_[A-Z0-9_]+$/.test(e.message)?e.message:'GAUSSIAN_IMPORT_FAILED';return json({error:code},/TOO_LARGE|FILE_LIMIT/.test(code)?413:422);}},request.signal);
+        }catch(e){const code=e instanceof Error&&/^GAUSSIAN_[A-Z0-9_]+$/.test(e.message)?e.message:'GAUSSIAN_IMPORT_FAILED';return json({error:code,...(e instanceof GaussianPlyDataError?{detail:e.detail}:{})},/TOO_LARGE|FILE_LIMIT/.test(code)?413:422);}},request.signal);
       }
       if (request.method === 'GET' && url.pathname === '/api/studio/bundles') {
         try{return json(await studioStore.list());}catch{return json({error:'STUDIO_INDEX_UNAVAILABLE'},500);}

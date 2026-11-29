@@ -1,3 +1,4 @@
+import {GaussianPlyDataError} from '../contracts/gaussian-errors.ts';
 import {gunzip,gunzipSync,zstdDecompress,zstdDecompressSync} from 'node:zlib';
 import {promisify} from 'node:util';
 import {setImmediate as yieldTurn} from 'node:timers/promises';
@@ -13,10 +14,15 @@ const batchPoints=1024;
 /** Both APIs drive this same parser. null is a cooperative checkpoint; a
  * decompression request is run by the synchronous or asynchronous zlib API. */
 function* ply(bytes: Uint8Array): Inspection {
-  const headerEnd = Buffer.from(bytes.buffer,bytes.byteOffset,Math.min(bytes.byteLength,65536)).indexOf('end_header\n');
-  const crlfEnd = headerEnd < 0 ? Buffer.from(bytes.buffer,bytes.byteOffset,Math.min(bytes.byteLength,65536)).indexOf('end_header\r\n') : -1;
-  const end = headerEnd >= 0 ? headerEnd + 11 : crlfEnd >= 0 ? crlfEnd + 12 : -1;
-  if (end < 0) throw new Error('GAUSSIAN_PLY_HEADER_INVALID');
+  // Find the actual header line, not a substring inside comments or binary data.
+  const header=Buffer.from(bytes.buffer,bytes.byteOffset,Math.min(bytes.byteLength,65536));
+  let end=-1;
+  for(let offset=0;offset<header.length;){
+    const newline=header.indexOf(10,offset);if(newline<0)break;
+    if(header.toString('ascii',offset,newline).trim()==='end_header'){end=newline+1;break;}
+    offset=newline+1;
+  }
+  if(end<0)throw new Error('GAUSSIAN_PLY_HEADER_INVALID');
   const lines = decoder.decode(bytes.subarray(0,end)).trim().split(/\r?\n/);
   if (lines[0] !== 'ply') throw new Error('GAUSSIAN_PLY_HEADER_INVALID');
   let format = '', count = -1, activeVertex = false, stride = 0;
@@ -43,11 +49,47 @@ function* ply(bytes: Uint8Array): Inspection {
   if (required.some(name => !properties.some(p => p.name === name))) throw new Error('GAUSSIAN_PLY_NOT_3DGS');
   const min = [Infinity,Infinity,Infinity], max = [-Infinity,-Infinity,-Infinity];
   const needed = required.map(name => properties.findIndex(p => p.name === name));
-  const validate = (values: number[]) => {
-    if (values.some(v => !Number.isFinite(v))) throw new Error('GAUSSIAN_PLY_DATA_INVALID');
-    for (let i=0;i<3;i++) { const n=values[needed[i]!]!; if (Math.abs(n)>1e6) throw new Error('GAUSSIAN_PLY_DATA_INVALID'); min[i]=Math.min(min[i]!,n);max[i]=Math.max(max[i]!,n); }
-    for (let i=7;i<10;i++) if (Math.abs(values[needed[i]!]!)>30) throw new Error('GAUSSIAN_PLY_DATA_INVALID');
-    if (Math.hypot(...needed.slice(10).map(i=>values[i]!))<1e-12) throw new Error('GAUSSIAN_PLY_DATA_INVALID');
+  // Spark's standard PLY decoder reads these fields and the contiguous SH
+  // coefficients. Optional normals and other metadata are not used in 3DGS.
+  let shCount=0;
+  const names=new Set(properties.map(p=>p.name));
+  while(names.has('f_rest_'+shCount))shCount++;
+  if(![0,9,24,45].includes(shCount))throw new Error('GAUSSIAN_PLY_FORMAT_UNSUPPORTED');
+  const sh=Array.from({length:shCount},(_,i)=>properties.findIndex(p=>p.name==='f_rest_'+i));
+  const fail=(detail:string):never=>{throw new GaussianPlyDataError(detail);};
+  const atPoint=(point:number,name:string,reason:string):never=>fail('頂点 '+(point+1)+' / '+name+'：'+reason+'。');
+  const validate = (values: number[],point:number) => {
+    // Rust casts consumed properties to f32 before applying their transforms.
+    // Check that representation rather than insisting every raw field is finite.
+    for(let i=0;i<needed.length;i++){
+      const n=Math.fround(values[needed[i]!]!),name=required[i]!;
+      if(i===6){
+        // sigmoid(-Infinity)=0 and sigmoid(+Infinity)=1. Only NaN is invalid.
+        if(Number.isNaN(n))atPoint(point,name,'不透明度がNaNです');
+      }else if(i>=7&&i<10){
+        // Negative log scales are legitimate, including a zero-width axis
+        // encoded as -Infinity. Retain the existing positive safety ceiling.
+        if(Number.isNaN(n)||n>30)atPoint(point,name,'対数スケールがNaNまたは30を超えています');
+      }else if(!Number.isFinite(n))atPoint(point,name,'描画に必要な有限値がありません');
+    }
+    for(let i=0;i<3;i++){
+      const n=values[needed[i]!]!;
+      if(Math.abs(n)>1e6)atPoint(point,required[i]!,'座標の絶対値が1000000を超えています');
+      min[i]=Math.min(min[i]!,n);max[i]=Math.max(max[i]!,n);
+    }
+    const opacity=Math.fround(values[needed[6]!]!);
+    const positiveAxes=needed.slice(7,10).filter(i=>Math.fround(Math.exp(Math.fround(values[i]!)))>0).length;
+    // A flat Gaussian (two nonzero axes) is meaningful. Refuse a visible
+    // fully collapsed point/line rather than passing a zero-area merge to LoD.
+    if(opacity!==-Infinity&&positiveAxes<2)atPoint(point,'scale_0〜2','有効な縮尺が2軸未満です');
+    // Match the decoder's f32 normalization. Too-small or too-large finite
+    // components can still underflow/overflow the sum of squares.
+    const rotation=needed.slice(10).map(i=>Math.fround(values[i]!));
+    const norm2=rotation.reduce((sum,n)=>Math.fround(sum+Math.fround(n*n)),0);
+    if(!Number.isFinite(norm2)||norm2===0)atPoint(point,'rot_0〜3','回転を正規化できません');
+    for(let i=0;i<sh.length;i++){
+      if(!Number.isFinite(Math.fround(values[sh[i]!]!)))atPoint(point,'f_rest_'+i,'色の球面調和係数が有限値ではありません');
+    }
   };
   if (format === 'ascii') {
     // Read one row at a time: splitting the whole ASCII payload would allocate
@@ -56,18 +98,32 @@ function* ply(bytes: Uint8Array): Inspection {
     const data=Buffer.from(bytes.buffer,bytes.byteOffset,bytes.byteLength);let cursor=end,rows=0,blank=false,scanned=0;
     while(cursor<bytes.length){
       const newline=data.indexOf(10,cursor),stop=newline<0?bytes.length:newline;
-      const row=decoder.decode(bytes.subarray(cursor,stop)).trim();cursor=stop+1;
+      if(stop-cursor>65536)fail('ASCII PLYの1行が64KiBを超えています。');
+      let row:string;try{row=decoder.decode(bytes.subarray(cursor,stop)).trim();}catch{return fail('ASCII PLYに不正な文字コードがあります。');}cursor=stop+1;
       if(!row){if(rows)blank=true;}
       else{
-        if(blank||++rows>count)throw new Error('GAUSSIAN_PLY_DATA_INVALID');
-        const tokens=row.split(/\s+/);if(tokens.length!==properties.length)throw new Error('GAUSSIAN_PLY_DATA_INVALID');validate(tokens.map(Number));
+        if(blank||++rows>count)fail('ASCII PLYの頂点行数がヘッダーと一致しません。');
+        const tokens=row.split(/\s+/);
+        if(tokens.length!==properties.length)fail('頂点 '+rows+' の属性数がヘッダーと一致しません。');
+        const values=tokens.map(token=>{
+          if(/^[-+]?inf(?:inity)?$/i.test(token))return token.startsWith('-')?-Infinity:Infinity;
+          if(/^[-+]?nan$/i.test(token))return NaN;
+          if(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(token))return fail('頂点 '+rows+' に不正な数値表記があります。');
+          return Number(token);
+        });
+        validate(values,rows-1);
       }
       if(++scanned%batchPoints===0)yield null;
     }
-    if(rows!==count)throw new Error('GAUSSIAN_PLY_DATA_INVALID');
+    if(rows!==count)fail('ASCII PLYの頂点数が一致しません（宣言 '+count+'、実際 '+rows+'）。');
   } else {
-    if (bytes.byteLength-end !== count*stride) throw new Error('GAUSSIAN_PLY_DATA_INVALID');
-    const data=new DataView(bytes.buffer,bytes.byteOffset+end,bytes.byteLength-end);
+    const expected=count*stride,actual=bytes.byteLength-end;
+    // Spark tolerates trailing bytes. Accept bounded conventional padding,
+    // while still rejecting missing records and unexplained extra payloads.
+    if(actual<expected||actual>expected+65536||
+      bytes.subarray(end+expected).some(byte=>byte!==0&&byte!==9&&byte!==10&&byte!==13&&byte!==32))
+      fail('バイナリ長が一致しません（必要 '+expected+' B、実際 '+actual+' B）。');
+    const data=new DataView(bytes.buffer,bytes.byteOffset+end,expected);
     const read=(offset:number,type:string) => {
       switch(type){
         case 'char': case 'int8':return data.getInt8(offset);
@@ -81,7 +137,7 @@ function* ply(bytes: Uint8Array): Inspection {
       }
     };
     for(let i=0;i<count;i++){
-      validate(properties.map(p=>read(i*stride+p.offset,p.type)));
+      validate(properties.map(p=>read(i*stride+p.offset,p.type)),i);
       if((i+1)%batchPoints===0)yield null;
     }
   }

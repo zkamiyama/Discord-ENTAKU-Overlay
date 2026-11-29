@@ -1,3 +1,4 @@
+import {GaussianPlyDataError} from '../../contracts/gaussian-errors.ts';
 import type {StudioClient} from '../shared/client.ts';
 import type {StoredGaussianAsset} from '../../assets/gaussian-store.ts';
 import {GAUSSIAN_LIMITS,validateGaussianManifest,validateGaussianProfile,type GaussianAvatarManifest,type GaussianAvatarProfile,type GaussianVec3} from '../../assets/gaussian-profile.ts';
@@ -24,7 +25,7 @@ export const GAUSSIAN_ERROR_MESSAGES:Record<string,string>={
   GAUSSIAN_SPZ_VERSION_UNSUPPORTED:'このSPZの版には対応していません。SPZ v1〜v4の標準形式で書き出してください。',
   GAUSSIAN_SPZ_EXTENSION_UNSUPPORTED:'このSPZの拡張形式には対応していません。標準形式のSPZまたは3DGS PLYで書き出してください。',
   GAUSSIAN_SPZ_INVALID:'SPZの内容または展開後のサイズが正しくありません。素材を書き出し直してください。',
-  GAUSSIAN_PLY_DATA_INVALID:'PLYに欠損または使用できない数値があります。3DGS素材を書き出し直してください。',
+  GAUSSIAN_PLY_DATA_INVALID:'PLYの描画に必要なデータが不正です。',
   GAUSSIAN_PLY_FORMAT_UNSUPPORTED:'PLYはASCIIまたはbinary little-endian形式で書き出してください。',
   GAUSSIAN_NAME_INVALID:'キャラクター名を1〜80文字で入力してください。',
   GAUSSIAN_COORDINATES_INVALID:'上方向と正面方向には、異なる軸を指定してください。',
@@ -109,7 +110,8 @@ export class GaussianAvatarEditor {
   }
   private report(error:unknown):void {
     const code=error instanceof Error?error.message:'取り込みに失敗しました。';
-    this.status(GAUSSIAN_ERROR_MESSAGES[code]??`素材・設定を確認してください（${code}）。`,'error');
+    const message=GAUSSIAN_ERROR_MESSAGES[code]??`素材・設定を確認してください（${code}）。`;
+    this.status(message+(error instanceof GaussianPlyDataError?' '+error.detail:''),'error');
   }
   private value(id:string):number {const value=input(id).value;if(value==='')throw new Error('INVALID_GAUSSIAN_PROFILE');return Number(value);}
   private vec(id:string):GaussianVec3 {return ['x','y','z'].map(a=>this.value(id+'-'+a)) as unknown as GaussianVec3;}

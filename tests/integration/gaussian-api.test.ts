@@ -6,7 +6,7 @@ import {PresetStore} from '../../src/presets/store.ts';
 import {StudioStore} from '../../src/studio/store.ts';
 import {SettingsStore} from '../../src/storage/settings-store.ts';
 import {demoEvents} from '../../src/replay/demo.ts';
-import {gaussianFixture,gaussianSpz} from '../helpers/gaussian.ts';
+import {gaussianFixture,gaussianSpz,gaussianPly} from '../helpers/gaussian.ts';
 import {capturePreset} from '../../src/presets/schema.ts';
 function start(){const settings=new SettingsStore(),assets=new AvatarStore(),presets=new PresetStore(),studios=new StudioStore(),engine=new AppEngine({source:'demo',serverEpoch:'gaussian-api'});for(const e of demoEvents())engine.apply(e);const app=startServer({engine,settingsStore:settings,avatarStore:assets,studioStore:studios,presets,assets:{},port:0,now:()=>100});const origin=`http://127.0.0.1:${app.server.port}`;
  const command=(input:Record<string,unknown>)=>fetch(origin+'/api/commands',{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify({requestId:crypto.randomUUID(),expectedRevision:engine.snapshot().revision,...input})});
@@ -61,5 +61,19 @@ test('avatar-set and preset apply reject source-budget overflow before changing 
   expect(restore.status).toBe(422);expect(await restore.json()).toEqual({error:'GAUSSIAN_ACTIVE_SPLAT_LIMIT'});expect(settingsWrites).toBe(0);
   expect(f.engine.snapshot().revision).toBe(before.revision);expect(f.engine.snapshot().avatarProfiles).toEqual(before.avatarProfiles);
   expect(f.settings.snapshot()).toEqual(saved);
+ }finally{await f.app.stop();}
+});
+
+test('PLY import accepts renderer-compatible special values and returns an actionable diagnostic for bad fields',async()=>{
+ const f=start(),bytes=Buffer.from(gaussianPly(0,64)),at=bytes.indexOf('end_header\n')+11;
+ const upload=(data:Uint8Array)=>{const form=new FormData();form.set('splat',new File([data as Uint8Array<ArrayBuffer>],'avatar.ply'));return fetch(f.origin+'/api/gaussian-assets/import',{method:'POST',headers:{Origin:f.origin},body:form});};
+ try{
+  bytes.writeFloatLE(NaN,at+3*4);bytes.writeFloatLE(Infinity,at+9*4);bytes.writeFloatLE(-40,at+10*4);
+  const result=await upload(bytes);expect(result.status).toBe(201);const asset=await result.json();
+  expect((await f.assets.gaussian.file(asset.assetId,'avatar.ply')).bytes).toEqual(new Uint8Array(bytes));
+  const bad=Buffer.from(bytes);bad.writeFloatLE(NaN,at+68+9*4);
+  const rejected=await upload(bad);expect(rejected.status).toBe(422);
+  expect(await rejected.json()).toMatchObject({error:'GAUSSIAN_PLY_DATA_INVALID',detail:expect.stringContaining('頂点 2 / opacity')});
+  expect(await f.assets.gaussian.list()).toHaveLength(1);
  }finally{await f.app.stop();}
 });
