@@ -1,3 +1,4 @@
+import {validMisskeyAvatarKey} from './misskey-avatar.ts';
 /** A single manually ended introduction, separate from the 3D hashtag cards. */
 export interface NoteIntroductionSettings {
   schemaVersion:1;
@@ -13,6 +14,7 @@ export interface IntroducedNote {
   userId:string;
   username:string;
   authorName:string;
+  avatarKey?:string;
   userHost:string|null;
   text:string;
   createdAt:string;
@@ -51,7 +53,7 @@ export function parseNoteIntroductionState(value:unknown):NoteIntroductionState|
   if(c!==null){
     if(!object(c)||!integer(c.presentationId)||!id(c.id)||!noteUrl(c.url)||
       !text(c.instanceUrl,255)||c.url!==`${c.instanceUrl}/notes/${c.id}`||new URL(c.url).origin!==c.instanceUrl||
-      !id(c.userId)||!text(c.username,128)||!c.username||!text(c.authorName,512)||
+      !(c.avatarKey===undefined||validMisskeyAvatarKey(c.avatarKey))||!id(c.userId)||!text(c.username,128)||!c.username||!text(c.authorName,512)||
       !(c.userHost===null||text(c.userHost,253))||!text(c.text,32768)||
       !text(c.createdAt,40)||!Number.isFinite(Date.parse(c.createdAt))||!integer(c.attachmentCount,64)||
       !snowflake(c.sourceMessageId)||!snowflake(c.sourceChannelId)||!text(c.introducedBy,100))return null;

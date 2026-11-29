@@ -1,0 +1,29 @@
+name: Live Misskey avatar probe
+on:
+  workflow_dispatch:
+  push:
+    branches: [feat/misskey-static-avatars]
+permissions:
+  contents: read
+concurrency:
+  group: live-misskey-avatar-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: bun install --frozen-lockfile
+      - run: bunx playwright install --with-deps chromium
+      - run: bun run build:web
+      - name: Read public notes and draw their actual static avatars
+        env:
+          ENTAKU_LIVE_MISSKEY_AVATAR: "1"
+        run: bunx playwright test --config=playwright.live-misskey.config.ts --grep "live public Misskey notes"

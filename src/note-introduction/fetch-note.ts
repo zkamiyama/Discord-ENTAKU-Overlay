@@ -1,3 +1,4 @@
+import {misskeyAvatarSource,type MisskeyAvatarSource} from '../misskey/avatar-source.ts';
 import type {IntroducedNote,NoteIntroductionSettings} from '../contracts/note-introduction.ts';
 import {MISSKEY_MAX_INPUT_UNITS,staticMfmText,validMisskeyId} from '../misskey/moderation.ts';
 
@@ -8,7 +9,7 @@ export interface NoteIntroductionDependencies {
   clearTimeout(handle:unknown):void;
 }
 export interface NoteTarget {id:string;url:string;instanceUrl:string}
-export type FetchedNote=Omit<IntroducedNote,'presentationId'|'sourceMessageId'|'sourceChannelId'|'introducedBy'>;
+export type FetchedNote=Omit<IntroducedNote,'presentationId'|'sourceMessageId'|'sourceChannelId'|'introducedBy'>&{avatarSource?:MisskeyAvatarSource};
 export const NOTE_INTRODUCTION_FETCH_LIMITS=Object.freeze({responseBytes:1024*1024,timeoutMs:10_000,intervalMs:1000,maxAutomaticRetryMs:3_600_000,textUnits:32768});
 export class NoteIntroductionFailure extends Error {
   constructor(readonly code:string,readonly retryAt:number|null=null){super(code);}
@@ -99,7 +100,8 @@ export function normalizeIntroducedNote(value:unknown,target:NoteTarget,settings
   assertTextBudget(note);
   const metadata=author(note.user),text=noteText(note,settings.includeHome),attachmentCount=Array.isArray(note.files)?note.files.length:0;
   if(!text.trim()&&!attachmentCount)return fail('EMPTY');
-  return {...target,...metadata,text,createdAt:new Date(note.createdAt).toISOString(),attachmentCount};
+  const avatarSource=misskeyAvatarSource(record(note.user)?note.user.avatarUrl:undefined,target.instanceUrl);
+  return {...target,...metadata,text,createdAt:new Date(note.createdAt).toISOString(),attachmentCount,...(avatarSource?{avatarKey:avatarSource.key,avatarSource}:{})};
 }
 function retryAfter(response:Response,now:number):number {
   const header=response.headers.get('retry-after');let delay=60_000;

@@ -1,3 +1,4 @@
+import {misskeyAvatarSource,type MisskeyAvatarSource} from './avatar-source.ts';
 import {createHash} from 'node:crypto';
 import {parse,type MfmNode} from 'mfm-js';
 import type {MisskeyCard,MisskeyRejectReason,MisskeySettings} from '../contracts/misskey.ts';
@@ -114,7 +115,7 @@ export function hasMechanicalRepetition(text:string):boolean {
 
 export type MisskeyCandidate=Omit<MisskeyCard,'shownAt'|'expiresAt'|'slot'>;
 export type ModeratedMisskeyNote=
-  | {ok:true;note:MisskeyCandidate;fingerprint:string;createdAtMs:number}
+  | {ok:true;note:MisskeyCandidate;fingerprint:string;createdAtMs:number;avatarSource?:MisskeyAvatarSource}
   | {ok:false;reason:MisskeyRejectReason};
 
 export function moderateMisskeyNote(raw:unknown,settings:MisskeySettings,now:number,history=false):ModeratedMisskeyNote {
@@ -165,7 +166,9 @@ export function moderateMisskeyNote(raw:unknown,settings:MisskeySettings,now:num
   const repetitionText=normalized.replaceAll(normalizeModerationText(`#${settings.hashtag}`),'');
   if(hasMechanicalRepetition(repetitionText)||hasMechanicalRepetition(name))return reject('repetition');
   const display=truncateGraphemes(parsed.text,settings.maxCharacters);
-  return {ok:true,createdAtMs,fingerprint:createHash('sha256').update(normalized).digest('hex'),note:{
+  const avatarSource=misskeyAvatarSource(user.avatarUrl,settings.instanceUrl);
+  return {ok:true,createdAtMs,fingerprint:createHash('sha256').update(normalized).digest('hex'),...(avatarSource?{avatarSource}:{}),note:{
+    ...(avatarSource?{avatarKey:avatarSource.key}:{}),
     id:raw.id,userId,username:user.username,authorName:truncateGraphemes(authorName,64,256).text,
     text:display.text,url:`${settings.instanceUrl}/notes/${raw.id}`,createdAt:new Date(createdAtMs).toISOString(),truncated:display.truncated,
   }};

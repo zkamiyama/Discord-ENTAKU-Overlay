@@ -37,19 +37,21 @@ async function dimensions(page:Page){
  });
 }
 
-test('a VC note stays in one viewport card across cameras and split without fetching media',async({page,context,request})=>{
+test('a VC note displays a static avatar across cameras and split without fetching attachments',async({page,context,request})=>{
  test.setTimeout(90000);const errors:string[]=[],external:string[]=[];
  page.on('pageerror',error=>errors.push(error.message));await page.goto('/dock');await expect(page.locator('#vc-chat-status')).toContainText('受信中');
  const overlay=await context.newPage();overlay.on('pageerror',error=>errors.push(error.message));
  overlay.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith('http://127.0.0.1:31339/'))external.push(r.url());});
  await overlay.goto('/overlay');await expect(overlay.locator('#scene')).toHaveAttribute('data-studio-status','READY');
  const text='音と映像が重なる、この瞬間が好き。次の展開も楽しみ！';
- await request.post(control,{data:{action:'seed',id:'short',note:{id:'short',user:{id:'author',username:'creator',name:'映像実験室',avatarUrl:'https://external.invalid/avatar.png'},visibility:'public',cw:null,
+ await request.post(control,{data:{action:'seed',id:'short',note:{id:'short',user:{id:'author',username:'creator',name:'映像実験室',avatarUrl:'https://cdn.example.com/animated.gif'},visibility:'public',cw:null,
   files:[{type:'image/png',url:'https://external.invalid/image.png'},{type:'video/mp4',url:'https://external.invalid/movie.mp4'}],createdAt:'2026-11-28T00:00:00Z',text}}});
  await post(request,'1','short');const article=overlay.locator('#note-introduction');await expect(article).toHaveAttribute('data-phase','shown');
  await expect(overlay.locator('#note-introduction-text')).toHaveText(text);await expect(article.locator('.note-introduction-author')).toHaveText('映像実験室');
  await expect(article.locator('.note-introduction-source')).toContainText('otomad.site');await expect(article.locator('.note-introduction-introducer')).toHaveText('紹介する人');
  await expect(article.locator('.note-introduction-attachments')).toHaveText('添付 2件');await expect(article.locator('img,video,iframe')).toHaveCount(0);
+ await expect(article.locator('.note-introduction-monogram canvas')).toHaveCount(1);
+ expect(await article.locator('.note-introduction-monogram canvas').evaluate((canvas:HTMLCanvasElement)=>Array.from(canvas.getContext('2d')!.getImageData(32,20,1,1).data))).toEqual([230,160,100,255]);
  const wide=await dimensions(overlay);expect(wide.width).toBeCloseTo(1280*.8,1);expect(wide.height).toBeLessThan(720*.4);
  const people=page.locator('.person');for(const index of [1,2])await people.nth(index).getByRole('button',{name:'発話 ON',exact:true}).click();
  await expect(overlay.locator('#scene')).toHaveAttribute('data-split-count','2',{timeout:20000});

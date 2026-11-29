@@ -1,3 +1,4 @@
+import type {MisskeyAvatarSource} from '../misskey/avatar-source.ts';
 import {emptyNoteIntroduction,type NoteIntroductionSettings,type NoteIntroductionState} from '../contracts/note-introduction.ts';
 import type {ChatChange,VcChatMessage} from '../contracts/vc-chat.ts';
 import {fetchIntroducedNote,lastNoteTarget,NoteIntroductionFailure,NOTE_INTRODUCTION_FETCH_LIMITS,type NoteTarget,type NoteIntroductionDependencies} from './fetch-note.ts';
@@ -18,6 +19,7 @@ const defaults:NoteIntroductionDependencies={fetch:globalThis.fetch,now:Date.now
 export class NoteIntroductionFeed {
   private configuration:NoteIntroductionSettings;
   private state:NoteIntroductionState;
+  private currentAvatar:MisskeyAvatarSource|undefined;
   private readonly deps:NoteIntroductionDependencies;
   private listeners=new Set<(state:NoteIntroductionState)=>void>();
   private seen=new Map<string,string|null>();
@@ -35,6 +37,9 @@ export class NoteIntroductionFeed {
   }
   get settings():NoteIntroductionSettings{return structuredClone(this.configuration);}
   snapshot():NoteIntroductionState{return structuredClone(this.state);}
+  avatarSource(key:string):MisskeyAvatarSource|undefined {
+    return !this.stopped&&this.state.card?.avatarKey===key&&this.currentAvatar?.key===key?{...this.currentAvatar}:undefined;
+  }
   observe(listener:(state:NoteIntroductionState)=>void):()=>void {this.listeners.add(listener);return()=>{this.listeners.delete(listener);};}
   private publish():void {
     this.state.revision++;for(const listener of this.listeners)try{listener(this.snapshot());}catch{/* A display cannot interrupt Discord or the HTTP lifecycle. */}
@@ -44,7 +49,7 @@ export class NoteIntroductionFeed {
     this.controller?.abort();this.controller=null;this.pending=null;
   }
   private clear(forget:boolean):void {
-    this.cancel();if(forget){this.seen.clear();this.deleted.clear();}
+    this.cancel();this.currentAvatar=undefined;if(forget){this.seen.clear();this.deleted.clear();}
     const revision=this.state.revision;this.state={...emptyNoteIntroduction(this.configuration.enabled),revision};this.publish();
   }
   configure(settings:NoteIntroductionSettings):void {
@@ -55,7 +60,7 @@ export class NoteIntroductionFeed {
   }
   dismiss():void {if(!this.stopped)this.clear(false);}
   dispose():void {
-    if(this.stopped)return;this.stopped=true;this.cancel();this.seen.clear();this.deleted.clear();this.cooldowns.clear();this.listeners.clear();
+    if(this.stopped)return;this.stopped=true;this.cancel();this.currentAvatar=undefined;this.seen.clear();this.deleted.clear();this.cooldowns.clear();this.listeners.clear();
     this.state={...emptyNoteIntroduction(false),revision:this.state.revision+1};
   }
   private remember(key:string,url:string|null):void {
@@ -101,7 +106,7 @@ export class NoteIntroductionFeed {
   private removeSource(channelId:string,messageId:string):void {
     let changed=false;
     if(this.pending&&sameSource(this.pending.source,channelId,messageId)){this.cancel();changed=true;}
-    if(this.state.card&&sameSource(this.state.card,channelId,messageId)){this.state.card=null;changed=true;}
+    if(this.state.card&&sameSource(this.state.card,channelId,messageId)){this.state.card=null;this.currentAvatar=undefined;changed=true;}
     if(!changed)return;
     if(!this.pending){this.state.pendingUrl=null;this.state.errorCode=null;this.state.retryAt=null;this.state.status=this.state.card?'showing':'idle';}
     this.publish();
@@ -136,7 +141,8 @@ export class NoteIntroductionFeed {
     try{
       const note=await fetchIntroducedNote(pending.target,this.configuration,controller.signal,this.deps);
       if(!this.current(pending))return;
-      this.state.card={...note,...pending.source,presentationId:++this.presentation};this.pending=null;this.controller=null;
+      const {avatarSource,...card}=note;this.currentAvatar=avatarSource;
+      this.state.card={...card,...pending.source,presentationId:++this.presentation};this.pending=null;this.controller=null;
       this.state.status='showing';this.state.pendingUrl=null;this.state.errorCode=null;this.state.retryAt=null;this.publish();
     }catch(error){
       if(!this.current(pending))return;this.controller=null;

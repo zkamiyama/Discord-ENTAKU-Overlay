@@ -29,6 +29,7 @@ import type { ServerWebSocket } from 'bun';
 import { AppEngine } from '../domain/engine.ts';
 import { validHost, validOrigin } from './security.ts';
 import { AvatarCache } from './avatar-cache.ts';
+import {MisskeyAvatarCache} from './misskey-avatar-cache.ts';
 export interface WebAsset { body: string; type: string; encoding?: 'base64' }
 export type WebAssets = Record<string, WebAsset>;
 interface SocketData { environmentPreview?:boolean; chat?:boolean; misskey?:boolean; noteIntroduction?:boolean; messages: number; windowStart: number; frame?:number }
@@ -41,6 +42,7 @@ export interface ServerOptions {
   /** Inject null for an externally managed or synthetic feed. */
   misskeyStream?: MisskeyStream|null;
   noteIntroduction?:NoteIntroductionFeed;
+  misskeyAvatarFetch?:typeof fetch;
   avatarStore?: AvatarStore;
   studioStore?: StudioStore;
   presets?: PresetStore;
@@ -60,6 +62,7 @@ export function startServer(options: ServerOptions) {
     return {version:VERSION,runtime:Bun.version,platform:process.platform,source:state.source,connection:state.connection,errorCode:state.errorCode,participantCount:state.participants.filter(p=>p.presence==='present').length,capacity:state.session.capacity,rssBytes:process.memoryUsage().rss,events:journal.snapshot(),render,recording:recording.info(now()),replay:options.replay?.status()??null};
   };
   const avatars = new AvatarCache();
+  const misskeyAvatars=new MisskeyAvatarCache(options.misskeyAvatarFetch);
   const studioStore=options.studioStore??new StudioStore();
   const presets=options.presets??new PresetStore();
   const customAssets = options.avatarStore ?? new AvatarStore();
@@ -136,7 +139,7 @@ export function startServer(options: ServerOptions) {
     if(!packet){broadcast();return;}
     socket.data.frame=sendEncoded(socket,packet.full())?packet.frame:undefined;
   };
-  const context={options,now,settings,environment,studioStore,customAssets,presets,avatars,recording,vcChat,misskey,misskeyStream,noteIntroduction,diagnostic,broadcast,serial};
+  const context={options,now,settings,environment,studioStore,customAssets,presets,avatars,recording,vcChat,misskey,misskeyStream,noteIntroduction,misskeyAvatars,diagnostic,broadcast,serial};
   const routes=[statusRoutes(context),misskeyRoutes(context),noteIntroductionRoutes(context),environmentRoutes(context),assetRoutes(context),commandRoute(context)];
   const server = Bun.serve<SocketData>({
     hostname: '127.0.0.1', port: options.port, maxRequestBodySize: Math.max(MAX_STUDIO_UNPACKED_BYTES,GAUSSIAN_LIMITS.archiveBytes,GAUSSIAN_LIMITS.unpackedBytes,ENVIRONMENT_LIMITS.archiveBytes) + 1024*1024,
@@ -203,7 +206,7 @@ export function startServer(options: ServerOptions) {
     urls: { overlay: `http://127.0.0.1:${server.port}/overlay`, dock: `http://127.0.0.1:${server.port}/dock` },
     stop():Promise<void> {
       return stopped??=(async()=>{
-        stopping=true;offEvents();offChat();offChatChanges();offMisskey();offIntroduction();noteIntroduction.dispose();misskeyStream?.stop();clearInterval(timer);
+        stopping=true;offEvents();offChat();offChatChanges();offMisskey();offIntroduction();misskeyAvatars.dispose();noteIntroduction.dispose();misskeyStream?.stop();clearInterval(timer);
         const drained=mutations.close();
         for(const socket of clients)closeSocket(socket,1001,'SHUTDOWN');
         try{await server.stop(true);}finally{await drained;misskeyStream?.dispose();misskey.dispose();}

@@ -309,3 +309,17 @@ test('indefinite mode still filters cheers and cooldown, then replaces only the 
   expect(f.feed.snapshot().rejected['blocked-word']).toBe(1);
   expect(f.feed.snapshot().rejected.repetition).toBeUndefined();
 });
+
+test('initial history and live replacement both authorize only visible avatar references',()=>{
+ const f=fixture({lifetimeMs:0,maxCards:1});
+ const first=f.note('old');const old={...first,user:{...first.user,avatarUrl:'https://cdn.example.com/old.gif'}};
+ expect(f.feed.seedLatest([old],f.feed.historyGeneration)).toBe('full');
+ const key=f.feed.snapshot().cards[0]!.avatarKey!;
+ expect(key).toMatch(/^[a-f0-9]{64}$/);expect(JSON.stringify(f.feed.snapshot())).not.toContain('cdn.example.com');
+ expect(f.feed.avatarSource(key)?.url).toBe('https://cdn.example.com/old.gif');
+ const next=f.note('new');expect(f.feed.ingest({...next,user:{...next.user,avatarUrl:'https://cdn.example.com/new.gif'}})).toBe(true);
+ expect(f.feed.avatarSource(key)).toBeUndefined();
+ const current=f.feed.snapshot().cards[0]!.avatarKey!;
+ expect(f.feed.avatarSource(current)?.url).toBe('https://cdn.example.com/new.gif');
+ f.feed.clear();expect(f.feed.avatarSource(current)).toBeUndefined();
+});
