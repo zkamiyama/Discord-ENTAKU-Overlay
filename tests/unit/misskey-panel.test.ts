@@ -41,3 +41,111 @@ test('blocking a poster preserves the displayed settings baseline and cannot sil
   if(originalWindow)Object.defineProperty(globalThis,'window',originalWindow);else Reflect.deleteProperty(globalThis,'window');
  }
 });
+
+async function setupPanel(){
+ const originalDocument=Object.getOwnPropertyDescriptor(globalThis,'document'),originalWindow=Object.getOwnPropertyDescriptor(globalThis,'window');
+ const elements=new Map<string,Element>(),get=(id:string)=>{let element=elements.get('misskey-'+id);if(!element){element=new Element();elements.set('misskey-'+id,element);}return element;};
+ const listeners=new Map<string,()=>void>();
+ Object.defineProperty(globalThis,'document',{configurable:true,value:{getElementById:(id:string)=>get(id.replace(/^misskey-/,'')),createElement:()=>new Element()}});
+ Object.defineProperty(globalThis,'window',{configurable:true,value:{addEventListener:(name:string,callback:()=>void)=>listeners.set(name,callback)}});
+ let saved={generation:0,settings:{...structuredClone(DEFAULT_MISSKEY_SETTINGS),enabled:true}};
+ const writes:Array<{settings:MisskeySettings;generation:number}>=[],controls:Array<{action:'clear'|'pause';paused?:boolean}>=[];
+ const client={watchMisskey:()=>{},onMisskey:(_state:ReturnType<typeof emptyMisskeyState>|null)=>{},misskeySettings:async()=>structuredClone(saved),
+  setMisskeySettings:async(settings:MisskeySettings,generation:number)=>{
+   writes.push({settings:structuredClone(settings),generation});expect(generation).toBe(saved.generation);
+   saved={generation:generation+1,settings:structuredClone(settings)};return structuredClone(saved);
+  },
+  controlMisskey:async(action:'clear'|'pause',paused?:boolean)=>{controls.push({action,paused});},
+ };
+ const restore=()=>{
+  if(originalDocument)Object.defineProperty(globalThis,'document',originalDocument);else Reflect.deleteProperty(globalThis,'document');
+  if(originalWindow)Object.defineProperty(globalThis,'window',originalWindow);else Reflect.deleteProperty(globalThis,'window');
+ };
+ try{
+  new MisskeyPanel(client as unknown as StudioClient);
+  client.onMisskey({...emptyMisskeyState(),status:'live'});await settle();
+  return {get,client,writes,controls,snapshot:()=>structuredClone(saved),hide:()=>listeners.get('pagehide')?.(),restore};
+ }catch(error){restore();throw error;}
+}
+
+for(const input of [
+ {instance:' misskey.example.com ',tag:'＃配信タグ',expectedTag:'配信タグ'},
+ {instance:' HTTPS://MiSSKey.Example.COM/ ',tag:' #NextTag ',expectedTag:'NextTag'},
+])test(`Dock normalizes the subscription source before saving ${input.instance.trim()} and ${input.tag.trim()}`,async()=>{
+ const f=await setupPanel();
+ try{
+  f.get('enabled').checked=true;f.get('instance').value=input.instance;f.get('tag').value=input.tag;
+  f.get('form').onsubmit({preventDefault(){}});await settle();
+  expect(f.writes).toHaveLength(1);
+  expect(f.writes[0]).toMatchObject({generation:0,settings:{enabled:true,instanceUrl:'https://misskey.example.com',hashtag:input.expectedTag}});
+  expect(f.get('instance').value).toBe('https://misskey.example.com');expect(f.get('tag').value).toBe(input.expectedTag);
+  expect(f.get('feedback').dataset.error).toBe('false');expect(f.get('save').disabled).toBe(false);
+ }finally{f.restore();}
+});
+
+test('Dock rejects invalid instance input before writing settings and explains the field in Japanese',async()=>{
+ const f=await setupPanel();
+ try{
+  for(const value of ['', 'http://misskey.example.com','https://user:secret@misskey.example.com','https://misskey.example.com:8443',
+   'https://misskey.example.com/notes/123','misskey.example.com?tag=Next','localhost','127.0.0.1']){
+   f.get('instance').value=value;f.get('feedback').textContent='検証前';
+   f.get('form').onsubmit({preventDefault(){}});await settle();
+   expect(f.writes).toHaveLength(0);expect(f.get('feedback').dataset.error).toBe('true');
+   expect(f.get('feedback').textContent).toContain('インスタンス');expect(f.get('feedback').textContent).not.toContain('MISSKEY_INSTANCE_INVALID');
+   expect(f.get('save').disabled).toBe(false);
+  }
+ }finally{f.restore();}
+});
+
+test('Dock rejects invalid hashtag input before writing settings and explains the field in Japanese',async()=>{
+ const f=await setupPanel();
+ try{
+  for(const value of ['', '＃','two tags','#one #two','tag\u200bhidden','x'.repeat(129)]){
+   f.get('tag').value=value;f.get('feedback').textContent='検証前';
+   f.get('form').onsubmit({preventDefault(){}});await settle();
+   expect(f.writes).toHaveLength(0);expect(f.get('feedback').dataset.error).toBe('true');
+   expect(f.get('feedback').textContent).toContain('タグ');expect(f.get('feedback').textContent).not.toContain('MISSKEY_TAG_INVALID');
+   expect(f.get('save').disabled).toBe(false);
+  }
+ }finally{f.restore();}
+});
+
+test('Dock pause and clear are sent while a subscription settings save remains pending',async()=>{
+ const f=await setupPanel();let release!:()=>void,entered=false;
+ const pending=new Promise<void>(resolve=>{release=resolve;}),commit=f.client.setMisskeySettings;
+ f.client.setMisskeySettings=async(settings,generation)=>{entered=true;await pending;return commit(settings,generation);};
+ try{
+  f.get('tag').value='NextTag';f.get('form').onsubmit({preventDefault(){}});await settle();
+  expect(entered).toBe(true);expect(f.writes).toHaveLength(0);expect(f.get('save').disabled).toBe(true);
+  f.get('pause').onclick();f.get('clear').onclick();await settle();
+  expect(f.controls).toEqual([{action:'pause',paused:true},{action:'clear',paused:undefined}]);
+  expect(f.writes).toHaveLength(0);
+  release();await settle();expect(f.writes).toHaveLength(1);expect(f.snapshot().settings.hashtag).toBe('NextTag');
+ }finally{release();await settle();f.restore();}
+});
+
+test('a late Dock control completion cannot replace feedback after pagehide',async()=>{
+ const f=await setupPanel();let release!:()=>void;
+ const pending=new Promise<void>(resolve=>{release=resolve;}),control=f.client.controlMisskey;
+ f.client.controlMisskey=async(action,paused)=>{await control(action,paused);await pending;};
+ try{
+  f.get('clear').onclick();await settle();expect(f.controls).toEqual([{action:'clear',paused:undefined}]);
+  f.hide();f.get('feedback').textContent='画面終了後';f.get('feedback').dataset.error='unchanged';
+  release();await settle();
+  expect(f.get('feedback').textContent).toBe('画面終了後');expect(f.get('feedback').dataset.error).toBe('unchanged');
+ }finally{release();await settle();f.restore();}
+});
+
+for(const outcome of ['success','failure'] as const)test(`a late ${outcome} from an older Dock control does not replace the newest control feedback`,async()=>{
+ const f=await setupPanel();let release!:()=>void,reject!:(error:Error)=>void;
+ const pending=new Promise<void>((resolve,fail)=>{release=resolve;reject=fail;}),control=f.client.controlMisskey;
+ f.client.controlMisskey=async(action,paused)=>{await control(action,paused);if(action==='pause')await pending;};
+ try{
+  f.get('pause').onclick();await settle();f.get('clear').onclick();await settle();
+  expect(f.controls).toEqual([{action:'pause',paused:true},{action:'clear',paused:undefined}]);
+  const feedback=f.get('feedback').textContent;expect(feedback).toContain('消去しました');expect(f.get('feedback').dataset.error).toBe('false');
+  if(outcome==='success')release();else reject(new Error('OLD_CONTROL_FAILED'));
+  await settle();
+  expect(f.get('feedback').textContent).toBe(feedback);expect(f.get('feedback').dataset.error).toBe('false');
+ }finally{release();await settle();f.restore();}
+});

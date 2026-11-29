@@ -25,7 +25,7 @@ test('environment ZIP restores settings and assets while saved cast stays in its
  await expect(page.locator('#studio-feedback')).toHaveText('適用しました',{timeout:30000});
  await page.locator('#camera-settings > summary').click();await page.locator('#camera-fov').fill('19');await page.locator('#camera-fov').press('Tab');
  await page.locator('#theme').selectOption('dark');
- await page.locator('#misskey-panel > summary').click();await page.locator('#misskey-tag').fill('移行前');await page.locator('#misskey-save').click();
+ await page.locator('#misskey-panel').evaluate((el:HTMLDetailsElement)=>el.open=true);await page.locator('#misskey-tag').fill('移行前');await page.locator('#misskey-save').click();
  await expect(page.locator('#misskey-feedback')).toContainText('保存しました');
  await page.locator('#preset-select').selectOption('__new__');await page.locator('#preset-name').fill('保存した環境');await page.locator('#preset-save').click();
  await expect(page.locator('#preset-dialog')).not.toBeVisible();await expect(page.locator('#preset-select')).toHaveValue('保存した環境.json');
@@ -86,10 +86,10 @@ test('invalid ZIP leaves settings unchanged and a later selection replaces an ea
 
 test('refreshing the shared settings generation never overwrites a concurrent Misskey change',async({page,context})=>{
  await page.goto('/dock');await expect(page.locator('#transport')).toHaveText('接続済み');
- await page.locator('#misskey-panel > summary').click();await expect(page.locator('#misskey-save')).toBeEnabled();
+ await page.locator('#misskey-panel').evaluate((el:HTMLDetailsElement)=>el.open=true);await expect(page.locator('#misskey-save')).toBeEnabled();
  await page.locator('#misskey-tag').fill('自分の下書き');
  const other=await context.newPage();await other.goto('/dock');await expect(other.locator('#transport')).toHaveText('接続済み');
- await other.locator('#misskey-panel > summary').click();await other.locator('#misskey-tag').fill('別の画面で保存');await other.locator('#misskey-save').click();
+ await other.locator('#misskey-panel').evaluate((el:HTMLDetailsElement)=>el.open=true);await other.locator('#misskey-tag').fill('別の画面で保存');await other.locator('#misskey-save').click();
  await expect(other.locator('#misskey-feedback')).toContainText('保存しました');
  await page.locator('#misskey-save').click();await expect(page.locator('#misskey-feedback')).toContainText('設定が別の操作で更新されました');
  await expect(page.locator('#misskey-tag')).toHaveValue('別の画面で保存');
