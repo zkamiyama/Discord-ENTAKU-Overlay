@@ -1,12 +1,13 @@
 import type {MisskeySettings,MisskeyState,MisskeyRejectReason} from '../../contracts/misskey.ts';
+import {normalizeMisskeyInstance,normalizeMisskeyTag} from '../../misskey/settings.ts';
 import {StudioClient} from '../shared/client.ts';
 const get=<T extends HTMLElement>(id:string)=>document.getElementById('misskey-'+id) as T;
 const labels:Record<string,string>={disabled:'停止中',connecting:'購読を接続中',live:'受信中',reconnecting:'再接続を待機中',error:'接続を確認してください'};
 const reasons:Record<MisskeyRejectReason,string>={'invalid':'不正なデータ','not-public':'公開範囲','remote':'別インスタンス','wrong-tag':'対象外タグ','sensitive':'CW・センシティブ','empty':'本文なし','blocked-word':'除外語句','blocked-user':'除外投稿者','repetition':'反復','duplicate':'重複','user-limit':'投稿者の上限','queue-full':'待機上限','too-old':'期限外','rate-limit':'短時間の大量投稿'};
-const errors:Record<string,string>={SETTINGS_CONFLICT:'設定が別の操作で更新されました。現在の値を読み直しました。変更を確認してもう一度保存してください。',MISSKEY_SETTINGS_INVALID:'接続先・タグ・表示上限・除外リストを確認してください。',SETTINGS_WRITE_FAILED:'設定を保存できませんでした。以前の設定を維持しています。'};
+const errors:Record<string,string>={SETTINGS_CONFLICT:'設定が別の操作で更新されました。現在の値を読み直しました。変更を確認してもう一度保存してください。',MISSKEY_INSTANCE_INVALID:'インスタンスは公開ホスト名か https:// で始まるURLを入力してください。ポート・認証情報・パスは指定できません。',MISSKEY_TAG_INVALID:'ハッシュタグは1つ入力してください。先頭の # は省略できます。空白や途中の # は使えません。',MISSKEY_SETTINGS_INVALID:'接続先・タグ・表示上限・除外リストを確認してください。',SETTINGS_WRITE_FAILED:'設定を保存できませんでした。以前の設定を維持しています。'};
 export class MisskeyPanel {
  private current:{generation:number;settings:MisskeySettings}|null=null;
- private loading=false;private busy=false;private request=0;private stopped=false;
+ private loading=false;private busy=false;private request=0;private controlRequest=0;private stopped=false;
  private lastState:MisskeyState|null=null;
  constructor(private client:StudioClient){
   client.onMisskey=state=>{this.lastState=state;this.render(state);if(state&&!this.current)void this.load();};
@@ -30,7 +31,14 @@ export class MisskeyPanel {
  }
  private read():MisskeySettings{
   const lines=(id:string)=>get<HTMLTextAreaElement>(id).value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
-  return {enabled:get<HTMLInputElement>('enabled').checked,instanceUrl:get<HTMLInputElement>('instance').value,hashtag:get<HTMLInputElement>('tag').value,
+  const instance=get<HTMLInputElement>('instance').value.trim();let instanceUrl:string,hashtag:string;
+  // Accept a hostname in the Dock, then use the same strict source validators
+  // as the server. An explicit unsupported scheme is never silently rewritten.
+  try{instanceUrl=normalizeMisskeyInstance(/^[a-z][a-z0-9+.-]*:/i.test(instance)?instance:`https://${instance}`);}
+  catch{throw new Error('MISSKEY_INSTANCE_INVALID');}
+  try{hashtag=normalizeMisskeyTag(get<HTMLInputElement>('tag').value);}
+  catch{throw new Error('MISSKEY_TAG_INVALID');}
+  return {enabled:get<HTMLInputElement>('enabled').checked,instanceUrl,hashtag,
    localOnly:get<HTMLInputElement>('local').checked,includeHome:get<HTMLInputElement>('home').checked,maxCards:get<HTMLInputElement>('max').valueAsNumber,maxPerUser:get<HTMLInputElement>('per-user').valueAsNumber,
    lifetimeMs:get<HTMLInputElement>('lifetime').valueAsNumber*1000,maxCharacters:get<HTMLInputElement>('characters').valueAsNumber,blockedWords:lines('words'),blockedUsers:lines('users')};
  }
@@ -42,7 +50,9 @@ export class MisskeyPanel {
  }
  private feedback(error:unknown):void{const code=error instanceof Error?error.message:String(error);get('feedback').textContent=errors[code]??code;get('feedback').dataset.error='true';}
  private async save():Promise<void>{
-  if(!this.current||this.busy)return;const baseline=this.current,draft=this.read();this.busy=true;get<HTMLButtonElement>('save').disabled=true;
+  if(!this.current||this.busy||this.loading||this.stopped)return;
+  let draft:MisskeySettings;try{draft=this.read();}catch(error){this.feedback(error);return;}
+  const baseline=this.current;this.busy=true;get<HTMLButtonElement>('save').disabled=true;
   try{
    // The generation covers all settings. An unrelated camera or studio edit
    // must not invalidate this draft; another Misskey edit still needs review.
@@ -55,19 +65,28 @@ export class MisskeyPanel {
   finally{this.busy=false;get<HTMLButtonElement>('save').disabled=!this.current;}
  }
  private async control(action:'clear'|'pause',paused?:boolean):Promise<void>{
-  if(this.busy)return;
-  try{await this.client.controlMisskey(action,paused);get('feedback').textContent=action==='clear'?'表示と待機中のノートを消去しました。':paused?'表示を一時停止しました。':'表示を再開しました。';get('feedback').dataset.error='false';}
-  catch(error){this.feedback(error);}
+  // Takedowns remain available while settings validation or saving is pending.
+  if(this.stopped)return;const request=++this.controlRequest;
+  try{
+   await this.client.controlMisskey(action,paused);if(this.stopped||request!==this.controlRequest)return;
+   get('feedback').textContent=action==='clear'?'表示と待機中のノートを消去しました。':paused?'表示を一時停止しました。':'表示を再開しました。';get('feedback').dataset.error='false';
+  }catch(error){if(!this.stopped&&request===this.controlRequest)this.feedback(error);}
  }
  private async blockUser(userId:string):Promise<void>{
-  if(this.busy)return;this.busy=true;get<HTMLButtonElement>('save').disabled=true;
+  if(this.busy||this.loading||!this.current)return;
+  const baseline=this.current;this.busy=true;get<HTMLButtonElement>('save').disabled=true;
   try{
    const current=await this.client.misskeySettings();
+   if(this.stopped||this.current!==baseline)return;
    const next=await this.client.setMisskeySettings({...current.settings,blockedUsers:[...new Set([...current.settings.blockedUsers,userId])]},current.generation);
-   this.current=next;
-   const draft=get<HTMLTextAreaElement>('users');draft.value=[...new Set([...draft.value.split(/\r?\n/).filter(Boolean),...next.settings.blockedUsers])].join('\n');
+   if(this.stopped||this.current!==baseline)return;
+   // Only this explicitly requested block becomes part of the form's baseline.
+   // Other settings read from another Dock were never shown in this form; using
+   // them as its baseline would silently approve overwriting them on Save.
+   this.current={generation:next.generation,settings:{...baseline.settings,blockedUsers:[...new Set([...baseline.settings.blockedUsers,userId])]}};
+   const draft=get<HTMLTextAreaElement>('users');draft.value=[...new Set([...draft.value.split(/\r?\n/).filter(Boolean),userId])].join('\n');
    get('feedback').textContent='この投稿者を除外しました。表示中・待機中のノートを消去し、以後の投稿も除外します。';get('feedback').dataset.error='false';
-  }catch(error){this.feedback(error);}
+  }catch(error){if(!this.stopped&&this.current===baseline)this.feedback(error);}
   finally{this.busy=false;get<HTMLButtonElement>('save').disabled=!this.current;}
  }
  private render(state:MisskeyState|null):void{

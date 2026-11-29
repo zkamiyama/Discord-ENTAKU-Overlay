@@ -9,6 +9,15 @@ async function setup(page:Page){
  await page.route('**/static/gaussian-render-probe.js',route=>route.fulfill({contentType:'text/javascript',body:probe}));
  await page.goto('/gaussian-render-probe');await page.waitForFunction(()=>!!(window as any).gaussianRenderProbe,{},{timeout:90000});return errors;
 }
+test('a Gaussian draw failure keeps world frames advancing and a bounded retry restores splats',async({page})=>{
+ test.setTimeout(90000);const errors=await setup(page);
+ const result=await page.evaluate(()=>(window as any).gaussianRenderProbe.failAndRecover());
+ expect(result.before.stats.red).toBeGreaterThan(1000);
+ expect(result.failed.runtime.renderFailed).toBe(true);expect(result.failed.runtime.views).toHaveLength(0);
+ expect(result.failed.stats.red).toBe(0);expect(result.continued.changed).toBeGreaterThan(1000);
+ expect(result.recovered.runtime.renderFailed).toBe(false);expect(result.recovered.stats.red).toBeGreaterThan(1000);
+ expect(errors).toEqual([]);
+});
 test('Misskey background cards do not cover Gaussian people after a stage translation',async({page})=>{
  test.setTimeout(120000);const errors=await setup(page);
  const result=await page.evaluate(()=>(window as any).gaussianRenderProbe.misskeyBehindGaussian());

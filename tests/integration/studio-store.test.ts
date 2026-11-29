@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zipSync } from 'fflate';
-import { StudioStore, unpackStudioZip } from '../../src/studio/store.ts';
+import { StudioStore, unpackStudioZip, type StudioBundle } from '../../src/studio/store.ts';
 import { DEFAULT_STUDIO_SCENE } from '../../src/studio/manifest.ts';
 import { SettingsStore } from '../../src/storage/settings-store.ts';
 import { resolveStudioReference } from '../../src/studio/gltf.ts';
@@ -46,4 +47,78 @@ test('literal percent file names survive import and ZIP expansion is bounded eve
  const bomb=zipSync({'bomb.bin':new Uint8Array(33*1024*1024)},{level:6});
  new DataView(bomb.buffer,bomb.byteOffset,bomb.byteLength).setUint32(22,1,true);
  expect(()=>unpackStudioZip(bomb)).toThrow();
+});
+
+test('verified reimport repairs missing blobs and corrupt metadata without changing a bundle ID',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'entaku-studio-repair-'));
+ try{
+  const store=new StudioStore(dir),source=files(),bundle=await store.importFiles(source),root=join(dir,'assets','studios',bundle.bundleId);
+  await rm(join(root,bundle.files.find(file=>file.path==='shared/mesh.bin')!.hash));
+  expect(await store.importFiles(source)).toEqual(bundle);
+  expect((await store.file(bundle.bundleId,'shared/mesh.bin')).bytes).toEqual(source[1]!.bytes);
+  await writeFile(join(root,'bundle.json'),'{incomplete');
+  const restarted=new StudioStore(dir);expect(await restarted.importFiles(source)).toEqual(bundle);
+  expect(await new StudioStore(dir).bundle(bundle.bundleId)).toEqual(bundle);
+  expect(await restarted.list()).toHaveLength(1);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('a Studio batch validates every entry and counts distinct IDs before publishing any new bundle',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'entaku-studio-batch-quota-'));
+ const source=(index:number)=>[{path:'room.gltf',bytes:json({asset:{version:'2.0',generator:String(index)}})}];
+ try{
+  const store=new StudioStore(dir);
+  await expect(store.importBatch([{files:source(31)},{files:[]}])).rejects.toThrow('STUDIO_FILE_LIMIT');
+  expect(await store.list()).toEqual([]);
+  for(let index=0;index<31;index++)await store.importFiles(source(index));
+  const before=(await readdir(join(dir,'assets','studios'))).sort();
+  await expect(store.importBatch([{files:source(31)},{files:source(32)}])).rejects.toThrow('STUDIO_STORE_FULL');
+  expect((await readdir(join(dir,'assets','studios'))).sort()).toEqual(before);
+  const [first,duplicate]=await store.importBatch([{files:source(31)},{files:source(31)}]);
+  expect(first).toEqual(duplicate);expect(await store.list()).toHaveLength(32);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('a Studio batch charges every logical file and its combined size before repairing any index',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'entaku-studio-batch-bytes-'));
+ const hash=(bytes:Uint8Array|string)=>createHash('sha256').update(bytes).digest('hex');
+ try{
+  const root=join(dir,'assets','studios'),block=new Uint8Array(1024*1024),blockHash=hash(block);
+  // Five valid indexes each name the same 1 MiB blob through 99 logical paths.
+  // Materialize the deduplicated files directly to keep fixture I/O small.
+  for(let index=0;index<5;index++){
+   const entry='room.gltf',model=json({asset:{version:'2.0',generator:String(index)}}),metadata=[
+    ...Array.from({length:99},(_,i)=>({path:`part-${i}.bin`,hash:blockHash,byteLength:block.length,mime:'application/octet-stream'})),
+    {path:entry,hash:hash(model),byteLength:model.length,mime:'model/gltf+json'},
+   ].sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
+   const bundleId=hash(JSON.stringify({entry,files:metadata})),bundle:StudioBundle={schemaVersion:1,bundleId,entry,files:metadata,byteLength:metadata.reduce((sum,file)=>sum+file.byteLength,0)};
+   const target=join(root,bundleId);await mkdir(target,{recursive:true});
+   await writeFile(join(target,blockHash),block);await writeFile(join(target,hash(model)),model);await writeFile(join(target,'bundle.json'),JSON.stringify(bundle));
+  }
+  const store=new StudioStore(dir),before=(await readdir(root)).sort(),incoming=new Uint8Array(10*1024*1024);
+  const sources=[0,1].map(index=>({files:[{path:'new.gltf',bytes:json({asset:{version:'2.0',generator:`new-${index}`}})},{path:'part.bin',bytes:incoming}]}));
+  expect(await store.list()).toHaveLength(5);
+  await expect(store.importBatch(sources)).rejects.toThrow('STUDIO_STORE_FULL');
+  expect((await readdir(root)).sort()).toEqual(before);
+  // One incoming item still fits, preserving ordinary single-import admission.
+  await store.importFiles(sources[0]!.files);expect(await store.list()).toHaveLength(6);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('a Studio batch resumes after a later publication fails and leaves completed content reusable',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'entaku-studio-batch-retry-'));
+ const source=[{files:files()},{files:[{path:'second.gltf',bytes:json({asset:{version:'2.0'}})}]}];
+ try{
+  const expected=await new StudioStore().importBatch(source),root=join(dir,'assets','studios'),blocked=join(root,expected[1]!.bundleId);
+  await mkdir(root,{recursive:true});await writeFile(blocked,'occupied');
+  const store=new StudioStore(dir);
+  await expect(store.importBatch(source)).rejects.toThrow('STUDIO_FILE_REJECTED');
+  expect((await store.file(expected[0]!.bundleId,'shared/mesh.bin')).bytes).toEqual(source[0]!.files[1]!.bytes);
+  expect(await readFile(blocked,'utf8')).toBe('occupied');
+  expect((await readdir(root)).filter(name=>name.startsWith('.'))).toEqual([]);
+  await rm(blocked);
+  const restarted=new StudioStore(dir);expect(await restarted.importBatch(source)).toEqual(expected);
+  expect(await new StudioStore(dir).list()).toHaveLength(2);
+  for(const bundle of expected)for(const file of bundle.files)expect((await restarted.file(bundle.bundleId,file.path)).bytes.length).toBe(file.byteLength);
+ }finally{await rm(dir,{recursive:true,force:true});}
 });

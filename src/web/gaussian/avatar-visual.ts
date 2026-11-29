@@ -92,7 +92,7 @@ export class GaussianAvatarVisual {
   update(opacity: number, speaking: number, glowScale=4): void {
     if (this.mesh) {this.mesh.opacity = opacity;setGaussianSpeechGlow(this.mesh,opacity>.005?speaking:0,glowScale);}
     // Shadows and SSR geometry disappear at the same visibility threshold as the avatar.
-    if (this.geometryRoot) this.geometryRoot.visible = opacity > .005;
+    if (this.geometryRoot) this.geometryRoot.visible = opacity > .005&&!this.runtime.renderFailed;
   }
   private clearAsset(): void {
     this.surface?.dispose();this.surface=undefined;

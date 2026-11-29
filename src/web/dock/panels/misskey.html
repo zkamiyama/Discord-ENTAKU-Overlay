@@ -1,12 +1,19 @@
-<details class="pane" id="misskey-panel">
+<details class="pane" id="misskey-panel" open>
  <summary>Misskey · ハッシュタグカード <span id="misskey-badge">停止中</span></summary>
  <p id="misskey-status" class="metadata" role="status">接続待ち</p>
  <div class="controls"><button id="misskey-pause" type="button">表示を一時停止</button><button id="misskey-clear" type="button">全消去</button></div>
  <p id="misskey-stats" class="metadata">表示 0 / 30</p>
  <form id="misskey-form">
+  <h3>受信先とハッシュタグ</h3>
   <label class="misskey-check"><input id="misskey-enabled" type="checkbox">受信・表示を有効にする</label>
-  <label for="misskey-instance">インスタンス</label><input id="misskey-instance" type="url" value="https://otomad.site" required maxlength="255" spellcheck="false">
-  <label for="misskey-tag">ハッシュタグ</label><input id="misskey-tag" value="NicoMiss" required maxlength="128" spellcheck="false">
+  <label for="misskey-instance">接続先インスタンス</label><input id="misskey-instance" type="text" inputmode="url" placeholder="例: otomad.site" required maxlength="255" spellcheck="false" autocapitalize="none" autocomplete="url" aria-describedby="misskey-instance-help">
+  <p id="misskey-instance-help" class="metadata">ホスト名、または https:// から始まるURLを入力します。</p>
+  <label for="misskey-tag">ハッシュタグ</label><input id="misskey-tag" placeholder="例: #NicoMiss" required maxlength="129" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="misskey-tag-help">
+  <p id="misskey-tag-help" class="metadata">タグは1つ指定します。先頭の #・＃ は付いていても使えます。</p>
+  <button id="misskey-save" type="submit" disabled>保存して反映</button>
+  <p id="misskey-feedback" class="metadata" role="status" aria-live="polite"></p>
+  <p class="metadata">保存すると新しい受信先・タグに切り替わります。一時停止中は、保存後も「表示を再開」を押すまで表示しません。</p>
+  <details id="misskey-advanced" class="misskey-moderation"><summary>表示・除外の詳細設定</summary>
   <label class="misskey-check"><input id="misskey-local" type="checkbox" checked>このインスタンスの投稿者に限定</label>
   <label class="misskey-check"><input id="misskey-home" type="checkbox">ホーム公開のノートも含める</label>
   <p class="metadata">通常はパブリックのみ。ホーム公開は匿名でも閲覧できますが、公開タイムラインには載りません。フォロワー限定・ダイレクトは取得しません。</p>
@@ -21,9 +28,8 @@
    <p class="metadata">初期辞書の脅迫表現に加え、ここで指定した語句を部分一致で照合します。引用や否定文も該当する場合があります。画像・動画は読み込まず、CW付き・センシティブ指定のノートは表示しません。</p>
    <label for="misskey-users">除外する投稿者ID（1行に1つ・最大256件）</label><textarea id="misskey-users" rows="3" spellcheck="false"></textarea>
   </details>
-  <button id="misskey-save" type="submit" disabled>設定を保存</button>
+  </details>
  </form>
- <p id="misskey-feedback" class="metadata" role="status"></p>
  <details><summary>表示中のノートと除外状況</summary><div id="misskey-notes" aria-label="表示中のMisskeyノート"></div><p id="misskey-rejections" class="metadata"></p></details>
  <p class="metadata">本文は保存しません。受信したノートは重複・反復・語句を検査し、長文を省略します。一時停止すると表示と待機中のノートを消し、再開後の新着から表示します。</p>
 </details>

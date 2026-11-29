@@ -26,3 +26,29 @@ test('authorization preserves transport failures instead of claiming the user de
   await expect(new StreamKitCompatAuth(true).authenticate(rpc,true)).rejects.toBe(failure);
  }
 });
+
+test('temporary AUTHENTICATE transport loss preserves a valid token for unattended reconnection',async()=>{
+ for(const code of ['IPC_DISCONNECTED','RPC_PEER_CLOSED','RPC_HEARTBEAT_TIMEOUT','RPC_TIMEOUT']){
+  let exchanges=0,authorizations=0,authenticateCalls=0;
+  const failure=new DiscordError(code);
+  const auth=new StreamKitCompatAuth(true,async()=>{exchanges++;return Response.json({access_token:'SYNTHETIC_TOKEN',expires_in:3600});},()=>1000);
+  const rpc:Pick<RpcClient,'request'>={request:async command=>{
+   if(command==='AUTHORIZE'){authorizations++;return {code:'SYNTHETIC_CODE'};}
+   if(++authenticateCalls===2)throw failure;
+   return {scopes:['rpc','rpc.voice.read']};
+  }};
+  await auth.authenticate(rpc,true);
+  await expect(auth.authenticate(rpc,false)).rejects.toBe(failure);
+  await auth.authenticate(rpc,false);
+  expect(authorizations).toBe(1);expect(exchanges).toBe(1);expect(authenticateCalls).toBe(3);
+ }
+});
+
+test('a rejected AUTHENTICATE invalidates the cached token and never re-prompts on reconnect',async()=>{
+ let exchanges=0,requests=0;
+ const auth=new StreamKitCompatAuth(true,async()=>{exchanges++;return Response.json({access_token:'SYNTHETIC_TOKEN'});});
+ await auth.authenticate({request:async command=>command==='AUTHORIZE'?{code:'SYNTHETIC_CODE'}:{}},true);
+ await expect(auth.authenticate({request:async()=>{requests++;throw new DiscordError('RPC_REJECTED',4004);}},false)).rejects.toThrow('AUTH_REQUIRED');
+ await expect(auth.authenticate({request:async()=>{requests++;return {};}},false)).rejects.toThrow('AUTH_REQUIRED');
+ expect(requests).toBe(1);expect(exchanges).toBe(1);
+});

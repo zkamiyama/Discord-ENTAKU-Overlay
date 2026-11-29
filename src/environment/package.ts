@@ -101,12 +101,14 @@ function verifyFileIds(actual:readonly {path:string;hash:string}[],expected:read
 async function importAssets(content:EnvironmentContent,stores:EnvironmentStores):Promise<void> {
   const m=content.manifest;
   for(const id of m.images)if((await stores.avatars.importImage(content.blobs.get(id)!)).assetId!==id)return fail('ASSET_ID_MISMATCH');
-  for(const s of m.studios){
-    const actual=await stores.studios.importFiles(assetFiles(s.files,content),s.entry);
+  const studios=await stores.studios.importBatch(m.studios.map(s=>({files:assetFiles(s.files,content),entry:s.entry})));
+  for(const [index,s] of m.studios.entries()){
+    const actual=studios[index]!;
     if(actual.bundleId!==s.bundleId||actual.entry!==s.entry)return fail('ASSET_ID_MISMATCH');verifyFileIds(actual.files,s.files);
   }
-  for(const g of m.gaussians){
-    const actual=await stores.avatars.gaussian.importFiles(assetFiles(g.files,content));
+  const gaussians=await stores.avatars.gaussian.importBatch(m.gaussians.map(g=>assetFiles(g.files,content)));
+  for(const [index,g] of m.gaussians.entries()){
+    const actual=gaussians[index]!;
     if(actual.assetId!==g.assetId)return fail('ASSET_ID_MISMATCH');verifyFileIds(actual.files,g.files);
   }
 }
@@ -115,7 +117,6 @@ async function validateStored(content:EnvironmentContent,stores:EnvironmentStore
   for(const id of m.images)await stores.avatars.get(id);
   for(const s of m.studios){
     const actual=await stores.studios.bundle(s.bundleId);if(actual.entry!==s.entry)return fail('ASSET_ID_MISMATCH');verifyFileIds(actual.files,s.files);
-    for(const f of s.files)await stores.studios.file(s.bundleId,f.path);
   }
   for(const g of m.gaussians){verifyFileIds((await stores.avatars.gaussian.asset(g.assetId)).files,g.files);for(const f of g.files)await stores.avatars.gaussian.file(g.assetId,f.path);}
   await stores.studios.validateDraft(m.preset.studio);

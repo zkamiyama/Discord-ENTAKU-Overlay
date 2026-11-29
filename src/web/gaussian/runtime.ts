@@ -6,6 +6,8 @@ import { GaussianAssetCache } from './assets.ts';
 import { installGaussianSpeechGlow, hasSpeakingGaussian } from './speech-glow.ts';
 import {GaussianSpeechHaloPool} from './speech-halo.ts';
 import {GaussianViewPreparation,gaussianViewSelection} from './view-preparation.ts';
+import {RetryBudget} from '../shared/retry-budget.ts';
+import {installGaussianAsyncErrors} from './async-errors.ts';
 
 /** One draw node per scene, one sorter/LoD selection per camera. Source splats
  * are shared; view accumulators, ordering and LoD index textures are not. */
@@ -15,7 +17,7 @@ export class GaussianRuntime {
   private renderingView?: SparkRenderer;
   private halos?:GaussianSpeechHaloPool;
   private readonly views = new Map<THREE.Camera, SparkRenderer>();
-  private readonly preparation=new GaussianViewPreparation();
+  private readonly preparation:GaussianViewPreparation;
   private readonly activeCameras = new Set<THREE.Camera>();
   private readonly uninstall: () => void;
   private users = 0;
@@ -24,7 +26,14 @@ export class GaussianRuntime {
   private totalBudget = 500_000;
   private viewCount = 1;
   private stopped = false;
-  constructor(readonly renderer: THREE.WebGLRenderer, readonly scene: THREE.Scene) {
+  private readonly recovery:RetryBudget;
+  private failed=false;
+  private asynchronousError?:{error:unknown};
+  private healthySince?:number;
+  get renderFailed():boolean{return this.failed;}
+  constructor(readonly renderer: THREE.WebGLRenderer, readonly scene: THREE.Scene, private readonly clock:()=>number=()=>performance.now()) {
+    this.recovery=new RetryBudget(clock);
+    this.preparation=new GaussianViewPreparation(clock);
     this.assets = new GaussianAssetCache(renderer);
     this.uninstall = installGaussianRenderHook(scene, camera => this.render(camera));
   }
@@ -49,21 +58,58 @@ export class GaussianRuntime {
     return () => {
       if (released) return;
       released = true; this.users--;this.membershipVersion++;this.releaseViews();
+      if(!this.users){this.failed=false;this.recovery.reset();}
     };
   }
   private createView(): SparkRenderer {
     // Standard traversal stops before expanding a node would exceed the view
     // budget. Keep that contract explicit when dividing one total across views.
     const view = new SparkRenderer({ renderer: this.renderer, autoUpdate:false,lodSplatCount: Math.floor(this.totalBudget / this.viewCount), enableLod: true, enableDriveLod: true, lodTraverseMode: 'standard', lodRaycast: 0, depthTest: true, depthWrite: false });
-    installGaussianSpeechGlow(view,()=>this.renderingView??view);
-    view.material.toneMapped = false;
-    view.layers.set(1); view.layers.enable(GAUSSIAN_COLOR_LAYER);
-    view.userData.entakuGaussianRenderer = true;
-    view.castShadow = view.receiveShadow = false;
-    return view;
+    try{
+      installGaussianAsyncErrors(view,error=>{
+        if(this.stopped||![...this.views.values()].includes(view))return;
+        view.autoUpdate=false;this.asynchronousError??={error};
+      });
+      installGaussianSpeechGlow(view,()=>this.renderingView??view);
+      view.material.toneMapped = false;
+      view.layers.set(1); view.layers.enable(GAUSSIAN_COLOR_LAYER);
+      view.userData.entakuGaussianRenderer = true;
+      view.castShadow = view.receiveShadow = false;
+      return view;
+    }catch(error){view.dispose();throw error;}
   }
   render(camera: THREE.Camera): void {
     if (this.stopped || !this.users) { this.renderer.render(this.scene, camera); return; }
+    const key=[this.membershipVersion,this.totalBudget,this.viewCount].join('|');
+    if(!this.recovery.canAttempt(key)){this.renderer.render(this.scene,camera);return;}
+    try{
+      if(this.asynchronousError)throw this.asynchronousError.error;
+      this.renderView(camera);
+      // Both split views must complete before a failed attempt is considered
+      // recovered. The healthy first half cannot reset the failing half's budget.
+      const prepared=[...this.activeCameras].every(active=>{
+        const view=this.views.get(active);return !!view&&this.preparation.isReady(view);
+      });
+      if(!prepared)this.healthySince=undefined;
+      // The first healthy split pass is not an unprepared view. Keep the
+      // previous frame's healthy interval until this frame's second pass runs.
+      else if(this.activeCameras.size>=this.viewCount){
+        this.failed=false;
+        // A single ready draw can still reject from Spark's asynchronous work.
+        // Re-arm retries only after sustained health, not each first retry frame.
+        this.healthySince??=this.clock();
+        if(this.clock()-this.healthySince>=5000)this.recovery.succeeded();
+      }
+    }catch(error){
+      // A splat worker/adapter failure must not abort the program's ordinary
+      // Three.js scene. Retire its views, retain source assets, and allow only
+      // the normal bounded retry schedule before remaining on icon fallbacks.
+      this.failed=true;this.recovery.failed();this.releaseViews();
+      console.warn('GAUSSIAN_RENDER_FAILED',error instanceof Error?error.name:'Unknown');
+      this.renderer.render(this.scene,camera);
+    }
+  }
+  private renderView(camera:THREE.Camera):void {
     let view = this.views.get(camera);
     if (!view) {
       // The program normally has exactly main/left/right cameras. A preview or
@@ -127,6 +173,7 @@ export class GaussianRuntime {
   diagnostics() {
     return {
       totalBudget: this.totalBudget, activeViewCount: this.viewCount, instances: this.users, membershipRevision:this.membershipVersion,
+      renderFailed:this.failed,
       assets: this.assets.diagnostics(),
       nativeSurfaces:nativeSurfaceDiagnostics(this.scene),
       rendererMemory: {textures:this.renderer.info.memory.textures,geometries:this.renderer.info.memory.geometries,programs:this.renderer.info.programs?.length??0},
@@ -154,6 +201,7 @@ export class GaussianRuntime {
     };
   }
   private releaseViews(): void {
+    this.asynchronousError=undefined;this.healthySince=undefined;
     this.preparation.clear();
     this.halos?.dispose();this.halos=undefined;
     this.drawNode?.removeFromParent(); this.drawNode = undefined;

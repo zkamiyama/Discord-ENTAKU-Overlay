@@ -73,9 +73,6 @@ export class SettingsService {
   async preset(name:string,revision:number):Promise<Record<string,unknown>>{
     const check=this.guard(revision,true),p=await this.presets.read(name);
     const scene=await this.studios.validateDraft(p.studio);
-    for(const item of scene.objects)if(item.kind==='model'){
-      for(const file of (await this.studios.bundle(item.bundleId)).files)await this.studios.file(item.bundleId,file.path);
-    }
     const profiles=await this.avatars.validateProfiles(await Promise.all(p.avatarProfiles.map(a=>this.avatars.validateDraft(a))));
     const clean=validatePreset({...p,studio:scene,avatarProfiles:profiles});check();
     clean.studio.revision=this.settings.snapshot().studio.revision+1;

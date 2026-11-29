@@ -12,6 +12,7 @@ export function commandRoute(context:RouteContext):HttpRoute {
  const {options,now,settings,presets,recording,broadcast,serial}=context;
  const {engine}=options;
  const replies=new Map<string,{digest:string;result:unknown}>();let demoId=1000;
+ const activeRequests=new Map<string,{digest:string;result:Promise<Response>}>();
  const applyDemo=(event:ProviderEvent)=>{engine.apply(event,now());};
  return async(request,url,port)=>{
       if (request.method === 'POST' && url.pathname === '/api/commands') {
@@ -24,11 +25,15 @@ export function commandRoute(context:RouteContext):HttpRoute {
           return json({error:error instanceof Error&&error.message==='INVALID_COMMAND'?'INVALID_COMMAND':'COMMAND_REJECTED'},422);
         }
         const digest=createHash('sha256').update(raw).digest('hex');
-        return serial(async()=>{
-        try {
-          const prior = replies.get(c.requestId);
-          if (prior) return prior.digest === digest ? json(prior.result) : json({ error: 'REQUEST_ID_CONFLICT' }, 409);
+        if(request.signal.aborted)return json({error:'REQUEST_CANCELLED'},503);
+        const prior=replies.get(c.requestId);
+        if(prior)return prior.digest===digest?json(prior.result):json({error:'REQUEST_ID_CONFLICT'},409);
+        const active=activeRequests.get(c.requestId);
+        if(active)return active.digest===digest?(await active.result).clone():json({error:'REQUEST_ID_CONFLICT'},409);
+        const execute=async()=>{
+          if(request.signal.aborted)return json({error:'REQUEST_CANCELLED'},503);
           if (c.expectedRevision !== engine.currentRevision) return json({ error: 'REVISION_CONFLICT', revision: engine.currentRevision }, 409);
+        try {
           const current = now();let extra:Record<string,unknown>={};
           if(c.type==='preset-save'){
             const preset=capturePreset(engine.snapshot(),c.theme);
@@ -78,7 +83,14 @@ export function commandRoute(context:RouteContext):HttpRoute {
           const status=/_CONFLICT$|_CONTEXT_CHANGED$/.test(code)?409:/_WRITE_FAILED$/.test(code)?500:422;
           return json({ error: code }, status);
         }
-        },request.signal);
+        };
+        // These synchronous on-air controls must not wait for disk validation or
+        // uploads. Their revision change also invalidates an older settings draft.
+        // Reserve the ID before admission, including while the writer is busy.
+        // Each waiter gets its own body; failures and cancellations release the ID.
+        const result=Promise.resolve().then(()=>c.type==='mode'||c.type==='wide'||c.type==='single'?execute():serial(execute,request.signal));
+        activeRequests.set(c.requestId,{digest,result});
+        try{return (await result).clone();}finally{activeRequests.delete(c.requestId);}
       }
  };
 }

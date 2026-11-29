@@ -1,5 +1,5 @@
 import {expect,test} from 'bun:test';
-import {mkdtemp,rm,writeFile,readFile,readdir} from 'node:fs/promises';
+import {mkdtemp,mkdir,rm,writeFile,readFile,readdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {zipSync} from 'fflate';
@@ -84,5 +84,51 @@ test('saved Gaussian instances share the eight-million source budget and failed 
   expect((await new SettingsStore(dir).initialize()).avatarProfiles).toEqual(atLimit);
   // Replacing an assignment keeps the same instance count; it is not an append.
   await saveProfiles(store,settings,atLimit.map((p,i)=>i===0?{...p,offsetX:.1}:p));expect(settings.snapshot().avatarProfiles[0]?.offsetX).toBe(.1);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('verified reimport repairs corrupt Gaussian blobs and missing metadata under the original ID',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'entaku-gaussian-repair-'));
+ try{
+  const store=new GaussianStore(dir),asset=await store.importFiles(fixture.files),root=join(dir,'assets','gaussians',asset.assetId);
+  const source=fixture.files.find(file=>file.path===asset.manifest.splat)!,blob=asset.files.find(file=>file.path===source.path)!;
+  await writeFile(join(root,blob.hash),new Uint8Array(blob.byteLength).fill(1));
+  await expect(store.file(asset.assetId,source.path)).rejects.toThrow('GAUSSIAN_FILE_CORRUPT');
+  expect(await store.importFiles(fixture.files)).toEqual(asset);
+  expect((await store.file(asset.assetId,source.path)).bytes).toEqual(source.bytes);
+  await rm(join(root,'asset.json'));
+  const restarted=new GaussianStore(dir);expect(await restarted.importFiles(fixture.files)).toEqual(asset);
+  expect(await new GaussianStore(dir).asset(asset.assetId)).toEqual(asset);
+  expect(await restarted.list()).toHaveLength(1);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('a Gaussian batch validates every entry and counts distinct IDs before publishing any new asset',async()=>{
+ const store=new GaussianStore(),base=gaussianFixture(0,{proxy:false,format:'spz',count:3});
+ const source=(index:number)=>base.files.map(file=>file.path==='manifest.json'?{...file,bytes:Buffer.from(JSON.stringify({...base.manifest,name:`batch-${index}`}))}:file);
+ await expect(store.importBatch([source(127),[]])).rejects.toThrow('GAUSSIAN_FILE_LIMIT');
+ expect(await store.list()).toEqual([]);
+ for(let index=0;index<127;index++)await store.importFiles(source(index));
+ const before=await store.list();
+ await expect(store.importBatch([source(127),source(128)])).rejects.toThrow('GAUSSIAN_STORE_FULL');
+ expect(await store.list()).toEqual(before);
+ const [first,duplicate]=await store.importBatch([source(127),source(127)]);
+ expect(first).toEqual(duplicate);expect(await store.list()).toHaveLength(128);
+});
+
+test('a Gaussian batch resumes after a later publication fails and leaves completed content reusable',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'entaku-gaussian-batch-retry-')),source=[gaussianFixture(0).files,gaussianFixture(1).files];
+ try{
+  const expected=await new GaussianStore().importBatch(source),root=join(dir,'assets','gaussians'),blocked=join(root,expected[1]!.assetId);
+  await mkdir(root,{recursive:true});await writeFile(blocked,'occupied');
+  const store=new GaussianStore(dir);
+  await expect(store.importBatch(source)).rejects.toThrow('GAUSSIAN_FILE_REJECTED');
+  expect((await store.file(expected[0]!.assetId,'avatar.ply')).bytes).toEqual(source[0]!.find(file=>file.path==='avatar.ply')!.bytes);
+  expect(await readFile(blocked,'utf8')).toBe('occupied');
+  expect((await readdir(root)).filter(name=>name.startsWith('.'))).toEqual([]);
+  await rm(blocked);
+  const restarted=new GaussianStore(dir);expect(await restarted.importBatch(source)).toEqual(expected);
+  expect(await new GaussianStore(dir).list()).toHaveLength(2);
+  for(const asset of expected)for(const file of asset.files)expect((await restarted.file(asset.assetId,file.path)).bytes.length).toBe(file.byteLength);
  }finally{await rm(dir,{recursive:true,force:true});}
 });

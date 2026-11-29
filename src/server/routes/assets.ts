@@ -1,6 +1,7 @@
 import {GAUSSIAN_LIMITS} from '../../assets/gaussian-profile.ts';
 import {unpackStudioZip} from '../../studio/store.ts';
 import {MAX_IMAGE_BYTES} from '../../assets/image.ts';
+import {boundedBytes,boundedText} from '../bounded-body.ts';
 import {validOrigin} from '../security.ts';
 import {json,headers,assetErrors} from '../http.ts';
 import type {RouteContext,HttpRoute} from './context.ts';
@@ -17,11 +18,11 @@ export function assetRoutes(context:RouteContext):HttpRoute {
         try{
           if(gsMatch[2]==='file'){const file=await gaussian.file(gsMatch[1]!,url.searchParams.get('path')??'');return new Response(new Blob([file.bytes as Uint8Array<ArrayBuffer>]),{headers:headers(file.mime)});}
           if(gsMatch[2]==='export'){
-            let manifest:unknown;if(request.method==='POST'){if(Number(request.headers.get('content-length')??0)>GAUSSIAN_LIMITS.manifestBytes)return json({error:'GAUSSIAN_FILE_TOO_LARGE'},413);const body=await request.text();if(body.length>GAUSSIAN_LIMITS.manifestBytes)return json({error:'GAUSSIAN_FILE_TOO_LARGE'},413);manifest=(JSON.parse(body) as {manifest?:unknown}).manifest;}
+            let manifest:unknown;if(request.method==='POST'){const body=await boundedText(request,GAUSSIAN_LIMITS.manifestBytes,'GAUSSIAN_FILE_TOO_LARGE');manifest=(JSON.parse(body) as {manifest?:unknown}).manifest;}
             const zip=await gaussian.exportZip(gsMatch[1]!,manifest);return new Response(new Blob([zip as Uint8Array<ArrayBuffer>]),{headers:{...headers('application/zip'),'Content-Disposition':'attachment; filename="entaku-avatar.zip"'}});
           }
           return json(await gaussian.asset(gsMatch[1]!));
-        }catch(e){const code=e instanceof Error&&/^GAUSSIAN_[A-Z0-9_]+$/.test(e.message)?e.message:'GAUSSIAN_ASSET_NOT_FOUND';return json({error:code},request.method==='POST'?422:404);}
+        }catch(e){const code=e instanceof Error&&/^GAUSSIAN_[A-Z0-9_]+$/.test(e.message)?e.message:'GAUSSIAN_ASSET_NOT_FOUND';return json({error:code},code==='GAUSSIAN_FILE_TOO_LARGE'?413:request.method==='POST'?422:404);}
       }
       if(request.method==='POST'&&url.pathname==='/api/gaussian-assets/import'){
         if(!validOrigin(request,port))return json({error:'ORIGIN_REJECTED'},403);
@@ -75,7 +76,7 @@ export function assetRoutes(context:RouteContext):HttpRoute {
         if (!['image/png','image/webp'].includes(request.headers.get('content-type')??'')) return json({error:'IMAGE_FORMAT_REJECTED'},415);
         if(Number(request.headers.get('content-length')??0)>MAX_IMAGE_BYTES)return json({error:'IMAGE_TOO_LARGE'},413);
         return serial(async()=>{
-          try { const data=new Uint8Array(await request.arrayBuffer());return json(await customAssets.importImage(data),201); }
+          try { const data=await boundedBytes(request,MAX_IMAGE_BYTES,'IMAGE_TOO_LARGE');return json(await customAssets.importImage(data),201); }
           catch(e){const code=e instanceof Error&&assetErrors.has(e.message)?e.message:'ASSET_IMPORT_FAILED';return json({error:code},code==='IMAGE_TOO_LARGE'?413:422);}
         },request.signal);
       }

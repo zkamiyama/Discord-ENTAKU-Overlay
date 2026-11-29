@@ -74,7 +74,11 @@ export class AppEngine {
     this.now = Math.max(this.now, now);
   }
   private clearSpeech(stale: boolean): void {
-    this.membership.clearSpeech(stale);this.pendingManual=null;
+    this.membership.clearSpeech(stale);this.cancelPendingManual();
+  }
+  private cancelPendingManual():void {
+    if(this.pendingManual&&this.director.mode==='MANUAL'&&this.director.autoResumeAtMs===null)this.director.setMode('AUTO');
+    this.pendingManual=null;
   }
   apply(event: ProviderEvent, processingMs = event.receivedAtMs): boolean {
     if (event.sourceGeneration < this.generation) return false;
@@ -175,12 +179,19 @@ export class AppEngine {
   setAvatarProfiles(profiles: readonly AvatarProfile[], expectedRevision: number, now: number, commit?: () => void): void {
     this.settingsTransaction(() => this.replaceAvatarProfiles(profiles, expectedRevision, now),commit);
   }
+  private resetCameraForSettings():void {
+    this.cancelPendingManual();
+    const resumeAt=this.director.autoResumeAtMs;
+    this.director.reset();
+    // A completed manual shot keeps its original lease across new geometry.
+    this.director.autoResumeAtMs=resumeAt;
+  }
   private replaceAvatarProfiles(profiles: readonly AvatarProfile[], expectedRevision: number, now: number): void {
     if(expectedRevision!==this.revision)throw new Error('REVISION_CONFLICT');
     const clean=profiles.map(validateProfile);
     if(new Set(clean.map(p=>p.userId)).size!==clean.length)throw new Error('INVALID_AVATAR_PROFILE');
     this.advance(now);this.cameraContext.invalidate();this.profiles=new Map(clean.map(p=>[p.userId,p]));
-    this.revision++;this.seq++;this.pendingManual=null;this.director.reset();this.layoutHoldUntil=this.now+500;this.allocate();
+    this.revision++;this.seq++;this.resetCameraForSettings();this.layoutHoldUntil=this.now+500;this.allocate();
     this.layoutHoldReason='AVATAR_CHANGED';this.forceWide('AVATAR_CHANGED');this.tick(this.now);
   }
   private configureDirection():void {
@@ -209,7 +220,7 @@ export class AppEngine {
       return;
     }
     this.cameraContext.invalidate();
-    this.revision++;this.seq++;this.pendingManual=null;this.director.reset();
+    this.revision++;this.seq++;this.resetCameraForSettings();
     this.layoutHoldUntil=this.now+1000;this.layoutHoldReason='STUDIO_CHANGED';
     this.forceWide('STUDIO_CHANGED');this.tick(this.now);
   }
@@ -246,7 +257,7 @@ export class AppEngine {
     const byUser = this.byUser();
     const present = this.allocator.snapshot().reservations.filter(r => this.membership.participants.get(r.userId)?.presence === 'present').sort((a, b) => a.slotIndex - b.slotIndex).map(r => r.userId);
     if(this.pendingManual&&this.connection==='ready'&&this.now>=this.layoutHoldUntil){
-      const shot=this.pendingManual;this.pendingManual=null;
+      const shot=this.pendingManual;this.cancelPendingManual();
       if(shot.userIds.every(id=>present.includes(id))){
         const requested=this.director.manual(shot,this.now,this.studio.direction?.manualReturnSeconds??10);
         if(requested.changed)this.camera=this.protect(planCamera(this.camera,shot,requested.reason,byUser,this.layout.straightLength,this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));

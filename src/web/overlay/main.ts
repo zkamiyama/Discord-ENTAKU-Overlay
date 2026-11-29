@@ -53,7 +53,7 @@ function frame(time:number):void{
   metrics.record(delta,prepareMs,performance.now()-submittedAt);frameFailed=false;
   const summary=world.gaussian.frameSummary();
   const cards=world.misskey.stats;
-  publish({...debug,cameraNear:String(near),studioStatus,gaussianInstances:String(summary.instances),
+  publish({...debug,cameraNear:String(near),studioStatus,gaussianRenderStatus:world.gaussian.renderFailed?'FAILED':'READY',gaussianInstances:String(summary.instances),
    gaussianAssets:String(summary.assets),gaussianSelectedSplats:String(summary.selectedSplats),
    meshSpeakerCount:String(world.studio.meshSpeechCount),meshSpeaking:String(world.studio.activeMeshSpeakers),
    misskeyCards:String(cards.visible),misskeyAllocated:String(cards.allocated),misskeyTextureBytes:String(cards.textureBytes),misskeyTextureUpdates:String(cards.textureUpdates),
@@ -70,7 +70,7 @@ function frame(time:number):void{
   if(time-lastFailure>=1000){lastFailure=time;console.warn('OVERLAY_FRAME_FAILED',error instanceof Error?error.name:'Unknown');}
  }
  if(time-reportAt>=1000){
-  reportAt=time;client.reportRender(contextLost?'WEBGL_CONTEXT_LOST':frameFailed?'RENDER_FAILED':world.failures.size?'CUSTOM_AVATAR_UNAVAILABLE':canvas.dataset.studioStatus??'STATE_WAITING',frameMs,renderer.info.render.calls,renderer.info.render.triangles,program.report,metrics.report());
+  reportAt=time;client.reportRender(contextLost?'WEBGL_CONTEXT_LOST':frameFailed?'RENDER_FAILED':world.failures.size||world.gaussian.renderFailed?'CUSTOM_AVATAR_UNAVAILABLE':canvas.dataset.studioStatus??'STATE_WAITING',frameMs,renderer.info.render.calls,renderer.info.render.triangles,program.report,metrics.report());
  }
 }
 frameId=requestAnimationFrame(frame);client.connect();

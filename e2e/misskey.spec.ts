@@ -31,6 +31,7 @@ test('public hashtag cards render in bounded resources, survive split views, and
 test('Dock settings and synthetic input handle scope, safe text, responsive layout and suppression controls',async({page,request})=>{
  await page.goto('/dock');await page.locator('#misskey-panel').evaluate((el:HTMLDetailsElement)=>el.open=true);
  await expect(page.locator('#misskey-save')).toBeEnabled();
+ await page.locator('#misskey-advanced > summary').click();
  await page.locator('#misskey-max').fill('12');await page.locator('#misskey-home').check();await page.locator('#misskey-save').click();
  await expect(page.locator('#misskey-feedback')).toContainText('保存しました');
  const settings=await (await request.get('/api/misskey/settings')).json();expect(settings.settings.maxCards).toBe(12);expect(settings.settings.includeHome).toBe(true);
@@ -45,4 +46,97 @@ test('Dock settings and synthetic input handle scope, safe text, responsive layo
  await request.post('http://127.0.0.1:31341/',{data:{action:'live'}});await request.post('http://127.0.0.1:31341/',{data:{action:'seed',count:1}});
  await expect(page.locator('.misskey-note')).toHaveCount(1);await page.locator('#misskey-clear').click();await expect(page.locator('.misskey-note')).toHaveCount(0);
  await page.locator('#misskey-enabled').uncheck();await page.locator('#misskey-save').click();await expect(page.locator('#misskey-status')).toContainText('停止中');
+});
+
+test('Dock pause and clear remain available while a source change is awaiting save',async({page,request})=>{
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/dock');await expect(page.locator('#misskey-status')).toContainText('受信中');
+ await expect(page.locator('#misskey-save')).toBeEnabled();
+ await request.post('http://127.0.0.1:31341/',{data:{action:'seed',count:1}});
+ expect((await (await request.get('/api/misskey')).json()).cards).toHaveLength(1);
+
+ let held=false,release=()=>{};const pending=new Promise<void>(resolve=>{release=resolve;});
+ await page.route('**/api/misskey/settings',async route=>{
+  if(route.request().method()==='POST'){held=true;await pending;}
+  await route.continue();
+ });
+ try{
+  await page.locator('#misskey-tag').fill('#次の番組');await page.locator('#misskey-save').click();
+  await expect.poll(()=>held).toBe(true);await expect(page.locator('#misskey-save')).toBeDisabled();
+  await page.locator('#misskey-pause').click();
+  await expect(page.locator('#misskey-status')).toContainText('一時停止');
+  const paused=await (await request.get('/api/misskey')).json();
+  expect(paused.paused).toBe(true);expect(paused.cards).toEqual([]);expect(paused.queued).toBe(0);
+  const cleared=page.waitForResponse(response=>response.url().endsWith('/api/misskey/control')&&response.request().postDataJSON()?.action==='clear');
+  await page.locator('#misskey-clear').click();expect((await cleared).ok()).toBe(true);
+  await expect(page.locator('#misskey-feedback')).toContainText('表示と待機中のノートを消去しました');
+  expect((await (await request.get('/api/misskey/settings')).json()).settings.hashtag).toBe('NicoMiss');
+
+  release();await expect(page.locator('#misskey-save')).toBeEnabled();
+  await expect(page.locator('#misskey-feedback')).toContainText('保存しました');
+  await expect(page.locator('#misskey-tag')).toHaveValue('次の番組');
+  await expect(page.locator('#misskey-status')).toContainText('一時停止');
+  const after=await (await request.get('/api/misskey')).json();
+  expect(after.hashtag).toBe('次の番組');expect(after.paused).toBe(true);expect(after.cards).toEqual([]);
+  expect(errors).toEqual([]);
+ }finally{release();}
+});
+
+test.describe('Dock source configuration without external connections',()=>{
+ test.use({misskeyFixture:false});
+ test('instance and hashtag inputs normalize, persist across reload, and reject invalid sources without changing settings',async({page,request})=>{
+  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+  await page.goto('/dock');await expect(page.locator('#transport')).toHaveText('接続済み');
+  await expect(page.locator('#misskey-instance')).toBeVisible();await expect(page.locator('#misskey-tag')).toBeVisible();
+  await expect(page.locator('#misskey-save')).toBeEnabled();await expect(page.locator('#misskey-enabled')).not.toBeChecked();
+  const original=await (await request.get('/api/misskey/settings')).json();expect(original.settings.enabled).toBe(false);
+
+  await page.locator('#misskey-instance').fill('Misskey.IO');await page.locator('#misskey-tag').fill('＃配信テスト');
+  await page.locator('#misskey-save').click();await expect(page.locator('#misskey-feedback')).toContainText('保存しました');
+  await expect(page.locator('#misskey-instance')).toHaveValue('https://misskey.io');
+  await expect(page.locator('#misskey-tag')).toHaveValue('配信テスト');
+  let saved=await (await request.get('/api/misskey/settings')).json();
+  expect(saved.settings).toEqual({...original.settings,instanceUrl:'https://misskey.io',hashtag:'配信テスト'});
+  expect(saved.generation).toBeGreaterThan(original.generation);
+  const state=await (await request.get('/api/misskey')).json();
+  expect(state.status).toBe('disabled');expect(state.instanceUrl).toBe('https://misskey.io');expect(state.hashtag).toBe('配信テスト');
+
+  await page.reload();await expect(page.locator('#misskey-save')).toBeEnabled();
+  await expect(page.locator('#misskey-instance')).toHaveValue('https://misskey.io');
+  await expect(page.locator('#misskey-tag')).toHaveValue('配信テスト');
+  await expect(page.locator('#misskey-enabled')).not.toBeChecked();
+  // Full HTTPS URLs remain supported as well as host-only input.
+  await page.locator('#misskey-instance').fill('https://OTOMAD.site/');await page.locator('#misskey-tag').fill('#次の配信');
+  await page.locator('#misskey-save').click();await expect(page.locator('#misskey-instance')).toHaveValue('https://otomad.site');
+  await expect(page.locator('#misskey-tag')).toHaveValue('次の配信');
+  saved=await (await request.get('/api/misskey/settings')).json();
+  expect(saved.settings).toEqual({...original.settings,instanceUrl:'https://otomad.site',hashtag:'次の配信'});
+
+  const longTag='x'.repeat(128),longHost=`${'a'.repeat(63)}.${'b'.repeat(63)}.example.com`;
+  await page.setViewportSize({width:390,height:900});
+  await page.locator('#misskey-instance').fill(longHost);await page.locator('#misskey-tag').fill('#'+longTag);
+  await page.locator('#misskey-save').click();await expect(page.locator('#misskey-tag')).toHaveValue(longTag);
+  await expect(page.locator('#misskey-status')).toContainText(longHost);await expect(page.locator('#misskey-status')).toContainText(longTag);
+  saved=await (await request.get('/api/misskey/settings')).json();
+  expect(saved.settings).toEqual({...original.settings,instanceUrl:'https://'+longHost,hashtag:longTag});
+  expect(await page.locator('#misskey-status').evaluate(element=>element.scrollWidth<=element.clientWidth)).toBe(true);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+
+  for(const [instance,tag,message] of [
+   ['http://misskey.io','次の配信','インスタンス'],
+   ['127.0.0.1','次の配信','インスタンス'],
+   ['misskey.io','複数 タグ','ハッシュタグ'],
+  ] as const){
+   await page.locator('#misskey-instance').fill(instance);await page.locator('#misskey-tag').fill(tag);
+   await page.locator('#misskey-save').click();
+   await expect(page.locator('#misskey-feedback')).toHaveAttribute('data-error','true');
+   await expect(page.locator('#misskey-feedback')).toContainText(message);
+   await expect(page.locator('#misskey-save')).toBeEnabled();
+   expect(await (await request.get('/api/misskey/settings')).json()).toEqual(saved);
+  }
+  await page.reload();await expect(page.locator('#misskey-save')).toBeEnabled();
+  await expect(page.locator('#misskey-instance')).toHaveValue(saved.settings.instanceUrl);
+  await expect(page.locator('#misskey-tag')).toHaveValue(saved.settings.hashtag);
+  await expect(page.locator('#misskey-status')).toContainText('停止中');expect(errors).toEqual([]);
+ });
 });

@@ -1,10 +1,11 @@
-import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, lstat, readdir, writeFile, rename, unlink } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdir, open, lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspectImage, MAX_IMAGE_BYTES, type ImageInfo } from './image.ts';
 import {GaussianStore} from './gaussian-store.ts';
 import {GAUSSIAN_LIMITS,type GaussianAvatarProfile} from './gaussian-profile.ts';
 import { validateProfile, isGaussianProfile, type ImageAvatarProfile, type AvatarProfile } from './avatar-profile.ts';
+import {publishContentFile} from './content-files.ts';
 export interface StoredImage extends ImageInfo { assetId: string; byteLength: number }
 const validId = (id: string) => /^[a-f0-9]{64}$/.test(id);
 async function readBounded(path: string, maximum: number): Promise<Buffer> {
@@ -34,7 +35,7 @@ export class AvatarStore {
   async importImage(input: Uint8Array): Promise<StoredImage> {
     const info = inspectImage(input), assetId = createHash('sha256').update(input).digest('hex');
     const result = { ...info, assetId, byteLength: input.byteLength };
-    if (this.metadata.has(assetId)) return result;
+    if (!this.directory&&this.metadata.has(assetId)) return result;
     if (!this.directory) {
       if (this.memory.size >= 256 || this.imageBytes + input.byteLength > 128 * 1024 * 1024) throw new Error('ASSET_STORE_FULL');
       this.memory.set(assetId, input.slice()); this.imageBytes += input.byteLength;
@@ -42,14 +43,9 @@ export class AvatarStore {
       const root = join(this.directory, 'assets', 'avatars');
       await mkdir(root, { recursive: true, mode: 0o700 });
       const existing = (await readdir(root)).filter(n => /^[a-f0-9]{64}$/.test(n));
-      let total = 0; for (const name of existing) total += (await lstat(join(root, name))).size;
-      if (!existing.includes(assetId) && (existing.length >= 256 || total + input.byteLength > 512 * 1024 * 1024)) throw new Error('ASSET_STORE_FULL');
-      const temporary = join(root, `.${randomUUID()}.tmp`), target = join(root, assetId);
-      try {
-        await writeFile(temporary, input, { flag: 'wx', mode: 0o600 });
-        // Content-addressed images are immutable; identical uploads have the same bytes.
-        await rename(temporary, target);
-      } finally { await unlink(temporary).catch(() => {}); }
+      let otherBytes = 0; for (const name of existing) if(name!==assetId)otherBytes += (await lstat(join(root, name))).size;
+      if ((!existing.includes(assetId) && existing.length >= 256) || otherBytes + input.byteLength > 512 * 1024 * 1024) throw new Error('ASSET_STORE_FULL');
+      await publishContentFile(join(root,assetId),input);
     }
     this.metadata.set(assetId, result); return result;
   }

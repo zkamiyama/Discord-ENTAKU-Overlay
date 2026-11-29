@@ -1,6 +1,7 @@
 #misskey-badge{display:block;color:var(--muted);font-size:11px;font-weight:400;margin-top:3px}
 #misskey-status[data-status=live]{color:var(--green)}
 #misskey-status[data-status=error],#misskey-feedback[data-error=true]{color:var(--red)}
+#misskey-status,#misskey-feedback{overflow-wrap:anywhere}
 .misskey-check{display:flex;gap:8px;align-items:flex-start}.misskey-check input{flex:0 0 16px;margin:0}
 .misskey-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px}.misskey-grid label{min-width:0}.misskey-grid input{margin-top:4px}
 .misskey-moderation{margin:12px 0}.misskey-moderation summary,#misskey-panel>details>summary{cursor:pointer;font-size:12px}

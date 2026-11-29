@@ -109,7 +109,9 @@ export class MisskeyFeed {
       const revision=this.state.revision;
       this.state={...emptyMisskeyState(),revision};
     }
-    this.applyScope();this.state.paused=clean.enabled&&!newScope?wasPaused:false;
+    // An operator pause survives delayed settings and environment imports.
+    // Only an explicit resume may release it.
+    this.applyScope();this.state.paused=wasPaused;
     if(!clean.enabled){this.state.status='disabled';this.state.errorCode=null;this.state.retryAt=null;}
     else if(newScope||!previous.enabled){this.state.status='connecting';this.state.errorCode=null;this.state.retryAt=null;}
     this.lastPromoted=-Infinity;this.nextSlot=0;this.changed(true);

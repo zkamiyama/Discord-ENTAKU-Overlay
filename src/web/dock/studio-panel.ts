@@ -22,7 +22,7 @@ export class StudioPanel {
   if(displayKey===this.key)return;this.key=displayKey;const token=++this.generation;
   this.syncSpeakerModels(state);
   get('studio-current').textContent=models.length?'読み込み済みのモデル':state.studio.broadcast?.enabled?'標準セット':'背景なし';
-  if(models.length)void this.client.localFetch('/api/studio/bundles/'+models[0]!.bundleId).then(r=>r.json()).then(b=>{if(token===this.generation)get('studio-current').textContent=b.entry+(models.length>1?` ほか${models.length-1}個`:'');}).catch(()=>{});
+  if(models.length)void this.client.localJson<{entry:string}>('/api/studio/bundles/'+models[0]!.bundleId).then(b=>{if(token===this.generation)get('studio-current').textContent=b.entry+(models.length>1?` ほか${models.length-1}個`:'');}).catch(()=>{});
  }
  private lock(value:boolean){this.busy=value;for(const id of ['studio-files','studio-folder','studio-reset','studio-pick','studio-folder-pick','studio-speaker-model','studio-speaker-user','studio-speaker-apply'])(get(id) as HTMLInputElement).disabled=value;}
  private syncSpeakerModels(state:AppSnapshot):void {

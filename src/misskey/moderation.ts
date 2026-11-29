@@ -131,6 +131,10 @@ export function moderateMisskeyNote(raw:unknown,settings:MisskeySettings,now:num
   if(user.host!=null&&(typeof user.host!=='string'||user.host.length>253))return reject('invalid');
   if(settings.blockedUsers.includes(userId))return reject('blocked-user');
   if(raw.cw!=null||raw.isSensitive===true||raw.sensitive===true)return reject('sensitive');
+  if(raw.channel!=null){
+    if(!record(raw.channel)||raw.channel.isSensitive!==undefined&&typeof raw.channel.isSensitive!=='boolean')return reject('invalid');
+    if(raw.channel.isSensitive===true)return reject('sensitive');
+  }
   if(raw.files!==undefined&&(!Array.isArray(raw.files)||raw.files.length>64))return reject('invalid');
   if(Array.isArray(raw.files)){
     if(raw.files.some(file=>!record(file)||file.isSensitive!==undefined&&typeof file.isSensitive!=='boolean'))return reject('invalid');
