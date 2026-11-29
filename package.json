@@ -9,8 +9,8 @@
     "bun": "1.4.4"
   },
   "scripts": {
-    "dev": "bun run scripts/build-web.ts && bun run src/cli.ts --demo",
-    "start": "bun run src/cli.ts",
+    "dev": "bun run scripts/start-source.ts --demo",
+    "start": "bun run scripts/start-source.ts",
     "doctor": "bun run src/cli.ts --doctor",
     "test": "bun test tests",
     "typecheck": "tsc --noEmit",
@@ -21,6 +21,7 @@
     "verify:package": "bun run scripts/verify-package.ts",
     "test:e2e": "bun run build:web && playwright test",
     "smoke:exe": "bun run scripts/smoke-executable.ts",
+    "smoke:source": "bun run scripts/smoke-source.ts",
     "probe:vc-chat": "bun run scripts/probe-vc-chat.ts",
     "probe:misskey": "bun run scripts/probe-misskey.ts",
     "build:probe": "bun run scripts/build-vc-chat-probe.ts",

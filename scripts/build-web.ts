@@ -1,7 +1,7 @@
 import {webTemplate} from './web-template.ts';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import type { WebAssets } from '../src/server/app.ts';
-export async function buildWeb(): Promise<WebAssets> {
+export async function buildWeb(persist=true): Promise<WebAssets> {
   const assets:WebAssets={};
   for(const page of ['overlay','dock'] as const){
     const result=await Bun.build({entrypoints:[`src/web/${page}/main.ts`],target:'browser',format:'esm',minify:true,sourcemap:'none',naming:`${page}.js`});
@@ -25,7 +25,7 @@ export async function buildWeb(): Promise<WebAssets> {
     const path='/static/decoders/'+name.replace('draco/gltf/','draco/');
     assets[path]={body:bytes.toString('base64'),encoding:'base64',type:name.endsWith('.wasm')?'application/wasm':'text/javascript; charset=utf-8'};
   }
-  await mkdir('.generated',{recursive:true});await writeFile('.generated/web-assets.json',JSON.stringify(assets));
+  if(persist){await mkdir('.generated',{recursive:true});await writeFile('.generated/web-assets.json',JSON.stringify(assets));}
   console.log(`Embedded ${Object.keys(assets).length} web assets (${Math.round(Buffer.byteLength(JSON.stringify(assets))/1024)} KiB).`);
   return assets;
 }
