@@ -48,6 +48,16 @@ const finite = (value: unknown, low: number, high: number): number => {
   if (typeof value !== 'number' || !Number.isFinite(value) || value < low || value > high) throw new Error('GAUSSIAN_TRANSFORM_INVALID');
   return value;
 };
+// Positions are not restricted to a UI range. The renderer still requires
+// finite float32-representable coordinates.
+const position=(value:unknown):number=>{
+  if(typeof value!=='number'||!Number.isFinite(Math.fround(value)))throw new Error('GAUSSIAN_TRANSFORM_INVALID');
+  return value;
+};
+const positionVector=(value:unknown):GaussianVec3=>{
+  if(!Array.isArray(value)||value.length!==3)throw new Error('GAUSSIAN_TRANSFORM_INVALID');
+  return [position(value[0]),position(value[1]),position(value[2])];
+};
 const vector = (value: unknown, low = -1000, high = 1000): GaussianVec3 => {
   if (!Array.isArray(value) || value.length !== 3) throw new Error('GAUSSIAN_TRANSFORM_INVALID');
   return [finite(value[0], low, high), finite(value[1], low, high), finite(value[2], low, high)];
@@ -58,7 +68,7 @@ export function safeGaussianPath(value: unknown): string {
   return value;
 }
 function bounds(value: unknown): GaussianBounds {
-  const b = record(value, ['min', 'max']), min = vector(b.min, -20, 20), max = vector(b.max, -20, 20);
+  const b = record(value, ['min', 'max']), min = positionVector(b.min), max = positionVector(b.max);
   if (min.some((v, i) => v >= max[i]!)) throw new Error('GAUSSIAN_BOUNDS_INVALID');
   return { min, max };
 }
@@ -77,12 +87,13 @@ export function validateGaussianManifest(value: unknown): GaussianAvatarManifest
   const axes = ['+X','-X','+Y','-Y','+Z','-Z'];
   if (!['m','cm','mm'].includes(c.units as string) || !axes.includes(c.up as string) || !axes.includes(c.forward as string) || String(c.up).slice(1) === String(c.forward).slice(1)) throw new Error('GAUSSIAN_COORDINATES_INVALID');
   const n = record(m.normalization, ['scale','rotation','translation']);
-  const normalization = { scale: finite(n.scale, .000001, 1000000), rotation: vector(n.rotation, -Math.PI * 2, Math.PI * 2), translation: vector(n.translation) };
-  const faceAnchor = vector(m.faceAnchor, -20, 20), faceBounds = bounds(m.faceBounds), bodyBounds = bounds(m.bodyBounds), framingBounds = bounds(m.framingBounds);
+  const normalization = { scale: finite(n.scale, .000001, 1000000), rotation: vector(n.rotation, -Math.PI * 2, Math.PI * 2), translation: positionVector(n.translation) };
+  const faceAnchor = positionVector(m.faceAnchor), faceBounds = bounds(m.faceBounds), bodyBounds = bounds(m.bodyBounds), framingBounds = bounds(m.framingBounds);
   if (!includes(bodyBounds, faceBounds) || !includes(framingBounds, faceBounds) || faceAnchor.some((v, i) => v < faceBounds.min[i]! || v > faceBounds.max[i]!)) throw new Error('GAUSSIAN_FACE_OUTSIDE_BOUNDS');
+  if(framingBounds.min.some((n,i)=>framingBounds.max[i]!-n>40))throw new Error('GAUSSIAN_BOUNDS_TOO_LARGE');
   if (bodyBounds.max[1] - bodyBounds.min[1] > 4 || bodyBounds.max[0] - bodyBounds.min[0] > 2.8 || bodyBounds.max[2] - bodyBounds.min[2] > 2.8) throw new Error('GAUSSIAN_BOUNDS_TOO_LARGE');
   let placement: GaussianAvatarManifest['placement'];
-  if(m.placement!==undefined){const p=record(m.placement,['scale','offsetX','offsetY','offsetZ','yawRad']);placement={scale:finite(p.scale,.25,3),offsetX:finite(p.offsetX,-.5,.5),offsetY:finite(p.offsetY,-.5,.5),offsetZ:finite(p.offsetZ,-.5,.5),yawRad:finite(p.yawRad,-Math.PI*2,Math.PI*2)};}
+  if(m.placement!==undefined){const p=record(m.placement,['scale','offsetX','offsetY','offsetZ','yawRad']);placement={scale:finite(p.scale,.25,3),offsetX:position(p.offsetX),offsetY:position(p.offsetY),offsetZ:position(p.offsetZ),yawRad:finite(p.yawRad,-Math.PI*2,Math.PI*2)};}
   return { schemaVersion: 1, kind: 'entaku-gaussian-avatar', name: m.name.trim(), splat,
     ...(proxy ? { proxy } : {}), ...(preview ? { preview } : {}),
     coordinates: { units: c.units as 'm'|'cm'|'mm', up: c.up as GaussianAxis, forward: c.forward as GaussianAxis }, normalization,
@@ -92,11 +103,11 @@ export function validateGaussianProfile(value: unknown): GaussianAvatarProfile {
   const p = record(value, ['kind','userId','assetId','manifest','scale','offsetX','offsetY','offsetZ','yawRad']);
   if (p.kind !== 'gaussian' || typeof p.userId !== 'string' || !/^\d{1,20}$/.test(p.userId) || typeof p.assetId !== 'string' || !/^[a-f0-9]{64}$/.test(p.assetId)) throw new Error('INVALID_AVATAR_PROFILE');
   const clean: GaussianAvatarProfile = { kind: 'gaussian', userId: p.userId, assetId: p.assetId, manifest: validateGaussianManifest(p.manifest),
-    scale: finite(p.scale, .25, 3), offsetX: finite(p.offsetX, -.5, .5), offsetY: finite(p.offsetY, -.5, .5),
-    offsetZ: finite(p.offsetZ ?? 0, -.5, .5), yawRad: finite(p.yawRad ?? 0, -Math.PI * 2, Math.PI * 2) };
+    scale: finite(p.scale, .25, 3), offsetX: position(p.offsetX), offsetY: position(p.offsetY),
+    offsetZ: position(p.offsetZ ?? 0), yawRad: finite(p.yawRad ?? 0, -Math.PI * 2, Math.PI * 2) };
   const b = gaussianBounds(clean, clean.manifest.bodyBounds);
-  if (2 * (Math.max(-b.left, b.right) + Math.abs(clean.offsetX)) > 2.8 + 1e-9) throw new Error('AVATAR_TOO_WIDE');
-  if (b.top - b.bottom > 4 || 1.25 + clean.offsetY + b.top > 3) throw new Error('AVATAR_TOO_TALL');
+  if (2 * Math.max(-b.left, b.right) > 2.8 + 1e-9) throw new Error('AVATAR_TOO_WIDE');
+  if (b.top - b.bottom > 4) throw new Error('AVATAR_TOO_TALL');
   return clean;
 }
 /** Conservative projection in the seat's local XY plane, rotated around face anchor. */

@@ -79,5 +79,8 @@ export function avatarFramingBounds(profile:AvatarProfile){
   return {left:a[0],right:b[0],top:a[1],bottom:b[1]};
 }
 export function requiredAvatarPitch(profile:AvatarProfile):number{
-  const b=avatarEnvelopeBounds(profile);return 2*(Math.max(-b.left,b.right)+Math.abs(profile.offsetX))+.12;
+  const b=avatarEnvelopeBounds(profile),width=2*(Math.max(-b.left,b.right)+Math.abs(profile.offsetX));
+  // The desk retains its former maximum automatic growth. Manual GS offsets
+  // can go outside that envelope without rejecting or clamping the avatar.
+  return (isGaussianProfile(profile)?Math.min(MAX_AVATAR_WIDTH,width):width)+.12;
 }

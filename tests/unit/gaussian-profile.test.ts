@@ -1,3 +1,6 @@
+import {defaultGaussianManifest} from '../../src/assets/gaussian-store.ts';
+import {gaussianNormalization} from '../../src/web/gaussian/transform.ts';
+import {Box3,Vector3} from 'three';
 import {expect,test} from 'bun:test';
 import {validateProfile,avatarEnvelopeBounds,avatarFramingBounds,requiredAvatarPitch,isGaussianProfile} from '../../src/assets/avatar-profile.ts';
 import {validateGaussianManifest,validateGaussianSettings,gaussianFaceSize,safeGaussianPath} from '../../src/assets/gaussian-profile.ts';
@@ -45,4 +48,28 @@ test('camera context applies seat-local offsets and uses Gaussian face dimension
   expect(actual.faceAnchor[0]).toBeCloseTo(seat.faceAnchor[0]+Math.cos(seat.baseYawRad)*.1+Math.sin(seat.baseYawRad)*.25);
   expect(actual.faceAnchor[1]).toBeCloseTo(seat.faceAnchor[1]+.2);
   expect(geometry.extents.get(id)?.faceHalfWidth).toBeCloseTo(.30);expect(geometry.extents.get(id)?.faceHalfHeight).toBeCloseTo(.30);
+});
+
+test('new raw imports use +Z up and -X forward before fitting source bounds',()=>{
+ const source={format:'ply' as const,splatCount:100,bounds:{min:[10,20,30] as const,max:[12,21,34] as const}};
+ const m=validateGaussianManifest(defaultGaussianManifest('character.ply',source));
+ expect(m.coordinates).toEqual({units:'m',up:'+Z',forward:'-X'});
+ expect(m.normalization.scale).toBeCloseTo(.4);
+ const box=new Box3(new Vector3(...source.bounds.min),new Vector3(...source.bounds.max)).applyMatrix4(gaussianNormalization(m));
+ expect(box.min.toArray()).toEqual([expect.closeTo(-.2),expect.closeTo(0),expect.closeTo(-.4)]);
+ expect(box.max.toArray()).toEqual([expect.closeTo(.2),expect.closeTo(1.6),expect.closeTo(.4)]);
+ expect(m.faceAnchor[1]).toBeCloseTo(1.48);
+ expect(new Vector3(0,0,1).transformDirection(gaussianNormalization(m)).toArray()).toEqual([0,1,0]);
+ expect(new Vector3(-1,0,0).transformDirection(gaussianNormalization(m)).toArray()).toEqual([0,0,1]);
+});
+test('manual offsets outside the slider survive profile and portable placement without growing the desk past its limit',()=>{
+ const placement={scale:1,offsetX:2.123456,offsetY:-4,offsetZ:10,yawRad:0};
+ const p=validateProfile({...profile(),...placement,manifest:{...manifest,placement}});
+ expect(p).toMatchObject(placement);expect(p.manifest.placement).toEqual(placement);
+ expect(requiredAvatarPitch(p)).toBeCloseTo(2.92);
+ const engine=new AppEngine({source:'demo',serverEpoch:'manual-offsets'});for(const e of demoEvents())engine.apply(e);
+ const id=engine.snapshot().participants[0]!.userId;
+ engine.setAvatarProfiles([{...p,userId:id}],engine.snapshot().revision,1000);
+ expect(engine.snapshot().avatarProfiles[0]).toMatchObject(placement);
+ for(const value of [NaN,Infinity,-Infinity,Number.MAX_VALUE])expect(()=>validateProfile({...p,offsetX:value})).toThrow('GAUSSIAN_TRANSFORM_INVALID');
 });

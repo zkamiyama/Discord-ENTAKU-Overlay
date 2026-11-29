@@ -7,6 +7,7 @@ import {inspectImage} from './image.ts';
 import {GAUSSIAN_LIMITS,gaussianFileByteLimit,validateGaussianFileSize,safeGaussianPath,validateGaussianManifest,type GaussianAvatarManifest,type GaussianAvatarProfile} from './gaussian-profile.ts';
 import {inspectGaussianSourceAsync,type GaussianSourceInfo} from './gaussian-format.ts';
 import {repairContentDirectory} from './content-files.ts';
+import {DEFAULT_GAUSSIAN_COORDINATES,gaussianCanonicalBounds} from '../geometry/gaussian-coordinates.ts';
 export interface GaussianFile {path:string;bytes:Uint8Array}
 export interface StoredGaussianAsset {
   schemaVersion:1;assetId:string;manifest:GaussianAvatarManifest;
@@ -63,12 +64,13 @@ export function unpackGaussianZip(bytes:Uint8Array):GaussianFile[]{
 /** A raw upload starts with editable calibration. The detected point envelope
  * estimates scale only; a user must check the face and source axes in preview. */
 export function defaultGaussianManifest(splat:string,source?:GaussianSourceInfo):GaussianAvatarManifest{
-  const b=source?.bounds??{min:[-.3,0,-.15],max:[.3,1.6,.15]};
+  const coordinates={...DEFAULT_GAUSSIAN_COORDINATES};
+  const b=gaussianCanonicalBounds(source?.bounds??{min:[-.15,-.3,0],max:[.15,.3,1.6]},coordinates);
   const width=b.max[0]!-b.min[0]!,height=b.max[1]!-b.min[1]!,depth=b.max[2]!-b.min[2]!;
-  const scale=Math.min(1.6/height,1.6/width,1/depth),cx=(b.min[0]!+b.max[0]!)/2,cz=(b.min[2]!+b.max[2]!)/2;
+  const scale=Math.max(.000001,Math.min(1000000,1.6/height,1.6/width,1/depth)),cx=(b.min[0]!+b.max[0]!)/2,cz=(b.min[2]!+b.max[2]!)/2;
   const halfWidth=Math.max(.16,width*scale/2+.03),halfDepth=Math.max(.12,depth*scale/2+.03),top=Math.max(.32,height*scale+.03),faceY=top-.15;
   return {schemaVersion:1,kind:'entaku-gaussian-avatar',name:splat.replace(/\.[^.]+$/,'').slice(0,80)||'3DGS avatar',splat,
-    coordinates:{units:'m',up:'+Y',forward:'+Z'},normalization:{scale,rotation:[0,0,0],translation:[-cx*scale,-b.min[1]!*scale,-cz*scale]},
+    coordinates,normalization:{scale,rotation:[0,0,0],translation:[-cx*scale,-b.min[1]!*scale,-cz*scale]},
     faceAnchor:[0,faceY,0],faceBounds:{min:[-.14,faceY-.14,-.1],max:[.14,faceY+.14,.1]},
     bodyBounds:{min:[-halfWidth,-.03,-halfDepth],max:[halfWidth,top,halfDepth]},framingBounds:{min:[-halfWidth,-.03,-halfDepth],max:[halfWidth,top,halfDepth]}};
 }

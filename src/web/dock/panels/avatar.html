@@ -22,7 +22,7 @@
 <p class="hint">ドラッグで視点を回します。顔の位置を座席へ合わせ、身体の向きは座席に固定します。</p>
 <p id="gaussian-status" aria-live="polite" role="status"></p><p id="gaussian-proxy-status" class="hint"></p>
 <label>キャラクター名<input id="gaussian-name" maxlength="80" type="text"/></label>
-<div id="gaussian-placement" class="avatar-fields"></div>
+<p class="hint">位置スライダーは±2mです。数値欄には範囲外の位置も直接入力できます。身体の大きさの制限は維持します。</p><div id="gaussian-placement" class="avatar-fields"></div>
 <details><summary>顔の位置と構図の範囲</summary><p class="hint">正規化後のメートル単位で指定します。Xは右、Yは上、Zは正面です。撮影範囲には顔の範囲を含めてください。</p><div id="gaussian-geometry-fields"></div></details>
 <details><summary>素材の座標系と正規化</summary><p class="hint">GSと代理メッシュへ同じ変換を適用します。単位と軸を変換したあと、正規化の倍率・回転・位置を適用します。</p><div id="gaussian-normalization-fields"></div></details>
 <button id="gaussian-export" type="button" disabled>キャラクターをZIPへ書き出す</button>

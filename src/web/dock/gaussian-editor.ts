@@ -32,23 +32,24 @@ export const GAUSSIAN_ERROR_MESSAGES:Record<string,string>={
   GAUSSIAN_TRANSFORM_INVALID:'倍率、位置、回転には設定範囲内の数値を入力してください。',
   GAUSSIAN_BOUNDS_INVALID:'各範囲の最小値を最大値より小さくしてください。単位は正規化後のメートルです。',
   GAUSSIAN_FACE_OUTSIDE_BOUNDS:'顔の位置を顔の範囲内へ、顔の範囲を身体と撮影範囲の内側へ収めてください。',
-  GAUSSIAN_BOUNDS_TOO_LARGE:'正規化後の身体は高さ4m、幅・奥行き2.8m以内にしてください。',
+  GAUSSIAN_BOUNDS_TOO_LARGE:'身体は高さ4m、幅・奥行き2.8m以内、撮影範囲は各辺40m以内にしてください。',
   GAUSSIAN_PROXY_INVALID:'代理メッシュを読み込めません。GLB形式と参照ファイルを確認してください。',
   GAUSSIAN_PREVIEW_INVALID:'パッケージのプレビュー画像には静止PNGを使用してください。',
-  AVATAR_TOO_WIDE:'倍率・向き・横位置を含めた席の占有幅が2.8mを超えています。身体の範囲と配置を調整してください。',
-  AVATAR_TOO_TALL:'身体の高さが4mまたは配置後の上端が3mを超えています。身体の範囲・倍率・縦位置を調整してください。',
+  AVATAR_TOO_WIDE:'倍率・向きを反映した身体の幅が2.8mを超えています。身体の範囲と倍率を調整してください。',
+  AVATAR_TOO_TALL:'倍率を反映した身体の高さが4mを超えています。身体の範囲・倍率を調整してください。',
   GAUSSIAN_MANIFEST_INVALID:'キャラクター設定が正しくありません。座標、倍率、顔を含む構図の範囲を確認してください。',
   INVALID_GAUSSIAN_MANIFEST:'キャラクター設定が正しくありません。座標、倍率、顔を含む構図の範囲を確認してください。',
   INVALID_GAUSSIAN_PROFILE:'倍率と位置を設定範囲内にしてください。',
 };
-function numeric(container:HTMLElement,key:string,label:string,min=-10,max=10,step=.01):void {
+function numeric(container:HTMLElement,key:string,label:string,min=-10,max=10,step=.01,free=false):void {
   const l=document.createElement('label');l.textContent=label;
-  const field=document.createElement('input');field.type='number';field.id='gaussian-'+key;field.min=String(min);field.max=String(max);field.step=String(step);field.value='0';l.append(field);container.append(l);
+  const field=document.createElement('input');field.type='number';field.id='gaussian-'+key;if(free){field.dataset.sliderMin=String(min);field.dataset.sliderMax=String(max);field.dataset.sliderStep=String(step);field.step='any';}
+  else{field.min=String(min);field.max=String(max);field.step=String(step);}field.value='0';l.append(field);container.append(l);
 }
 function vector(container:HTMLElement,key:string,label:string):void {
   const group=document.createElement('fieldset'),legend=document.createElement('legend');legend.textContent=label;group.append(legend);
   const row=document.createElement('div');row.className='avatar-fields';
-  for(const axis of ['x','y','z'])numeric(row,key+'-'+axis,axis.toUpperCase()+'（m）');
+  for(const axis of ['x','y','z'])numeric(row,key+'-'+axis,axis.toUpperCase()+'（m）',-2,2,.01,true);
   group.append(row);container.append(group);
 }
 function selection(container:HTMLElement,key:string,label:string,choices:readonly string[]):void {
@@ -75,7 +76,7 @@ export class GaussianAvatarEditor {
   constructor(private client:StudioClient,private changed:()=>void){
     const placement=element('gaussian-placement');placement.replaceChildren();
     numeric(placement,'scale','倍率',.25,3,.05);numeric(placement,'yaw','向き（度）',-180,180,1);
-    numeric(placement,'offset-x','横位置（m）',-.5,.5);numeric(placement,'offset-y','縦位置（m）',-.5,.5);numeric(placement,'offset-z','前後位置（m）',-.5,.5);
+    numeric(placement,'offset-x','横位置（m）',-2,2,.01,true);numeric(placement,'offset-y','縦位置（m）',-2,2,.01,true);numeric(placement,'offset-z','前後位置（m）',-2,2,.01,true);
     const geometry=element('gaussian-geometry-fields');geometry.replaceChildren();vector(geometry,'face-anchor','顔の位置');
     for(const [key,label] of [['face','顔の範囲'],['body','身体の範囲'],['framing','撮影範囲']]){
       vector(geometry,key+'-min',label+'・最小');vector(geometry,key+'-max',label+'・最大');
