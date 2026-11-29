@@ -42,6 +42,12 @@ class Feed implements MisskeyStreamFeed {
   rejectIds = new Set<string>();
   recoveryTruncated = false;
   clears = 0;
+  historyGeneration=0;
+  seeded:unknown[][]=[];
+  seedLatest(notes:readonly unknown[],generation:number):'full'|'more'|'cancelled'{
+    if(generation!==this.historyGeneration)return 'cancelled';
+    this.seeded.push([...notes]);return 'full';
+  }
   get trackedNoteIds(): readonly string[] { return [...this.tracked.keys()]; }
   observe(listener: () => void): () => void { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; }
   emit(): void { for (const listener of this.listeners) listener(); }
@@ -54,7 +60,7 @@ class Feed implements MisskeyStreamFeed {
     return true;
   }
   remove(id: string): void { this.removed.push(id); this.tracked.delete(id); this.emit(); }
-  clear(): void { this.clears++; this.tracked.clear(); this.emit(); }
+  clear(): void { this.historyGeneration++;this.clears++; this.tracked.clear(); this.emit(); }
   setConnection(status: MisskeyStatus, errorCode: string | null = null, retryAt: number | null = null): void { this.connection = { status, errorCode, retryAt }; this.emit(); }
   setRecoveryTruncated(value: boolean): void { this.recoveryTruncated = value; this.emit(); }
 }
@@ -376,4 +382,13 @@ test('repeated overload clears later cards even when a recovery page completes b
   await f.clock.advance(1000); await f.connect(); await f.clock.advance(12_000);
   expect(f.requests.at(-1)?.body.sinceId).toBe('n00202');
   f.stream.stop();
+});
+
+test('indefinite startup requests recent history without a two-minute cutoff, newest first, then keeps normal reconnect watermark',async()=>{
+ const f=setup([()=>Response.json([note(2),note(3),note(1)])]);f.feed.settings={...f.feed.settings,lifetimeMs:0};
+ // Configure the new settings before the transport starts.
+ f.stream.configure(f.feed.settings);f.stream.start();await f.connect();
+ expect(f.requests[0]?.body).toEqual({tag:'NicoMiss',limit:100});
+ expect(f.feed.seeded[0]?.map(n=>(n as {id:string}).id)).toEqual(['n00003','n00002','n00001']);
+ expect(f.feed.ingested).toEqual([]);f.stream.dispose();
 });

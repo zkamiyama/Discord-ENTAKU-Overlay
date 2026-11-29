@@ -8,5 +8,5 @@ export function studioVisualKey(scene:StudioScene):string {
 export function studioCameraKey(scene:StudioScene):string {
  // Structural changes retain the existing safety-wide behavior. Camera-only
  // blocker edits must replan but must not rebuild the visual asset graph.
- return JSON.stringify([studioVisualKey(scene),scene.camera]);
+ return JSON.stringify([studioVisualKey(scene),scene.camera,scene.avatarCollisionEnabled]);
 }

@@ -20,10 +20,10 @@
   <div class="misskey-grid">
    <label>同時表示の上限<input id="misskey-max" type="number" min="1" max="30" step="1" value="30" required></label>
    <label>同じ投稿者の上限<input id="misskey-per-user" type="number" min="1" max="3" step="1" value="1" required></label>
-   <label>表示時間（秒）<input id="misskey-lifetime" type="number" min="0" max="120" step="1" value="45" required aria-describedby="misskey-lifetime-help"></label>
+   <label>表示時間（秒）<input id="misskey-lifetime" type="number" min="0" max="120" step="1" value="0" required aria-describedby="misskey-lifetime-help"></label>
    <label>本文の上限文字数<input id="misskey-characters" type="number" min="40" max="400" step="1" value="180" required></label>
   </div>
-  <p id="misskey-lifetime-help" class="metadata">0秒：時間で消さず、上限まで保持します。新着が来ると最古のカードを入れ替えます。同じ投稿者の上限に達した場合は、その人の最古カードを入れ替えます。時間指定は5〜120秒です。</p>
+  <p id="misskey-lifetime-help" class="metadata">0秒（初期値）：起動・有効化時に直近の採用可能なノートを取得し、時間で消さず上限まで保持します。新着が来ると最古のカードを入れ替えます。同じ投稿者の上限に達した場合は、その人の最古カードを入れ替えます。時間指定は5〜120秒です。</p>
   <details class="misskey-moderation"><summary>除外する語句・投稿者</summary>
    <label for="misskey-words">追加の除外語句（1行に1つ・最大128件）</label><textarea id="misskey-words" rows="5" spellcheck="false"></textarea>
    <p class="metadata">初期辞書の脅迫表現に加え、ここで指定した語句を部分一致で照合します。引用や否定文も該当する場合があります。画像・動画は読み込まず、CW付き・センシティブ指定のノートは表示しません。</p>

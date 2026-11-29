@@ -129,3 +129,13 @@ test('PLY import shows a precise error and compatible endpoint logits and unused
  await expect(page.locator('#gaussian-name')).toHaveValue('compatible');
  await page.locator('#avatar-cancel').click();
 });
+
+test('raw Gaussian import uses the new source axes and positions outside sliders remain editable',async({page})=>{
+ test.setTimeout(180000);await page.goto('/dock');await expect(page.locator('#transport')).toHaveText('接続済み');
+ await personAction(page,page.locator('.person[data-user-id="100"]'),'アバターを調整');await page.locator('#avatar-kind').selectOption('gaussian');
+ const raw=Buffer.from(gaussianPly(0,64));await page.locator('#gaussian-file').setInputFiles({name:'raw.ply',mimeType:'application/octet-stream',buffer:raw});await page.locator('#gaussian-import').click();
+ await expect(page.locator('#gaussian-status')).toHaveAttribute('data-phase','ready',{timeout:90000});await expect(page.locator('#gaussian-up')).toHaveValue('+Z');await expect(page.locator('#gaussian-forward')).toHaveValue('-X');
+ const x=page.locator('#gaussian-offset-x'),slider=page.locator('#gaussian-offset-x-slider');await expect(slider).toHaveAttribute('min','-2');await expect(slider).toHaveAttribute('max','2');
+ expect(await x.getAttribute('min')).toBeNull();expect(await x.getAttribute('max')).toBeNull();await x.fill('2.123456');await page.locator('#gaussian-offset-y').fill('3.25');await page.locator('#gaussian-offset-z').fill('-3.5');
+ await expect(x).toHaveValue('2.123456');await expect(page.locator('#gaussian-export')).toBeEnabled();await page.locator('#avatar-cancel').click();
+});

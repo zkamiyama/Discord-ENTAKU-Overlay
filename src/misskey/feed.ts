@@ -28,6 +28,8 @@ export class MisskeyFeed {
   private ingressAt=0;
   private nextSlot=0;
   private resumeAfter=0;
+  private historyEpoch=0;
+  get historyGeneration():number{return this.historyEpoch;}
 
   constructor(settings:MisskeySettings,private readonly now:()=>number=Date.now){
     this.configuration=validateMisskeySettings(settings);
@@ -130,7 +132,7 @@ export class MisskeyFeed {
     if(JSON.stringify(clean)===JSON.stringify(previous))return;
     const newInstance=clean.instanceUrl!==previous.instanceUrl;
     const newScope=newInstance||clean.hashtag!==previous.hashtag;
-    this.configuration=clean;this.discardAll();
+    this.historyEpoch++;this.configuration=clean;this.discardAll();
     if(newScope){this.seenIds.clear();this.seenContents.clear();this.users.clear();this.resumeAfter=0;}
     if(newScope){
       const revision=this.state.revision;
@@ -187,6 +189,41 @@ export class MisskeyFeed {
     this.queue.push({note,createdAtMs,fingerprint});this.state.accepted=Math.min(Number.MAX_SAFE_INTEGER,this.state.accepted+1);
     this.promote(now);this.changed();return true;
   }
+  /** Initial pages arrive newest first. Admit only enough older notes to fill
+   * spare slots; concurrent live arrivals and operator takedowns always win. */
+  seedLatest(raw:readonly unknown[],generation:number):'full'|'more'|'cancelled' {
+    if(this.stopped||generation!==this.historyEpoch||!this.configuration.enabled||this.configuration.lifetimeMs!==0||this.state.paused)return 'cancelled';
+    const now=this.time();this.maintain(now);
+    const historical:MisskeyCard[]=[];
+    const occupied=new Set(this.state.cards.map(c=>c.slot));
+    const ids=new Set([...this.state.cards.map(c=>c.id),...this.queue.map(q=>q.note.id)]);
+    const fingerprints=new Set([...this.activeFingerprints.values(),...this.queue.map(q=>q.fingerprint)]);
+    const users=new Map<string,number>();
+    for(const note of [...this.state.cards,...this.queue.map(q=>q.note)])users.set(note.userId,(users.get(note.userId)??0)+1);
+    const limit=Math.max(0,this.configuration.maxCards-this.state.cards.length-this.queue.length);
+    for(const item of raw.slice(0,100)){
+      if(historical.length>=limit)break;
+      this.state.received=Math.min(Number.MAX_SAFE_INTEGER,this.state.received+1);
+      const result=moderateMisskeyNote(item,this.configuration,now,true);
+      if(!result.ok){this.state.rejected[result.reason]=Math.min(Number.MAX_SAFE_INTEGER,(this.state.rejected[result.reason]??0)+1);continue;}
+      const {note,fingerprint,createdAtMs}=result;
+      if(createdAtMs<this.resumeAfter||ids.has(note.id)||this.seenIds.has(note.id)||fingerprints.has(fingerprint)||this.seenContents.has(fingerprint))continue;
+      if((users.get(note.userId)??0)>=this.configuration.maxPerUser)continue;
+      let slot=this.nextSlot;
+      for(let i=0;i<MISSKEY_CARD_LIMIT&&occupied.has(slot);i++)slot=(slot+1)%MISSKEY_CARD_LIMIT;
+      if(occupied.has(slot))break;
+      occupied.add(slot);this.nextSlot=(slot+1)%MISSKEY_CARD_LIMIT;
+      historical.push({...note,shownAt:now,expiresAt:null,slot});
+      ids.add(note.id);fingerprints.add(fingerprint);users.set(note.userId,(users.get(note.userId)??0)+1);
+      this.activeFingerprints.set(note.id,fingerprint);this.remember(this.seenIds,note.id,now,DEDUPE_LIMIT);
+      this.remember(this.seenContents,fingerprint,now,DEDUPE_LIMIT);
+      this.state.accepted=Math.min(Number.MAX_SAFE_INTEGER,this.state.accepted+1);
+    }
+    // History is older than existing live arrivals; keep oldest-first eviction.
+    if(historical.length)this.state.cards=[...historical.reverse(),...this.state.cards];
+    this.changed(true);
+    return this.state.cards.length+this.queue.length>=this.configuration.maxCards?'full':'more';
+  }
   /** An edit notification does not prove the new visibility, sensitivity or
    * author policy. Remove immediately and keep a tombstone for recovery races. */
   update(id:string,_change:{text?:unknown;cw?:unknown}):void {this.remove(id);}
@@ -200,13 +237,16 @@ export class MisskeyFeed {
   /** Keep deduplication history: reconnect recovery must not resurrect cards
    * which an operator cleared or which disappeared during a connection gap. */
   clear():void {
-    if(this.stopped||!this.state.cards.length&&!this.queue.length)return;
+    if(this.stopped)return;
+    this.historyEpoch++;
+    if(!this.state.cards.length&&!this.queue.length)return;
     this.discardAll();this.changed(true);
   }
   setPaused(paused:boolean):void {
     if(this.stopped||this.state.paused===paused)return;
     // An HTTP recovery begun before the pause may finish after resuming. Its
     // earlier notes must not reappear when the operator asked for new arrivals.
+    this.historyEpoch++;
     if(!paused)this.resumeAfter=this.time();
     this.state.paused=paused;this.discardAll();this.changed(true);
   }

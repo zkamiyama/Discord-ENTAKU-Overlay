@@ -111,3 +111,5 @@ bun run bench:state
 Windowsでは続けて`bun run package:windows`と`bun run verify:package`を実行する。Linux上のPlaywrightにOS依存ライブラリが不足する場合は、CIと同じ`bunx playwright install --with-deps chromium`を使う。
 
 変更を反映するときは最新のリモートHEADを確認し、GitHub Pluginでコミットを作成してexpected_sha付きでブランチを更新する。実装、試験、設計文書を同じHEADで照合する。
+
+3DGS単体取り込みは素材軸+Z上/-X正面で正規化する。位置の入力範囲と机の自動成長上限を分離する。スタジオの衝突回避はモデル別に保存した保守的判定箱とプリミティブを共有し、サーバーのカメラ計算とクライアントの座席描画で同じ退避関数を使う。元のアバター位置は保存したまま保持する。GLBの自動生成箱は近似であり、専用COLLIDER_メッシュで調整できる。

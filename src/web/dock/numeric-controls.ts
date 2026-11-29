@@ -22,9 +22,9 @@ export function installNumericControls():void {
    const label=number.closest('label')?.textContent?.trim()??number.id;
    const box=document.createElement('span');box.className='numeric-control';number.before(box);box.append(number);
    const range=document.createElement('input');range.type='range';range.id=number.id+'-slider';range.setAttribute('aria-label',label+' スライダー');
-   range.min=number.min||(/(?:sx|sy|sz)$/.test(number.id)?'.01':'-100');range.max=number.max||(/(?:sx|sy|sz)$/.test(number.id)?'20':/yaw/.test(number.id)?'360':'100');
+   range.min=number.dataset.sliderMin||number.min||(/(?:sx|sy|sz)$/.test(number.id)?'.01':'-100');range.max=number.dataset.sliderMax||number.max||(/(?:sx|sy|sz)$/.test(number.id)?'20':/yaw/.test(number.id)?'360':'100');
    if(/yaw/.test(number.id)&&!number.min)range.min='-360';
-   range.step=number.step&&number.step!=='any'?number.step:'.1';
+   range.step=number.dataset.sliderStep||(number.step&&number.step!=='any'?number.step:'.1');
    if(number.id==='exposure-manual'){range.dataset.log='true';range.min='0';range.max='1000';range.step='1';}
    let commit:ReturnType<typeof setTimeout>|undefined;
    range.addEventListener('input',()=>{
