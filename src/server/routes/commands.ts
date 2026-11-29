@@ -52,6 +52,7 @@ export function commandRoute(context:RouteContext):HttpRoute {
             await settings.resetAvatar(c.userId,c.expectedRevision);
           } else if(c.type==='mode')engine.control({type:'mode',mode:c.mode},c.expectedRevision,current);
           else if(c.type==='seat-reserve')settings.reserveMembers(c.channelId,c.sessionId,c.userIds,c.expectedRevision);
+          else if(c.type==='seat-reserve-id')settings.reserveMemberId(c.channelId,c.sessionId,c.userId,c.label,c.expectedRevision);
           else if(c.type==='seat-move')engine.control({type:'seat-move',userId:c.userId,slotIndex:c.slotIndex},c.expectedRevision,current);
           else if(c.type==='moderators')engine.control({type:'moderators',userIds:c.userIds},c.expectedRevision,current);
           else if(c.type==='wide')engine.control({type:'shot',shot:{kind:'WIDE',userIds:[]}},c.expectedRevision,current);
@@ -81,7 +82,7 @@ export function commandRoute(context:RouteContext):HttpRoute {
           if (replies.size >= 256) replies.delete(replies.keys().next().value!);
           replies.set(c.requestId, { digest, result }); return json(result);
         } catch (error) {
-          const code = error instanceof Error && (/^(STUDIO|PRESET|SETTINGS|GAUSSIAN)_[A-Z0-9_]+$/.test(error.message) || assetErrors.has(error.message) || ['REVISION_CONFLICT','INVALID_COMMAND','TARGET_NOT_PRESENT','CANNOT_RELEASE_PRESENT_USER','RESERVATION_NOT_FOUND','RESERVATION_EXISTS','RESERVATION_MEMBER_UNKNOWN','SEAT_CAPACITY_REACHED','SEAT_CONTEXT_CHANGED','INVALID_RESERVATION_SELECTION','REPLAY_READ_ONLY','INVALID_SEAT_TARGET','NO_CHANNEL','MEMBERSHIP_UNCONFIRMED','INVALID_MODERATORS','CANNOT_RECORD_REPLAY','RECORDING_ALREADY_ACTIVE','INVALID_REPLAY_TIME','INVALID_REPLAY_RATE'].includes(error.message)) ? error.message : 'COMMAND_REJECTED';
+          const code = error instanceof Error && (/^(STUDIO|PRESET|SETTINGS|GAUSSIAN)_[A-Z0-9_]+$/.test(error.message) || assetErrors.has(error.message) || ['REVISION_CONFLICT','INVALID_COMMAND','TARGET_NOT_PRESENT','CANNOT_RELEASE_PRESENT_USER','RESERVATION_NOT_FOUND','RESERVATION_EXISTS','RESERVATION_MEMBER_UNKNOWN','SEAT_CAPACITY_REACHED','SEAT_CONTEXT_CHANGED','INVALID_RESERVATION_SELECTION','INVALID_DISCORD_USER_ID','INVALID_SEAT_LABEL','REPLAY_READ_ONLY','INVALID_SEAT_TARGET','NO_CHANNEL','MEMBERSHIP_UNCONFIRMED','INVALID_MODERATORS','CANNOT_RECORD_REPLAY','RECORDING_ALREADY_ACTIVE','INVALID_REPLAY_TIME','INVALID_REPLAY_RATE'].includes(error.message)) ? error.message : 'COMMAND_REJECTED';
           const status=/_CONFLICT$|_CONTEXT_CHANGED$/.test(code)?409:/_WRITE_FAILED$/.test(code)?500:422;
           return json({ error: code }, status);
         }

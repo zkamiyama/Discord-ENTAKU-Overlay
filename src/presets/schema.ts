@@ -10,7 +10,7 @@ export type Theme='system'|'light'|'dark';
 export interface SeatingPreset {
  minSeats:number;capacity:number;seatPitch:number;moderatorSlots:number[];
  straightLengthFloor:number;growthAnchorLength?:number;
- assignments:Array<{userId:string;slotIndex:number}>;
+ assignments:Array<{userId:string;slotIndex:number;label?:string}>;
 }
 export interface ParameterPreset {
  schemaVersion:1;kind:'entaku-preset';studio:StudioScene;avatarProfiles:AvatarProfile[];
@@ -20,12 +20,12 @@ export function seatingSession(value:SeatingPreset,channelId:string,sessionId:st
  if(!value||typeof value!=='object'||Object.keys(value).some(k=>!['minSeats','capacity','seatPitch','moderatorSlots','straightLengthFloor','growthAnchorLength','assignments'].includes(k))||!Array.isArray(value.assignments)||value.assignments.length>32)throw new Error('PRESET_SEATING_INVALID');
  const {assignments,...parameters}=value;
  return validateSession({...newSession(channelId,sessionId),...parameters,revision:0,peakPresentCount:0,
-  reservations:value.assignments.map(a=>({userId:a.userId,slotIndex:a.slotIndex,seatId:`seat-${a.slotIndex}`,reservedAtUtc:'1970-01-01T00:00:00Z'})),waitingUserIds:[],moderatorIds:[]});
+  reservations:value.assignments.map(a=>({userId:a.userId,slotIndex:a.slotIndex,seatId:`seat-${a.slotIndex}`,reservedAtUtc:'1970-01-01T00:00:00Z',...(a.label===undefined?{}:{label:a.label})})),waitingUserIds:[],moderatorIds:[]});
 }
 export function seatingParameters(value:SeatSession):SeatingPreset {
  const s=validateSession(value);
  return {minSeats:s.minSeats,capacity:s.capacity,seatPitch:s.seatPitch!,moderatorSlots:s.moderatorSlots!,straightLengthFloor:s.straightLengthFloor!,
-  ...(s.growthAnchorLength===undefined?{}:{growthAnchorLength:s.growthAnchorLength}),assignments:s.reservations.map(r=>({userId:r.userId,slotIndex:r.slotIndex})).sort((a,b)=>a.slotIndex-b.slotIndex)};
+  ...(s.growthAnchorLength===undefined?{}:{growthAnchorLength:s.growthAnchorLength}),assignments:s.reservations.map(r=>({userId:r.userId,slotIndex:r.slotIndex,...(r.label?{label:r.label}:{})})).sort((a,b)=>a.slotIndex-b.slotIndex)};
 }
 export function validatePreset(value:unknown):ParameterPreset {
  const p=value as ParameterPreset;

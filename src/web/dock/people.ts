@@ -10,6 +10,7 @@ export interface DockPerson {
   presence: Participant['presence'] | 'unverified';
   speaking: SpeakingState;
   canRelease: boolean;
+  identityUnverified: boolean;
 }
 export function dockPeople(state: AppSnapshot): DockPerson[] {
   const participants = new Map(state.participants.map(p => [p.userId, p]));
@@ -20,11 +21,12 @@ export function dockPeople(state: AppSnapshot): DockPerson[] {
     const participant = participants.get(userId), reservation = reservations.get(userId);
     const presence = participant?.presence ?? (membershipKnown ? 'absent' : 'unverified');
     return {
-      userId, name: participant?.displayName ?? reservation?.member?.displayName ?? `ID ${userId}（名前未取得）`,
+      userId, name: participant?.displayName ?? reservation?.member?.displayName ?? reservation?.label ?? `ID ${userId}（名前未取得）`,
       ...(reservation ? { slotIndex: reservation.slotIndex } : {}),
       ...(participant ? { participant } : {}), presence,
       speaking: participant?.speaking ?? 'unknown',
       canRelease: !!reservation && membershipKnown && presence === 'absent',
+      identityUnverified: !participant && !reservation?.member,
     } satisfies DockPerson;
   }).sort((a, b) => (a.slotIndex ?? Infinity) - (b.slotIndex ?? Infinity) || compareIds(a.userId, b.userId));
 }

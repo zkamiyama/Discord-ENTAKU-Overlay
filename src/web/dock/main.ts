@@ -40,7 +40,7 @@ get('new-session').onclick=()=>{if(confirm('退出者の席予約を消し、現
 get('add').onclick=()=>void command({type:'demo-add'});
 get('copy').onclick=()=>{const value=get<HTMLInputElement>('overlay-url').value;void navigator.clipboard.writeText(value).catch(()=>{get<HTMLInputElement>('overlay-url').closest('details')?.setAttribute('open','');get<HTMLInputElement>('overlay-url').select();errors.textContent='URL欄を選択しました。コピーしてください。';});};
 client.onConnection=status=>{get('transport').textContent=status;environmentPanel.connectionChanged();noteIntroductionPanel.connectionChanged();seatReservationPanel.connectionChanged();};
-interface Row {element:HTMLElement;seat:HTMLElement;name:HTMLElement;status:HTMLElement;duration:HTMLElement;focus:HTMLButtonElement;speak:HTMLButtonElement;more:HTMLButtonElement;user:DockPerson}
+interface Row {element:HTMLElement;seat:HTMLElement;name:HTMLElement;identity:HTMLElement;status:HTMLElement;duration:HTMLElement;focus:HTMLButtonElement;speak:HTMLButtonElement;more:HTMLButtonElement;user:DockPerson}
 const rows=new Map<string,Row>(),menu=document.createElement('div');menu.className='context-menu';menu.setAttribute('role','menu');menu.hidden=true;document.body.append(menu);
 let menuTrigger:HTMLButtonElement|null=null;
 function closeMenu(restore=false){menu.hidden=true;menuTrigger?.setAttribute('aria-expanded','false');if(restore)menuTrigger?.focus();menuTrigger=null;}
@@ -77,11 +77,12 @@ function openMenu(row:Row,seats=false):void{
 function row(user:DockPerson):Row {
  const element=document.createElement('div');element.className='person';element.dataset.userId=user.userId;
  const seat=document.createElement('span');seat.className='person-seat';const name=document.createElement('span');name.className='person-name';
+ const identityBlock=document.createElement('span');identityBlock.className='person-identity-block';const identity=document.createElement('span');identity.className='person-identity-status';identity.textContent='Discord情報未取得';identityBlock.append(name,identity);
  const status=document.createElement('span');status.className='person-state';const duration=document.createElement('span');status.append(icon('microphone'),duration);
  const buttons=document.createElement('div');buttons.className='person-buttons';
  const button=(glyph:string,label:string)=>{const b=document.createElement('button');b.type='button';decorate(b,glyph,label);buttons.append(b);return b;};
  const focus=button('camera','この人を撮る'),speak=button('microphone','発話 ON'),more=button('dots-three','参加者メニュー');more.setAttribute('aria-haspopup','menu');more.setAttribute('aria-expanded','false');
- element.append(seat,name,status,buttons);const result={element,seat,name,status,duration,focus,speak,more,user};
+ element.append(seat,identityBlock,status,buttons);const result={element,seat,name,identity,status,duration,focus,speak,more,user};
  focus.onclick=()=>void command({type:'single',userId:user.userId});
  speak.onclick=()=>void command({type:'demo-speaking',userId:user.userId,active:result.user.speaking!=='active'});
  more.onclick=()=>openMenu(result);get('participants').append(element);return result;
@@ -120,11 +121,12 @@ client.onState=state=>{
  const people=dockPeople(state),ids=new Set(people.map(p=>p.userId));
  for(const [id,r]of rows)if(!ids.has(id)){r.element.remove();rows.delete(id);}
  let index=0;
- for(const user of people){let r=rows.get(user.userId);if(!r){r=row(user);rows.set(user.userId,r);}r.user=user;if(r.name.textContent!==user.name){r.name.textContent=user.name;r.name.title=user.name;}
+ for(const user of people){let r=rows.get(user.userId);if(!r){r=row(user);rows.set(user.userId,r);}r.user=user;if(r.name.textContent!==user.name)r.name.textContent=user.name;
+  r.name.title=`${user.name} · ID ${user.userId}`;r.identity.hidden=!user.identityUnverified;r.identity.title=`Discord情報未取得 · ID ${user.userId}`;
   const seat=user.slotIndex===undefined?undefined:state.seats[user.slotIndex],label=seat?seatLabel(seat,state.seats):'待機';
   if(r.seat.dataset.label!==label){r.seat.replaceChildren();if(seat?.zone==='moderator')r.seat.append(icon('crown'));else r.seat.textContent=label;r.seat.title=label;r.seat.setAttribute('aria-label',label);r.seat.dataset.label=label;}
-  const presence=user.presence==='present'?(user.speaking==='active'?'発話中':user.speaking==='unknown'?'発話状態未確定':'無音'):user.presence==='absent'?'退出・予約中':'在席確認待ち';
-  const speech=speechById.get(user.userId);r.duration.textContent=user.speaking==='active'?`${((speech?.activeMs??0)/1000).toFixed(1)}s`:user.presence==='present'?'—':'退出';
+  const presence=user.presence==='present'?(user.speaking==='active'?'発話中':user.speaking==='unknown'?'発話状態未確定':'無音'):user.presence==='absent'?(user.identityUnverified?'未入室・予約中':'退出・予約中'):'在席確認待ち';
+  const speech=speechById.get(user.userId);r.duration.textContent=user.speaking==='active'?`${((speech?.activeMs??0)/1000).toFixed(1)}s`:user.presence==='present'?'—':user.identityUnverified?'未入室':'退出';
   r.status.title=`${label} · ${presence} · 直近${windowSeconds}秒 ${(Math.min(windowSeconds*1000,speech?.speechWindowMs??0)/1000).toFixed(1)}秒`;r.status.setAttribute('aria-label',`${label} · ${presence}`);
   Object.assign(r.element.dataset,{speaking:user.speaking,presence:user.presence,zone:seat?.zone??'',slot:String(user.slotIndex??'')});
   r.focus.disabled=user.presence!=='present'||!seat;r.focus.setAttribute('aria-pressed',String(state.camera.shot.userIds.some(id=>id===user.userId)));

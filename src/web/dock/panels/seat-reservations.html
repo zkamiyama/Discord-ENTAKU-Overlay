@@ -1,8 +1,20 @@
 <dialog id="seat-reservations-dialog" aria-labelledby="seat-reservations-title" aria-describedby="seat-reservations-source">
+ <div class="heading"><h2 id="seat-reservations-title">メンバーを選んで席を予約</h2><button id="seat-reservations-close" type="button" data-icon="x" aria-label="席予約を閉じる"></button></div>
+ <p id="seat-reservations-channel" class="metadata"></p>
+ <p id="seat-reservations-source" class="metadata"></p>
+ <details id="seat-reservations-id-section">
+  <summary>IDから追加</summary>
+  <form id="seat-reservations-id-form">
+   <label for="seat-reservations-id-input">DiscordユーザーID</label>
+   <div class="seat-id-input-row"><input id="seat-reservations-id-input" type="text" maxlength="100" autocomplete="off" spellcheck="false" aria-describedby="seat-reservations-id-help" placeholder="ID・メンション・プロフィールURL"><button id="seat-reservations-id-check" type="submit">確認</button></div>
+   <p id="seat-reservations-id-help" class="hint">このVCで取得済みの名前・アイコンを確認できます。未取得のIDも、入室前に席とアバターを設定できます。</p>
+   <div id="seat-reservations-id-preview" hidden></div>
+   <div id="seat-reservations-id-label-field" hidden><label for="seat-reservations-id-label">管理用の名前（任意）</label><input id="seat-reservations-id-label" type="text" maxlength="128" autocomplete="off" aria-describedby="seat-reservations-id-label-help"><p id="seat-reservations-id-label-help" class="hint">入室前の区別に使う名前です。Discordの表示名ではありません。</p></div>
+   <p id="seat-reservations-id-feedback" role="status" aria-live="polite"></p>
+   <button id="seat-reservations-id-submit" type="submit" hidden disabled>このIDで席を予約</button>
+  </form>
+ </details>
  <form id="seat-reservations-form">
-  <div class="heading"><h2 id="seat-reservations-title">メンバーを選んで席を予約</h2><button id="seat-reservations-close" type="button" data-icon="x" aria-label="席予約を閉じる"></button></div>
-  <p id="seat-reservations-channel" class="metadata"></p>
-  <p id="seat-reservations-source" class="metadata"></p>
   <label for="seat-reservations-search">ユーザー名・ニックネームを検索</label>
   <input id="seat-reservations-search" type="search" maxlength="100" autocomplete="off" placeholder="名前で絞り込む" autofocus>
   <div id="seat-reservations-members" role="group" aria-label="席を予約するメンバー"></div>

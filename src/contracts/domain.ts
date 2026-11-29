@@ -20,9 +20,9 @@ export type ProviderEvent = { sourceGeneration: number; receivedAtMs: number } &
   | { type: 'participant-left'; userId: string }
   | { type: 'speaking'; userId: string; state: 'active' | 'inactive' }
 );
-export interface SeatMemberIdentity { username:string; displayName:string }
+export interface SeatMemberIdentity { username:string; displayName:string; avatarUrl?:string }
 export interface KnownSeatMember extends SeatMemberIdentity { userId:string }
-export interface Reservation { userId: string; seatId: string; slotIndex: number; reservedAtUtc: string; member?:SeatMemberIdentity }
+export interface Reservation { userId: string; seatId: string; slotIndex: number; reservedAtUtc: string; member?:SeatMemberIdentity; label?:string }
 export interface SeatSession {
   schemaVersion: 1; sessionId: string; channelId: string; revision: number;
   minSeats: number; capacity: number; peakPresentCount: number; seatPitch?: number; moderatorIds?: string[]; moderatorSlots?: number[]; straightLengthFloor?: number; growthAnchorLength?: number;

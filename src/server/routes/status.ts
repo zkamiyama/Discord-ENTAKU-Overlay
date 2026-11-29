@@ -14,6 +14,14 @@ export function statusRoutes(context:RouteContext):HttpRoute {
           return json({error:code},422);
         }
       }
+      const memberMatch=/^\/api\/seat-members\/([^/]+)$/.exec(url.pathname);
+      if(request.method==='GET'&&memberMatch){
+        try{return json(context.options.engine.seatMember(memberMatch[1]!));}
+        catch(error){
+          const code=error instanceof Error&&['NO_CHANNEL','MEMBERSHIP_UNCONFIRMED','REPLAY_READ_ONLY','INVALID_DISCORD_USER_ID'].includes(error.message)?error.message:'MEMBER_LOOKUP_UNAVAILABLE';
+          return json({error:code},422);
+        }
+      }
       if(request.method==='GET'&&url.pathname==='/api/diagnostics'){
         return json(diagnostic());
       }
