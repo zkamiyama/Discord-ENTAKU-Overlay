@@ -26,11 +26,20 @@ export interface GaussianAvatarProfile {
   image?: never; faceRect?: never; back?: never; framingRect?: never;
 }
 export const GAUSSIAN_LIMITS = Object.freeze({
-  fileBytes: 128 * 1024 * 1024, archiveBytes: 192 * 1024 * 1024,
-  unpackedBytes: 256 * 1024 * 1024, files: 64, splats: 1_000_000,
+  fileBytes: 128 * 1024 * 1024, spzFileBytes: 512 * 1024 * 1024,
+  spzDecodedBytes: 128 * 1024 * 1024, archiveBytes: 641 * 1024 * 1024,
+  unpackedBytes: 640 * 1024 * 1024, files: 64, splats: 1_000_000,
   storeAssets: 128, storeBytes: 1024 * 1024 * 1024, activeSplats: 8_000_000,
   manifestBytes: 64 * 1024,
 });
+/** The larger upload budget is for SPZ only, not other asset formats or decoded data. */
+export function gaussianFileByteLimit(path:string):number {
+  if(path==='manifest.json')return GAUSSIAN_LIMITS.manifestBytes;
+  return /\.spz$/i.test(path)?GAUSSIAN_LIMITS.spzFileBytes:GAUSSIAN_LIMITS.fileBytes;
+}
+export function validateGaussianFileSize(path:string,bytes:number):void {
+  if(!Number.isSafeInteger(bytes)||bytes<0||bytes>gaussianFileByteLimit(path))throw new Error('GAUSSIAN_FILE_TOO_LARGE');
+}
 const record = (value: unknown, keys: readonly string[]): Record<string, unknown> => {
   if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).some(k => !keys.includes(k))) throw new Error('GAUSSIAN_MANIFEST_INVALID');
   return value as Record<string, unknown>;

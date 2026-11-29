@@ -9,7 +9,7 @@ import {validateNoteIntroductionSettings} from '../../note-introduction/settings
 import type { StudioBundle } from '../../studio/store.ts';
 import type { StoredImage } from '../../assets/store.ts';
 import type {StoredGaussianAsset} from '../../assets/gaussian-store.ts';
-import type {GaussianAvatarManifest} from '../../assets/gaussian-profile.ts';
+import {GAUSSIAN_LIMITS,validateGaussianFileSize,type GaussianAvatarManifest} from '../../assets/gaussian-profile.ts';
 import type { AppSnapshot } from '../../contracts/domain.ts';
 import {ENVIRONMENT_LIMITS,type EnvironmentStatus,type EnvironmentInspection,type EnvironmentImportResult,type EnvironmentExportRequest,type EnvironmentImportRequest} from '../../environment/types.ts';
 import {readWithDeadline,RequestTimeoutError} from './request.ts';
@@ -321,8 +321,15 @@ export class StudioClient {
   }
   async importGaussian(file:File,proxy?:File,preview?:File):Promise<StoredGaussianAsset> {
     this.assertEditable();
+    const archive=/\.zip$/i.test(file.name);
+    if(archive){if(file.size>GAUSSIAN_LIMITS.archiveBytes)throw new Error('GAUSSIAN_ARCHIVE_TOO_LARGE');}
+    else{
+      validateGaussianFileSize(file.name,file.size);
+      for(const extra of [proxy,preview])if(extra&&extra.size>GAUSSIAN_LIMITS.fileBytes)throw new Error('GAUSSIAN_FILE_TOO_LARGE');
+      if(file.size+(proxy?.size??0)+(preview?.size??0)+GAUSSIAN_LIMITS.manifestBytes>GAUSSIAN_LIMITS.unpackedBytes)throw new Error('GAUSSIAN_ARCHIVE_TOO_LARGE');
+    }
     const form=new FormData();
-    form.set(/\.zip$/i.test(file.name)?'archive':'splat',file,file.name);
+    form.set(archive?'archive':'splat',file,file.name);
     if(proxy)form.set('proxy',proxy,proxy.name);
     if(preview)form.set('preview',preview,preview.name);
     return this.request('/api/gaussian-assets/import',{method:'POST',body:form},async response=>{

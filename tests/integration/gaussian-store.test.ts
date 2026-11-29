@@ -132,3 +132,16 @@ test('a Gaussian batch resumes after a later publication fails and leaves comple
   for(const asset of expected)for(const file of asset.files)expect((await restarted.file(asset.assetId,file.path)).bytes.length).toBe(file.byteLength);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('Gaussian ZIP central-directory admission distinguishes SPZ from ordinary files without allocating hundreds of MiB',()=>{
+ const declared=(name:string,size:number)=>{
+  const bytes=Buffer.from(zipSync({[name]:new Uint8Array([1])}));
+  const central=bytes.readUInt32LE(bytes.length-6);
+  bytes.writeUInt32LE(size,22);bytes.writeUInt32LE(size,central+24);
+  return bytes;
+ };
+ expect(()=>unpackGaussianZip(declared('avatar.spz',GAUSSIAN_LIMITS.spzFileBytes+1))).toThrow('GAUSSIAN_FILE_TOO_LARGE');
+ expect(()=>unpackGaussianZip(declared('avatar.ply',GAUSSIAN_LIMITS.fileBytes+1))).toThrow('GAUSSIAN_FILE_TOO_LARGE');
+ // Size admission succeeds but the forged ZIP's actual member length does not.
+ expect(()=>unpackGaussianZip(declared('avatar.spz',GAUSSIAN_LIMITS.spzFileBytes))).toThrow('GAUSSIAN_ARCHIVE_INVALID');
+});

@@ -1,4 +1,4 @@
-import {GAUSSIAN_LIMITS} from '../../assets/gaussian-profile.ts';
+import {GAUSSIAN_LIMITS,validateGaussianFileSize} from '../../assets/gaussian-profile.ts';
 import {unpackStudioZip} from '../../studio/store.ts';
 import {MAX_IMAGE_BYTES} from '../../assets/image.ts';
 import {boundedBytes,boundedText} from '../bounded-body.ts';
@@ -31,10 +31,13 @@ export function assetRoutes(context:RouteContext):HttpRoute {
           const form=await request.formData(),archive=form.get('archive');
           if(archive instanceof File){if(archive.size>GAUSSIAN_LIMITS.archiveBytes)throw new Error('GAUSSIAN_ARCHIVE_TOO_LARGE');return json(await gaussian.importZip(new Uint8Array(await archive.arrayBuffer())),201);}
           const splat=form.get('splat');if(!(splat instanceof File))throw new Error('GAUSSIAN_SOURCE_REQUIRED');
-          if(splat.size>GAUSSIAN_LIMITS.fileBytes)throw new Error('GAUSSIAN_FILE_TOO_LARGE');
-          const extras=[];for(const key of ['proxy','preview']){const file=form.get(key);if(file===null)continue;if(!(file instanceof File))throw new Error('GAUSSIAN_FILE_REJECTED');if(file.size>GAUSSIAN_LIMITS.fileBytes)throw new Error('GAUSSIAN_FILE_TOO_LARGE');extras.push({path:file.name,bytes:new Uint8Array(await file.arrayBuffer())});}
-          const text=form.get('manifest');if(text!==null&&(typeof text!=='string'||text.length>GAUSSIAN_LIMITS.manifestBytes))throw new Error('GAUSSIAN_MANIFEST_INVALID');
+          validateGaussianFileSize(splat.name,splat.size);
+          const extraFiles:File[]=[];let total=splat.size;
+          for(const key of ['proxy','preview']){const file=form.get(key);if(file===null)continue;if(!(file instanceof File))throw new Error('GAUSSIAN_FILE_REJECTED');if(file.size>GAUSSIAN_LIMITS.fileBytes)throw new Error('GAUSSIAN_FILE_TOO_LARGE');extraFiles.push(file);total+=file.size;}
+          const text=form.get('manifest');if(text!==null&&(typeof text!=='string'||new TextEncoder().encode(text).length>GAUSSIAN_LIMITS.manifestBytes))throw new Error('GAUSSIAN_MANIFEST_INVALID');
+          if(total+(typeof text==='string'?new TextEncoder().encode(text).length:GAUSSIAN_LIMITS.manifestBytes)>GAUSSIAN_LIMITS.unpackedBytes)throw new Error('GAUSSIAN_ARCHIVE_TOO_LARGE');
           let manifest:unknown;try{manifest=text===null?undefined:JSON.parse(text as string);}catch{throw new Error('GAUSSIAN_MANIFEST_INVALID');}
+          const extras=[];for(const file of extraFiles)extras.push({path:file.name,bytes:new Uint8Array(await file.arrayBuffer())});
           return json(await gaussian.importRaw({path:splat.name,bytes:new Uint8Array(await splat.arrayBuffer())},extras,manifest),201);
         }catch(e){const code=e instanceof Error&&/^GAUSSIAN_[A-Z0-9_]+$/.test(e.message)?e.message:'GAUSSIAN_IMPORT_FAILED';return json({error:code},/TOO_LARGE|FILE_LIMIT/.test(code)?413:422);}},request.signal);
       }

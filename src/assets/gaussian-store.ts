@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {Unzip,UnzipInflate,unzipSync,zipSync} from 'fflate';
 import {inspectGltfEntry} from '../studio/gltf.ts';
 import {inspectImage} from './image.ts';
-import {GAUSSIAN_LIMITS,safeGaussianPath,validateGaussianManifest,type GaussianAvatarManifest,type GaussianAvatarProfile} from './gaussian-profile.ts';
+import {GAUSSIAN_LIMITS,gaussianFileByteLimit,validateGaussianFileSize,safeGaussianPath,validateGaussianManifest,type GaussianAvatarManifest,type GaussianAvatarProfile} from './gaussian-profile.ts';
 import {inspectGaussianSourceAsync,type GaussianSourceInfo} from './gaussian-format.ts';
 import {repairContentDirectory} from './content-files.ts';
 export interface GaussianFile {path:string;bytes:Uint8Array}
@@ -34,7 +34,7 @@ export function unpackGaussianZip(bytes:Uint8Array):GaussianFile[]{
     const path=safeGaussianPath(file.name.endsWith('/')?file.name.slice(0,-1):file.name);
     if(file.name.endsWith('/'))return false;
     if(declared.has(path))throw new Error('GAUSSIAN_DUPLICATE_PATH');
-    if(file.originalSize>(path==='manifest.json'?GAUSSIAN_LIMITS.manifestBytes:GAUSSIAN_LIMITS.fileBytes))throw new Error('GAUSSIAN_FILE_TOO_LARGE');
+    validateGaussianFileSize(path,file.originalSize);
     declaredBytes+=file.originalSize;if(declaredBytes>GAUSSIAN_LIMITS.unpackedBytes)throw new Error('GAUSSIAN_ARCHIVE_TOO_LARGE');
     declared.set(path,file.originalSize);return false;
   }});}catch(e){throw e instanceof Error&&e.message.startsWith('GAUSSIAN_')?e:new Error('GAUSSIAN_ARCHIVE_INVALID');}
@@ -46,7 +46,7 @@ export function unpackGaussianZip(bytes:Uint8Array):GaussianFile[]{
     if(!declared.has(path))throw new Error('GAUSSIAN_ARCHIVE_INVALID');
     if(names.has(path))throw new Error('GAUSSIAN_DUPLICATE_PATH');
     if(names.size>=GAUSSIAN_LIMITS.files)throw new Error('GAUSSIAN_FILE_LIMIT');names.add(path);
-    const limit=path==='manifest.json'?GAUSSIAN_LIMITS.manifestBytes:GAUSSIAN_LIMITS.fileBytes;
+    const limit=gaussianFileByteLimit(path);
     if(file.originalSize!==undefined&&file.originalSize>limit)throw new Error('GAUSSIAN_FILE_TOO_LARGE');
     const chunks:Uint8Array[]=[];let size=0;pending++;
     file.ondata=(error,chunk,final)=>{
@@ -103,7 +103,7 @@ export class GaussianStore {
     if(!input.length||input.length>GAUSSIAN_LIMITS.files)throw new Error('GAUSSIAN_FILE_LIMIT');
     const files=new Map<string,Uint8Array>();let total=0;
     for(const item of input){const path=safeGaussianPath(item.path);if(files.has(path))throw new Error('GAUSSIAN_DUPLICATE_PATH');if(!mime(path))throw new Error('GAUSSIAN_FILE_FORMAT_REJECTED');
-      if(item.bytes.length>(path==='manifest.json'?GAUSSIAN_LIMITS.manifestBytes:GAUSSIAN_LIMITS.fileBytes))throw new Error('GAUSSIAN_FILE_TOO_LARGE');total+=item.bytes.length;
+      validateGaussianFileSize(path,item.bytes.length);total+=item.bytes.length;
       if(total>GAUSSIAN_LIMITS.unpackedBytes)throw new Error('GAUSSIAN_ARCHIVE_TOO_LARGE');files.set(path,item.bytes);}
     const rawManifest=files.get('manifest.json');if(!rawManifest)throw new Error('GAUSSIAN_MANIFEST_MISSING');
     let manifest:GaussianAvatarManifest;try{manifest=validateGaussianManifest(JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(rawManifest)));}catch(e){throw e instanceof Error&&e.message.startsWith('GAUSSIAN_')?e:new Error('GAUSSIAN_MANIFEST_INVALID');}
@@ -137,7 +137,7 @@ export class GaussianStore {
     if(!validId(id))throw new Error('GAUSSIAN_ASSET_NOT_FOUND');const cached=this.assets.get(id);if(cached)return structuredClone(cached);if(!this.directory)throw new Error('GAUSSIAN_ASSET_NOT_FOUND');
     try{const a:StoredGaussianAsset=JSON.parse(new TextDecoder().decode(await bounded(join(this.directory,'assets','gaussians',id,'asset.json'),256*1024)));a.manifest=validateGaussianManifest(a.manifest);
       if(a.schemaVersion!==1||a.assetId!==id||!Array.isArray(a.files)||a.files.length<2||a.files.length>GAUSSIAN_LIMITS.files||!['spz','ply'].includes(a.format)||!Number.isSafeInteger(a.splatCount)||a.splatCount<1||a.splatCount>GAUSSIAN_LIMITS.splats)throw new Error();
-      if(a.files.some(f=>safeGaussianPath(f.path)!==f.path||!validId(f.hash)||!Number.isSafeInteger(f.byteLength)||f.byteLength<0||f.byteLength>GAUSSIAN_LIMITS.fileBytes||mime(f.path)!==f.mime)||new Set(a.files.map(f=>f.path)).size!==a.files.length)throw new Error();
+      if(a.files.some(f=>safeGaussianPath(f.path)!==f.path||!validId(f.hash)||!Number.isSafeInteger(f.byteLength)||f.byteLength<0||f.byteLength>gaussianFileByteLimit(f.path)||mime(f.path)!==f.mime)||new Set(a.files.map(f=>f.path)).size!==a.files.length)throw new Error();
       if(a.byteLength!==a.files.reduce((s,f)=>s+f.byteLength,0)||a.byteLength>GAUSSIAN_LIMITS.unpackedBytes||hash(JSON.stringify({manifest:a.manifest,files:a.files}))!==id)throw new Error();
       for(const p of ['manifest.json',a.manifest.splat,a.manifest.proxy,a.manifest.preview].filter(p=>p!==undefined))if(!a.files.some(f=>f.path===p))throw new Error();
       this.assets.set(id,a);return structuredClone(a);
@@ -145,8 +145,8 @@ export class GaussianStore {
   }
   async file(id:string,path:string):Promise<{bytes:Uint8Array;mime:string}>{
     const a=await this.asset(id),f=a.files.find(f=>f.path===path);if(!f)throw new Error('GAUSSIAN_FILE_NOT_FOUND');
-    const bytes=this.directory?await bounded(join(this.directory,'assets','gaussians',id,f.hash),GAUSSIAN_LIMITS.fileBytes):this.data.get(`${id}/${f.hash}`);
-    if(!bytes||bytes.length!==f.byteLength||hash(bytes)!==f.hash)throw new Error('GAUSSIAN_FILE_CORRUPT');return {bytes:bytes.slice(),mime:f.mime};
+    const bytes=this.directory?await bounded(join(this.directory,'assets','gaussians',id,f.hash),gaussianFileByteLimit(f.path)):this.data.get(`${id}/${f.hash}`);
+    if(!bytes||bytes.length!==f.byteLength||hash(bytes)!==f.hash)throw new Error('GAUSSIAN_FILE_CORRUPT');return {bytes:this.directory?bytes:bytes.slice(),mime:f.mime};
   }
   async validateProfileAssets(profile:GaussianAvatarProfile):Promise<void>{
     const asset=await this.asset(profile.assetId),m=profile.manifest;

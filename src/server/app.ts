@@ -139,7 +139,7 @@ export function startServer(options: ServerOptions) {
   const context={options,now,settings,environment,studioStore,customAssets,presets,avatars,recording,vcChat,misskey,misskeyStream,noteIntroduction,diagnostic,broadcast,serial};
   const routes=[statusRoutes(context),misskeyRoutes(context),noteIntroductionRoutes(context),environmentRoutes(context),assetRoutes(context),commandRoute(context)];
   const server = Bun.serve<SocketData>({
-    hostname: '127.0.0.1', port: options.port, maxRequestBodySize: Math.max(MAX_STUDIO_UNPACKED_BYTES,GAUSSIAN_LIMITS.unpackedBytes,ENVIRONMENT_LIMITS.archiveBytes) + 1024*1024,
+    hostname: '127.0.0.1', port: options.port, maxRequestBodySize: Math.max(MAX_STUDIO_UNPACKED_BYTES,GAUSSIAN_LIMITS.archiveBytes,GAUSSIAN_LIMITS.unpackedBytes,ENVIRONMENT_LIMITS.archiveBytes) + 1024*1024,
     async fetch(request, server) {
       if(stopping)return json({error:'SERVER_STOPPING'},503);
       if (!validHost(request, server.port!)) return json({ error: 'HOST_REJECTED' }, 403);
