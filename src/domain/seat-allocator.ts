@@ -1,14 +1,14 @@
 import { TABLE } from './defaults.ts';
 import type { KnownSeatMember, SeatSession } from '../contracts/domain.ts';
-import {MAX_KNOWN_SEAT_MEMBERS,MAX_SEAT_MEMBER_NAME} from '../contracts/seat-members.ts';
+import {MAX_KNOWN_SEAT_MEMBERS,parseSeatLabel,parseSeatMemberIdentity,parseSeatUserId} from '../contracts/seat-members.ts';
 
 export function compareIds(a: string, b: string): number { return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0); }
 function validId(id: unknown): id is string { return typeof id === 'string' && /^\d{1,20}$/.test(id); }
-function validName(value:unknown):value is string{return typeof value==='string'&&value.length>0&&value.length<=MAX_SEAT_MEMBER_NAME;}
 function knownMember(value:unknown):KnownSeatMember {
   const member=value as KnownSeatMember;
-  if(!member||!validId(member.userId)||!validName(member.username)||!validName(member.displayName))throw new Error('INVALID_KNOWN_MEMBER');
-  return {userId:member.userId,username:member.username,displayName:member.displayName};
+  if(!member||!validId(member.userId))throw new Error('INVALID_KNOWN_MEMBER');
+  try{return {userId:member.userId,...parseSeatMemberIdentity(member,member.userId)};}
+  catch{throw new Error('INVALID_KNOWN_MEMBER');}
 }
 export function validateSession(input: unknown): SeatSession {
   const s = input as SeatSession;
@@ -17,12 +17,19 @@ export function validateSession(input: unknown): SeatSession {
   if (!Number.isInteger(s.revision) || s.revision < 0 || !Number.isInteger(s.peakPresentCount) || s.peakPresentCount < 0) throw new Error('INVALID_REVISION');
   if (!Array.isArray(s.reservations) || !Array.isArray(s.waitingUserIds)) throw new Error('INVALID_RESERVATIONS');
   const users = new Set<string>(), seats = new Set<string>(), slots = new Set<number>();
-  for (const r of s.reservations) {
+  const reservations=s.reservations.map(r=>{
     if (!r || !validId(r.userId) || typeof r.seatId !== 'string' || !r.seatId || !Number.isInteger(r.slotIndex) || r.slotIndex < 0 || r.slotIndex >= s.capacity || !Number.isFinite(Date.parse(r.reservedAtUtc))) throw new Error('INVALID_RESERVATION');
     if (users.has(r.userId) || seats.has(r.seatId) || slots.has(r.slotIndex)) throw new Error('DUPLICATE_RESERVATION');
-    if(r.member!==undefined&&(!r.member||!validName(r.member.username)||!validName(r.member.displayName)))throw new Error('INVALID_RESERVATION_MEMBER');
+    const clean=structuredClone(r);
+    if(r.member!==undefined){
+      try{clean.member=parseSeatMemberIdentity(r.member,r.userId);}
+      catch{throw new Error('INVALID_RESERVATION_MEMBER');}
+    }
+    const label=parseSeatLabel(r.label);
+    if(label===undefined)delete clean.label;else clean.label=label;
     users.add(r.userId); seats.add(r.seatId); slots.add(r.slotIndex);
-  }
+    return clean;
+  });
   for (const id of s.waitingUserIds) { if (!validId(id) || users.has(id)) throw new Error('INVALID_WAITING_LIST'); users.add(id); }
   let knownMembers:KnownSeatMember[]|undefined;
   if(s.knownMembers!==undefined){
@@ -40,7 +47,7 @@ export function validateSession(input: unknown): SeatSession {
   const floor=s.straightLengthFloor??0;
   if(!Number.isFinite(floor)||floor<0||floor>100)throw new Error('INVALID_LAYOUT_FLOOR');
   if(s.growthAnchorLength!==undefined&&(!Number.isFinite(s.growthAnchorLength)||s.growthAnchorLength<0||s.growthAnchorLength>100))throw new Error('INVALID_GROWTH_ANCHOR');
-  return {...structuredClone(s),...(knownMembers?{knownMembers}:{}),seatPitch:pitch,moderatorIds:assignedHosts,moderatorSlots:[...moderatorSlots],straightLengthFloor:floor};
+  return {...structuredClone(s),reservations,...(knownMembers?{knownMembers}:{}),seatPitch:pitch,moderatorIds:assignedHosts,moderatorSlots:[...moderatorSlots],straightLengthFloor:floor};
 }
 export function newSession(channelId: string, sessionId: string, minSeats: number = TABLE.minSeats): SeatSession {
   return validateSession({ schemaVersion: 1, sessionId, channelId, revision: 0, minSeats, capacity: minSeats, peakPresentCount: 0, reservations: [], waitingUserIds: [] });
@@ -73,24 +80,33 @@ export class SeatAllocator {
     if(known.size||this.session.knownMembers)this.session.knownMembers=[...known.values()];
     for(const reservation of this.session.reservations){
       const member=known.get(reservation.userId);
-      if(member)reservation.member={username:member.username,displayName:member.displayName};
+      if(member)reservation.member=parseSeatMemberIdentity(member,member.userId);
     }
     if(JSON.stringify([this.session.knownMembers,this.session.reservations])!==before)this.session.revision++;
   }
   /** All-or-nothing reservation. Call updatePresent first to prioritize real arrivals. */
   reserve(userIds:readonly string[],utc:string):void {
+    this.reserveSelection(userIds,utc,false);
+  }
+  /** An ID-only reservation does not manufacture an observed Discord identity. */
+  reserveId(userId:string,utc:string,label?:string):void {
+    if(parseSeatUserId(userId)!==userId)throw new Error('INVALID_DISCORD_USER_ID');
+    this.reserveSelection([userId],utc,true,parseSeatLabel(label));
+  }
+  private reserveSelection(userIds:readonly string[],utc:string,allowUnknown:boolean,label?:string):void {
     if(!Array.isArray(userIds)||userIds.length<1||userIds.length>TABLE.maxSeats||new Set(userIds).size!==userIds.length||userIds.some(userId=>!validId(userId))||!Number.isFinite(Date.parse(utc)))throw new Error('INVALID_RESERVATION_SELECTION');
     const assigned=new Set(this.session.reservations.map(reservation=>reservation.userId));
     if(userIds.some(userId=>assigned.has(userId)))throw new Error('RESERVATION_EXISTS');
     const known=new Map((this.session.knownMembers??[]).map(member=>[member.userId,member]));
-    if(userIds.some(userId=>!known.has(userId)))throw new Error('RESERVATION_MEMBER_UNKNOWN');
+    if(!allowUnknown&&userIds.some(userId=>!known.has(userId)))throw new Error('RESERVATION_MEMBER_UNKNOWN');
     if(this.session.waitingUserIds.length||this.session.reservations.length+userIds.length>TABLE.maxSeats)throw new Error('SEAT_CAPACITY_REACHED');
     const occupied=new Set(this.session.reservations.map(reservation=>reservation.slotIndex));
     for(const userId of userIds){
       let slotIndex=0;while(occupied.has(slotIndex))slotIndex++;
       occupied.add(slotIndex);this.session.capacity=Math.max(this.session.capacity,slotIndex+1);
-      const member=known.get(userId)!;
-      this.session.reservations.push({userId,seatId:`seat-${slotIndex}`,slotIndex,reservedAtUtc:utc,member:{username:member.username,displayName:member.displayName}});
+      const member=known.get(userId);
+      this.session.reservations.push({userId,seatId:`seat-${slotIndex}`,slotIndex,reservedAtUtc:utc,
+        ...(member?{member:parseSeatMemberIdentity(member,userId)}:{}),...(label===undefined?{}:{label})});
     }
     this.refreshModerators();this.session.revision++;
   }
@@ -129,7 +145,7 @@ export class SeatAllocator {
       this.session.capacity = Math.max(this.session.capacity, slotIndex + 1);
       const member=this.session.knownMembers?.find(member=>member.userId===userId);
       this.session.reservations.push({ userId, seatId: `seat-${slotIndex}`, slotIndex, reservedAtUtc: utc,
-        ...(member?{member:{username:member.username,displayName:member.displayName}}:{}) });
+        ...(member?{member:parseSeatMemberIdentity(member,userId)}:{}) });
     }
     this.refreshModerators();
     const changed = JSON.stringify(this.session) !== before;

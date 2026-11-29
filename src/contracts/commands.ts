@@ -1,6 +1,7 @@
 import type {DirectorMode} from './domain.ts';
 import type {ReplayControl} from './diagnostics.ts';
 import type {Theme} from '../presets/schema.ts';
+import {parseSeatUserId,parseSeatLabel} from './seat-members.ts';
 
 /** Transport commands. Structured assets are deliberately unknown until their
  * domain validators have checked them; a TypeScript cast is not validation. */
@@ -11,6 +12,7 @@ export type Command =
   | {type:'new-session';confirm:true}
   | {type:'seat-move';userId:string;slotIndex:number}
   | {type:'seat-reserve';channelId:string;sessionId:string;userIds:string[]}
+  | {type:'seat-reserve-id';channelId:string;sessionId:string;userId:string;label?:string}
   | {type:'moderators';userIds:string[]}
   | {type:'studio-set';scene:unknown}
   | {type:'avatar-set';profile:unknown}
@@ -35,6 +37,9 @@ export function parseCommand(value:unknown):CommandEnvelope {
     case 'new-session':valid=c.confirm===true;break;
     case 'seat-move':valid=id(c.userId)&&Number.isInteger(c.slotIndex);break;
     case 'seat-reserve':valid=id(c.channelId)&&typeof c.sessionId==='string'&&c.sessionId.length>0&&c.sessionId.length<=128&&Array.isArray(c.userIds)&&c.userIds.length>0&&c.userIds.length<=32&&c.userIds.every(id)&&new Set(c.userIds).size===c.userIds.length;break;
+    case 'seat-reserve-id':
+      try{valid=id(c.channelId)&&typeof c.sessionId==='string'&&c.sessionId.length>0&&c.sessionId.length<=128&&parseSeatUserId(c.userId)===c.userId;parseSeatLabel(c.label);}catch{valid=false;}
+      break;
     case 'moderators':valid=Array.isArray(c.userIds)&&c.userIds.every(id);break;
     case 'studio-set':valid='scene' in c;break;
     case 'avatar-set':valid='profile' in c;break;

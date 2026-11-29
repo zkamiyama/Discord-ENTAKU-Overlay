@@ -39,6 +39,9 @@ export class SettingsService {
     // transaction rolls back the entire batch if the durable commit fails.
     this.engine.reserveMembers(channelId,sessionId,userIds,revision,this.now(),()=>this.commit(this.settings.snapshot()));
   }
+  reserveMemberId(channelId:string,sessionId:string,userId:string,label:string|undefined,revision:number):void{
+    this.engine.reserveMemberId(channelId,sessionId,userId,label,revision,this.now(),()=>this.commit(this.settings.snapshot()));
+  }
   misskey():{generation:number;settings:MisskeySettings}{
     const current=this.settings.snapshot();return {generation:current.generation,settings:current.misskey};
   }

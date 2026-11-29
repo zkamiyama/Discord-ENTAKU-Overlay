@@ -10,7 +10,7 @@ import { protectStudioCamera } from '../studio/camera-safety.ts';
 import { DEFAULT_STUDIO_SCENE, validateStudioScene, type StudioScene } from '../studio/manifest.ts';
 import { validateProfile, type AvatarProfile } from '../assets/avatar-profile.ts';
 import type { AppSnapshot, CameraPlan, Channel, ConnectionStatus, Decision, DirectorMode, Participant, ProviderEvent, SeatSession, SeatTransform, Shot } from '../contracts/domain.ts';
-import {MAX_KNOWN_SEAT_MEMBERS,MAX_SEAT_MEMBER_NAME,SEAT_MEMBER_PAGE_SIZE,type SeatMemberPage} from '../contracts/seat-members.ts';
+import {MAX_KNOWN_SEAT_MEMBERS,MAX_SEAT_MEMBER_NAME,SEAT_MEMBER_PAGE_SIZE,parseSeatUserId,validSeatAvatarUrl,type SeatMemberPage,type SeatMemberLookup} from '../contracts/seat-members.ts';
 import { APP,TABLE } from './defaults.ts';
 import { makeLayout, makeSessionLayout } from '../geometry/capsule.ts';
 import { compareIds, newSession, SeatAllocator } from './seat-allocator.ts';
@@ -89,7 +89,8 @@ export class AppEngine {
     };
     const members=participants.filter(person=>person.channelId===this.channel?.channelId&&typeof person.userId==='string'&&/^\d{1,20}$/.test(person.userId)).map(person=>{
       const username=name(person.username,`user-${person.userId.slice(-4)}`);
-      return {userId:person.userId,username,displayName:name(person.displayName,username)};
+      return {userId:person.userId,username,displayName:name(person.displayName,username),
+        ...(validSeatAvatarUrl(person.avatarUrl,person.userId)?{avatarUrl:person.avatarUrl}:{})};
     });
     this.allocator.remember(members,returned);
   }
@@ -381,6 +382,17 @@ export class AppEngine {
     return {channelId:this.channel.channelId,sessionId:session.sessionId,source:this.source==='demo'?'demo':'history',members,
       nextAfter:matching.length>members.length?members.at(-1)!.userId:null,limited:history.length===MAX_KNOWN_SEAT_MEMBERS};
   }
+  /** Exact local lookup. A missing history entry is not proof that an ID exists. */
+  seatMember(userId:string):SeatMemberLookup {
+    if(this.source==='replay')throw new Error('REPLAY_READ_ONLY');
+    if(!this.channel)throw new Error('NO_CHANNEL');
+    const session=this.allocator.snapshot(false);
+    if(this.connection!=='ready'||this.channel.kind!=='guild-voice'||this.channel.channelId!==session.channelId)throw new Error('MEMBERSHIP_UNCONFIRMED');
+    if(parseSeatUserId(userId)!==userId)throw new Error('INVALID_DISCORD_USER_ID');
+    return {channelId:this.channel.channelId,sessionId:session.sessionId,source:this.source==='demo'?'demo':'history',userId,
+      member:this.allocator.knownMembers().find(member=>member.userId===userId)??null,
+      reserved:session.reservations.some(reservation=>reservation.userId===userId)};
+  }
   /** The caller persists the complete active session in the same synchronous transaction. */
   reserveMembers(channelId:string,sessionId:string,userIds:readonly string[],expectedRevision:number,now:number,commit?:()=>void):void {
     if(this.source==='replay')throw new Error('REPLAY_READ_ONLY');
@@ -394,6 +406,18 @@ export class AppEngine {
       // while a real arrival is still inside the layout debounce window.
       this.allocate();
       this.allocator.reserve(userIds,this.options.utcNow?.()??new Date().toISOString());
+      this.allocate();this.revision++;this.seq++;this.tick(this.now);
+    },commit);
+  }
+  reserveMemberId(channelId:string,sessionId:string,userId:string,label:string|undefined,expectedRevision:number,now:number,commit?:()=>void):void {
+    if(this.source==='replay')throw new Error('REPLAY_READ_ONLY');
+    if(expectedRevision!==this.revision)throw new Error('REVISION_CONFLICT');
+    const session=this.allocator.snapshot(false);
+    if(channelId!==this.channel?.channelId||channelId!==session.channelId||sessionId!==session.sessionId)throw new Error('SEAT_CONTEXT_CHANGED');
+    if(this.connection!=='ready'||this.channel.kind!=='guild-voice')throw new Error('MEMBERSHIP_UNCONFIRMED');
+    this.settingsTransaction(()=>{
+      this.advance(now);this.allocate();
+      this.allocator.reserveId(userId,this.options.utcNow?.()??new Date().toISOString(),label);
       this.allocate();this.revision++;this.seq++;this.tick(this.now);
     },commit);
   }

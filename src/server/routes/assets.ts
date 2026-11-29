@@ -92,8 +92,12 @@ export function assetRoutes(context:RouteContext):HttpRoute {
       const avatarMatch = /^\/api\/avatars\/(\d{1,20})$/.exec(url.pathname);
       if (request.method === 'GET' && avatarMatch) {
         const person = engine.participant(avatarMatch[1]!);
-        if (!person?.avatarUrl) return json({ error: 'AVATAR_NOT_FOUND' }, 404);
-        try { const data = await avatars.get(person.avatarUrl); return new Response(new Blob([data as Uint8Array<ArrayBuffer>]), { headers: headers('image/png') }); }
+        // A current participant can explicitly remove their icon. Only fall
+        // back to per-VC history when no live participant record exists.
+        let avatarUrl=person?.avatarUrl;
+        if(!person){try{avatarUrl=engine.seatMember(avatarMatch[1]!).member?.avatarUrl;}catch{/* No confirmed current VC. */}}
+        if (!avatarUrl) return json({ error: 'AVATAR_NOT_FOUND' }, 404);
+        try { const data = await avatars.get(avatarUrl); return new Response(new Blob([data as Uint8Array<ArrayBuffer>]), { headers: headers('image/png') }); }
         catch { return json({ error: 'AVATAR_UNAVAILABLE' }, 502); }
       }
  };

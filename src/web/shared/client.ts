@@ -2,7 +2,7 @@ import {GaussianPlyDataError} from '../../contracts/gaussian-errors.ts';
 import type {FramePerformance} from '../../contracts/diagnostics.ts';
 import {StateReceiver} from '../../contracts/state-stream.ts';
 import type {Command} from '../../contracts/commands.ts';
-import {parseSeatMemberPage,type SeatMemberPage} from '../../contracts/seat-members.ts';
+import {parseSeatMemberPage,parseSeatMemberLookup,parseSeatUserId,type SeatMemberPage,type SeatMemberLookup} from '../../contracts/seat-members.ts';
 import type {VcChatState} from '../../contracts/vc-chat.ts';
 import {parseMisskeyState,type MisskeyState,type MisskeySettings} from '../../contracts/misskey.ts';
 import {parseNoteIntroductionState,type NoteIntroductionState,type NoteIntroductionSettings} from '../../contracts/note-introduction.ts';
@@ -172,6 +172,16 @@ export class StudioClient {
     const parameters=new URLSearchParams({query});if(after)parameters.set('after',after);
     const page=await this.localJson<unknown>(`/api/seat-members?${parameters}`,{signal});
     const clean=parseSeatMemberPage(page);
+    if(clean.channelId!==channel||clean.sessionId!==session||this.state?.channel?.channelId!==channel||this.state?.session.sessionId!==session)throw new Error('SEAT_CONTEXT_CHANGED');
+    return clean;
+  }
+  async seatMember(value:string,signal?:AbortSignal):Promise<SeatMemberLookup>{
+    const userId=parseSeatUserId(value);
+    if(!this.connected||!this.state||!this.stream.ready||!this.lifetime)throw new Error('サーバーとの接続を確認してください');
+    const channel=this.state.channel?.channelId,session=this.state.session.sessionId;
+    const result=await this.localJson<unknown>(`/api/seat-members/${encodeURIComponent(userId)}`,{signal});
+    const clean=parseSeatMemberLookup(result);
+    if(clean.userId!==userId)throw new Error('INVALID_SEAT_MEMBER_LOOKUP');
     if(clean.channelId!==channel||clean.sessionId!==session||this.state?.channel?.channelId!==channel||this.state?.session.sessionId!==session)throw new Error('SEAT_CONTEXT_CHANGED');
     return clean;
   }
