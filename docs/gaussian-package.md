@@ -22,7 +22,7 @@ manifestやGLBから参照されないファイルは拒否します。README、
 
 ## manifestの完全な例
 
-次の例は配布サンプル `character-01.entaku.zip` のmanifestと一致します。[JSONファイル](../examples/gaussian/manifest.json)も参照できます。対応する `avatar.ply` と `proxy.glb` をZIPに含めてください。任意の `preview` と `placement` は省略しています。代理メッシュやプレビューがない場合は、該当キー自体を省略します。`null` は指定しません。
+次の例は生成サンプル `character-01.entaku.zip` のmanifestと一致します。[JSONファイル](../examples/gaussian/manifest.json)も参照できます。対応する `avatar.ply` と `proxy.glb` をZIPに含めてください。任意の `preview` と `placement` は省略しています。代理メッシュやプレビューがない場合は、該当キー自体を省略します。`null` は指定しません。
 
 ```json
 {

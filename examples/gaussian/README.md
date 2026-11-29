@@ -6,7 +6,7 @@
 bun run fixtures:gaussian
 ```
 
-生成先は `.generated/gaussian-fixtures/` です。`character-01.entaku.zip`〜`character-08.entaku.zip` と、件数・色・SHA-256を記録した `fixtures.json` を出力します。Windows配布ZIPでは同じ素材を `examples/gaussian/` に収録します。
+生成先は `.generated/gaussian-fixtures/` です。`character-01.entaku.zip`〜`character-08.entaku.zip` と、件数・色・SHA-256を記録した `fixtures.json` を出力します。Windows用ZIPにはサンプルを収録しません。
 
 8個のキャラクターは色、寸法、点の位置、splat数が異なります。splat数は順に384、448、512、576、640、704、768、832です。各ZIPに3DGS PLY、顔と体を箱で表した自己完結GLB、manifestを含めます。
 
