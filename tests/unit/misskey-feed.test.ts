@@ -41,8 +41,8 @@ test('ID and normalized body deduplication survive deletion, clear and recovery,
   f.advance(600_001);expect(f.feed.ingest(f.note('3','c','hello #NicoMiss'))).toBe(true);
 });
 
-test('accepted cheers still obey content deduplication, user limits, cooldown and threat filtering',()=>{
-  const f=fixture();
+test('accepted cheers still obey content deduplication, user limits, cooldown and threat filtering in timed mode',()=>{
+  const f=fixture({lifetimeMs:45000});
   expect(f.feed.ingest(f.note('1','a','w'.repeat(20)+' #NicoMiss'))).toBe(true);
   expect(f.feed.ingest(f.note('2','b','ｗ'.repeat(20)+' #NicoMiss'))).toBe(false);
   const cheer=f.note('3','a','きた'+'あ'.repeat(30)+'！ #NicoMiss');
@@ -293,4 +293,19 @@ test('initial history applies author, visibility, block and tombstone rules and 
  const next=f.feed.historyGeneration;f.feed.clear();expect(f.feed.seedLatest([old('late2')],next)).toBe('cancelled');
  const paused=f.feed.historyGeneration;f.feed.setPaused(true);f.feed.setPaused(false);
  expect(f.feed.seedLatest([old('late3')],paused)).toBe('cancelled');expect(f.feed.snapshot().cards).toEqual([]);
+});
+
+test('indefinite mode still filters cheers and cooldown, then replaces only the oldest card of that author',()=>{
+  const f=fixture({lifetimeMs:0});
+  expect(f.feed.ingest(f.note('1','a','w'.repeat(20)+' #NicoMiss'))).toBe(true);
+  expect(f.feed.ingest(f.note('2','b','ｗ'.repeat(20)+' #NicoMiss'))).toBe(false);
+  const cheer=f.note('3','a','きた'+'あ'.repeat(30)+'！ #NicoMiss');
+  expect(f.feed.ingest(cheer)).toBe(false);
+  expect(f.feed.snapshot().rejected).toMatchObject({duplicate:1,'rate-limit':1});
+  expect(f.feed.ingest(f.note('4','c','きた'+'あ'.repeat(30)+'！殺してやる #NicoMiss'))).toBe(false);
+  f.advance(10000);
+  expect(f.feed.ingest(cheer)).toBe(true);
+  expect(f.feed.snapshot().cards.map(c=>c.id)).toEqual(['3']);
+  expect(f.feed.snapshot().rejected['blocked-word']).toBe(1);
+  expect(f.feed.snapshot().rejected.repetition).toBeUndefined();
 });
