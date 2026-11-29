@@ -12,6 +12,14 @@ p = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(p)
 SHA = 'a' * 40
 VERSION = '0.1.0-rc.15'
+TAG = f'v{VERSION}-main.{SHA}'
+BODY = f'<!-- entaku-main-candidate:{SHA} -->'
+ENV = {'GITHUB_EVENT_NAME':'push','GITHUB_REF':'refs/heads/main','GITHUB_REPOSITORY':'owner/repo','GITHUB_SHA':SHA,'GITHUB_RUN_ID':'123'}
+
+
+def release(assets, draft=True, **fields):
+    return dict(id=123, tag_name=TAG, body=BODY, draft=draft, prerelease=True, assets=assets,
+                html_url='https://example.invalid/release', **fields)
 
 
 class PublisherTests(unittest.TestCase):
@@ -66,18 +74,48 @@ class PublisherTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError,'RELEASE_ASSET_MISMATCH'):
             p.verify_assets(release,expected,False)
 
-    def test_draft_publish_sequence(self):
+    def test_created_draft_response_is_used_without_waiting_for_release_listing(self):
         expected=p.verify_package(self.root,VERSION,SHA)
         complete_assets=[dict(name=name,state='uploaded',size=item['size'],digest=item['digest']) for name,item in expected.items()]
-        draft=dict(draft=True,prerelease=True,assets=[])
-        full=dict(draft=True,prerelease=True,assets=complete_assets)
-        public=dict(draft=False,prerelease=True,assets=complete_assets,html_url='https://example.invalid/release')
-        env={'GITHUB_EVENT_NAME':'push','GITHUB_REF':'refs/heads/main','GITHUB_REPOSITORY':'owner/repo','GITHUB_SHA':SHA,'GITHUB_RUN_ID':'123'}
-        with patch.dict(os.environ,env,clear=True), patch.object(p.subprocess,'check_output',return_value=SHA), patch.object(p.Path,'read_text',return_value=json.dumps({'version':VERSION})), patch.object(p,'verify_package',return_value=expected), patch.object(p,'matching_release',side_effect=[None,draft,full,public]), patch.object(p,'ensure_tag'), patch.object(p,'gh') as gh:
+        with patch.dict(os.environ,ENV,clear=True), patch.object(p.subprocess,'check_output',return_value=SHA), patch.object(p.Path,'read_text',return_value=json.dumps({'version':VERSION})), patch.object(p,'verify_package',return_value=expected), patch.object(p,'matching_release',return_value=None) as lookup, patch.object(p,'api',side_effect=[release([]),release(complete_assets),release(complete_assets,False)]) as api, patch.object(p,'ensure_tag'), patch.object(p,'gh') as gh:
             p.publish()
-            self.assertEqual([c.args[:2] for c in gh.call_args_list],[('release','create'),('release','upload'),('release','edit')])
-            self.assertIn('--draft',gh.call_args_list[0].args)
-            self.assertIn('--draft=false',gh.call_args_list[2].args)
+            lookup.assert_called_once_with('owner/repo',TAG)
+            self.assertEqual([c.args[0] for c in api.call_args_list],['repos/owner/repo/releases','repos/owner/repo/releases/123','repos/owner/repo/releases/123'])
+            self.assertIn('POST',api.call_args_list[0].args)
+            self.assertIn('draft=true',api.call_args_list[0].args)
+            self.assertEqual([c.args[:2] for c in gh.call_args_list],[('release','upload'),('release','edit')])
+            self.assertIn('--draft=false',gh.call_args_list[1].args)
+
+    def test_draft_lookup_resolves_pending_tag_to_id(self):
+        draft=release([])
+        with patch.object(p,'api',side_effect=[{'data':{'repository':{'release':{'databaseId':123}}}},draft]) as api:
+            self.assertEqual(p.matching_release('owner/repo',TAG),draft)
+            self.assertEqual(api.call_args_list[0].args[0],'graphql')
+            self.assertIn(f'tag={TAG}',api.call_args_list[0].args)
+            self.assertEqual(api.call_args_list[1].args,('repos/owner/repo/releases/123',))
+
+    def test_failed_lookup_is_not_treated_as_an_absent_release(self):
+        with patch.object(p,'api',return_value={'errors':[{'message':'denied'}],'data':None}):
+            with self.assertRaisesRegex(RuntimeError,'RELEASE_LOOKUP_FAILED'):
+                p.matching_release('owner/repo',TAG)
+        with patch.object(p,'api',return_value={'data':{'repository':{'release':None}}}):
+            self.assertIsNone(p.matching_release('owner/repo',TAG))
+
+    def test_existing_partial_draft_uploads_only_missing_asset(self):
+        expected=p.verify_package(self.root,VERSION,SHA)
+        assets=[dict(name=name,state='uploaded',size=item['size'],digest=item['digest']) for name,item in expected.items()]
+        with patch.dict(os.environ,ENV,clear=True), patch.object(p.subprocess,'check_output',return_value=SHA), patch.object(p.Path,'read_text',return_value=json.dumps({'version':VERSION})), patch.object(p,'verify_package',return_value=expected), patch.object(p,'matching_release',return_value=release(assets[:1])), patch.object(p,'api',side_effect=[release(assets),release(assets,False)]) as api, patch.object(p,'ensure_tag'), patch.object(p,'gh') as gh:
+            p.publish()
+            self.assertEqual(gh.call_args_list[0].args,('release','upload',TAG,'--repo','owner/repo',str(self.checksum)))
+            self.assertTrue(all(c.args[0]=='repos/owner/repo/releases/123' for c in api.call_args_list))
+            self.assertTrue(all('--clobber' not in c.args for c in gh.call_args_list))
+
+    def test_unrelated_release_is_rejected_before_tag_or_asset_mutation(self):
+        unrelated=release([]);unrelated['body']='not our candidate'
+        with patch.dict(os.environ,ENV,clear=True), patch.object(p.subprocess,'check_output',return_value=SHA), patch.object(p.Path,'read_text',return_value=json.dumps({'version':VERSION})), patch.object(p,'verify_package',return_value={}), patch.object(p,'matching_release',return_value=unrelated), patch.object(p,'ensure_tag') as tag, patch.object(p,'gh') as gh:
+            with self.assertRaisesRegex(RuntimeError,'EXISTING_RELEASE_NOT_CANDIDATE'):
+                p.publish()
+            tag.assert_not_called();gh.assert_not_called()
 
 
 if __name__ == '__main__':

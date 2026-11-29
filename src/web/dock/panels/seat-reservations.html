@@ -1,0 +1,15 @@
+<dialog id="seat-reservations-dialog" aria-labelledby="seat-reservations-title" aria-describedby="seat-reservations-source">
+ <form id="seat-reservations-form">
+  <div class="heading"><h2 id="seat-reservations-title">メンバーを選んで席を予約</h2><button id="seat-reservations-close" type="button" data-icon="x" aria-label="席予約を閉じる"></button></div>
+  <p id="seat-reservations-channel" class="metadata"></p>
+  <p id="seat-reservations-source" class="metadata"></p>
+  <label for="seat-reservations-search">ユーザー名・ニックネームを検索</label>
+  <input id="seat-reservations-search" type="search" maxlength="100" autocomplete="off" placeholder="名前で絞り込む" autofocus>
+  <div id="seat-reservations-members" role="group" aria-label="席を予約するメンバー"></div>
+  <button id="seat-reservations-more" type="button" hidden>続きを表示</button>
+  <p id="seat-reservations-feedback" role="status" aria-live="polite"></p>
+  <button id="seat-reservations-retry" type="button" hidden>一覧を再取得</button>
+  <div id="seat-reservations-selection" aria-label="選択したメンバー"></div>
+  <div class="seat-reservations-footer"><p id="seat-reservations-count" role="status"></p><button id="seat-reservations-submit" type="submit" disabled>選んだメンバーの席を予約</button></div>
+ </form>
+</dialog>

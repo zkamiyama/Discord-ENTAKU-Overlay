@@ -68,6 +68,22 @@ test('schema-1 settings without a saved environment remain compatible; malformed
   expect(()=>validateSettings({...original,environment:{identities:[],presentUserIds:['100']}})).toThrow('ENVIRONMENT_PEOPLE_INVALID');
 });
 
+test('environment export keeps absent reserved names without exporting unrelated member history',async()=>{
+  const f=await fixture();
+  try{
+    for(const userId of ['104','105'])f.engine.apply({type:'participant-left',userId,sourceGeneration:1,receivedAtMs:3100});
+    f.engine.tick(3700);
+    for(const userId of ['104','105'])f.engine.control({type:'release',userId},f.engine.currentRevision,3701);
+    f.engine.reserveMembers('200',f.engine.snapshot().session.sessionId,['105'],f.engine.currentRevision,3702);
+    expect(f.engine.participant('105')).toBeUndefined();
+    const {content}=await inspectEnvironmentPackage(await f.service.export({...version(f),theme:'dark'}));
+    expect(content.manifest.people.identities.find(person=>person.userId==='105')).toEqual({userId:'105',username:'レン',displayName:'レン'});
+    expect(content.manifest.people.identities.some(person=>person.userId==='104')).toBe(false);
+    expect(content.manifest.people.presentUserIds).not.toContain('105');
+    expect(JSON.stringify(content.manifest)).not.toContain('knownMembers');
+  }finally{await f.close();}
+});
+
 test('one package restores stage dependencies, portraits, bindings and all active settings without replacing live people',async()=>{
   const source=await fixture(),target=await fixture(['900']);
   try{

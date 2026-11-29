@@ -18,7 +18,7 @@
 | 3DGS | [利用手順](gaussian-avatars.md)、[素材形式](gaussian-package.md)、[native geometry](gaussian-native-geometry.md)、[発話グロー](gaussian-speech-glow.md) |
 | メッシュアバター | [GLB発話表示](mesh-avatar-speech.md) |
 | スタジオ・画質 | [スタジオ](studio.md)、[露出](exposure.md)、[画質と机](quality-and-desk.md)、[ポストエフェクト](post-effects.md) |
-| カメラ・席 | [RC.15](rc15-controls-and-camera.md)、[発話終了](rc11-speech-end.md)、[分割](rc10-dialogue-split.md)、[プリセットと席](rc12-presets-and-seats.md) |
+| カメラ・席 | [メンバーを選んで席を予約](seat-reservations.md)、[RC.15](rc15-controls-and-camera.md)、[発話終了](rc11-speech-end.md)、[分割](rc10-dialogue-split.md)、[プリセットと席](rc12-presets-and-seats.md) |
 | 環境の共有 | [環境パッケージ](environment-package.md)（書き出し・内容確認・適用・保存時プレビュー）、[ADR 0032](adr/0032-portable-environment-packages.md)（形式・整合検査・Discord画像の扱い） |
 | Discord | [認証とスタジオ](rc13-auth-and-studio.md)、[VC-CHAT](rc14-vc-chat.md)、[チャット検証](vc-chat-probe.md) |
 | ノート紹介 | [VCチャットからの紹介](note-introduction.md)（JSON設定・差し替え・取り下げ・全文表示）、[ADR 0033](adr/0033-vc-note-introduction.md)（変更通知と画面上のカード） |

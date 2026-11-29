@@ -31,8 +31,13 @@ export class SettingsService {
     check();return check;
   }
   private commit(settings:SettingsData):void{
-    const state=this.engine.snapshot(),source=this.engine.source;
-    this.settings.commit(settings,state.channel&&source!=='replay'?{source,session:state.session}:undefined);
+    const source=this.engine.source,session=this.engine.currentSession();
+    this.settings.commit(settings,session&&source!=='replay'?{source,session}:undefined);
+  }
+  reserveMembers(channelId:string,sessionId:string,userIds:readonly string[],revision:number):void{
+    // A new generation also fences off older queued session writes. The domain
+    // transaction rolls back the entire batch if the durable commit fails.
+    this.engine.reserveMembers(channelId,sessionId,userIds,revision,this.now(),()=>this.commit(this.settings.snapshot()));
   }
   misskey():{generation:number;settings:MisskeySettings}{
     const current=this.settings.snapshot();return {generation:current.generation,settings:current.misskey};

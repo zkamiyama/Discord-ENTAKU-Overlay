@@ -7,6 +7,13 @@ export function statusRoutes(context:RouteContext):HttpRoute {
  return async(request,url)=>{
       if (request.method === 'GET' && url.pathname === '/api/health') return json({ application: 'Discord ENTAKU Overlay', version: VERSION, protocolVersion: STATE_PROTOCOL });
       if(request.method==='GET'&&url.pathname==='/api/vc-chat')return json(vcChat.snapshot());
+      if(request.method==='GET'&&url.pathname==='/api/seat-members'){
+        try{return json(context.options.engine.seatMembers(url.searchParams.get('query')??'',url.searchParams.get('after')??undefined));}
+        catch(error){
+          const code=error instanceof Error&&['NO_CHANNEL','MEMBERSHIP_UNCONFIRMED','REPLAY_READ_ONLY','INVALID_MEMBER_QUERY'].includes(error.message)?error.message:'MEMBER_LIST_UNAVAILABLE';
+          return json({error:code},422);
+        }
+      }
       if(request.method==='GET'&&url.pathname==='/api/diagnostics'){
         return json(diagnostic());
       }

@@ -86,9 +86,12 @@ test('a preset commits its active seats atomically, fences older queued saves an
   preset.seating.assignments=[{userId:'1',slotIndex:1},{userId:'2',slotIndex:0}];
   engine.applyPreset(preset,engine.currentRevision,3000,()=>{
    const state=engine.snapshot();
-   store.commit({studio:state.studio,avatarProfiles:state.avatarProfiles,preferences:{seating:preset.seating,autoCamera:preset.autoCamera,theme:preset.theme}},{source:'demo',session:state.session});
+   const session=engine.sessions().find(session=>session.channelId===state.session.channelId)!;
+   store.commit({studio:state.studio,avatarProfiles:state.avatarProfiles,preferences:{seating:preset.seating,autoCamera:preset.autoCamera,theme:preset.theme}},{source:'demo',session});
   });
-  const committed=engine.snapshot().session;expect(committed.sessionId).not.toBe(old.sessionId);expect(store.generation).toBe(1);
+  const committed=engine.sessions().find(session=>session.channelId==='200')!;expect(committed.sessionId).not.toBe(old.sessionId);expect(store.generation).toBe(1);
+  expect(engine.snapshot().session.knownMembers).toBeUndefined();
+  expect(committed.knownMembers?.map(member=>member.userId).sort()).toEqual(['1','2']);
   // Reopening before the ordinary writer can run must already see the whole preset.
   const atCommit=await openStore(directory);
   expect(atCommit.snapshot().studio.tableAnchor).toEqual(preset.studio.tableAnchor);
@@ -97,10 +100,11 @@ test('a preset commits its active seats atomically, fences older queued saves an
   expect(writes).toEqual([{generation:0,accepted:false},{generation:1,accepted:true}]);
   expect((await openStore(directory)).loadSessions('demo')).toEqual([committed]);
   engine.control({type:'seat-move',userId:'1',slotIndex:3},engine.currentRevision,4000);
-  const moved=engine.snapshot().session;writer.offer(engine.sessions(),store.generation);await writer.flush();
+  const moved=engine.sessions().find(session=>session.channelId==='200')!;writer.offer(engine.sessions(),store.generation);await writer.flush();
   const restarted=await openStore(directory),settings=restarted.snapshot();expect(restarted.loadSessions('demo')).toEqual([moved]);
   const restoredEngine=new AppEngine({source:'demo',serverEpoch:'second',sessions:restarted.loadSessions('demo'),studio:settings.studio,avatarProfiles:settings.avatarProfiles,seatingDefaults:settings.preferences?.seating,autoCamera:settings.preferences?.autoCamera});
   restoredEngine.apply({type:'snapshot',channel:{channelId:'200',name:'room',kind:'guild-voice'},participants,sourceGeneration:1,receivedAtMs:0});
+  expect(restoredEngine.sessions().find(session=>session.channelId==='200')?.knownMembers).toEqual(committed.knownMembers);
   expect(restoredEngine.snapshot().session.reservations).toEqual(moved.reservations);
   expect(restoredEngine.snapshot().session.reservations.find(person=>person.userId==='1')?.slotIndex).toBe(3);
   expect(restoredEngine.snapshot().studio.tableAnchor).toEqual(preset.studio.tableAnchor);expect(restoredEngine.snapshot().mode).toBe('HOLD');

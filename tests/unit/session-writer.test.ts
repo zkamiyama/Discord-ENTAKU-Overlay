@@ -4,6 +4,7 @@ import {newSession} from '../../src/domain/seat-allocator.ts';
 import type {SeatSession} from '../../src/contracts/domain.ts';
 
 const session=(revision:number,channelId='200'):SeatSession=>({...newSession(channelId,'session-'+channelId),revision});
+const checkpoint=({channelId,sessionId,revision}:SeatSession)=>({channelId,sessionId,revision});
 function deferred(){let resolve!:()=>void;const ready=new Promise<void>(done=>{resolve=done;});return {ready,resolve};}
 
 test('slow storage retains one latest snapshot per channel and flush writes the final revision',async()=>{
@@ -87,4 +88,50 @@ test('settings generation changes do not rewrite a thousand already durable chan
  const updated=sessions.map((value,i)=>i===0?{...value,sessionId:'preset-replacement',revision:0}:value);
  writer.offer(updated,12);await writer.flush();expect(saved).toEqual(['1:12']);
  writer.offer(updated,13);await writer.flush();expect(saved).toEqual(['1:12']);expect(writer.pendingCount).toBe(0);
+});
+
+test('frequent unchanged checkpoints never materialize histories and only the changed channel is copied',async()=>{
+ const sessions=new Map(Array.from({length:1000},(_,i)=>{const value=session(4,String(i+1));return [value.channelId,value] as const;}));
+ const saved:string[]=[],reads:string[]=[];
+ const writer=new SessionWriter(value=>{saved.push(value.channelId);return true;},{sessions:[...sessions.values()],generation:10});
+ const snapshot=(id:string)=>{reads.push(id);return sessions.get(id);};
+ const checkpoints=()=>[...sessions.values()].map(checkpoint);
+ for(let event=0;event<20;event++)writer.offerLazy(checkpoints(),snapshot,11);
+ await writer.flush();expect(reads).toEqual([]);expect(saved).toEqual([]);
+ sessions.set('2',{...sessions.get('2')!,revision:5,knownMembers:[{userId:'101',username:'alice',displayName:'Alice'}]});
+ writer.offerLazy(checkpoints(),snapshot,11);await writer.flush();
+ expect(reads).toEqual(['2']);expect(saved).toEqual(['2']);
+ writer.offerLazy(checkpoints(),snapshot,12);await writer.flush();
+ expect(reads).toEqual(['2']);expect(saved).toEqual(['2']);
+});
+
+test('a dirty lazy snapshot is owned once and can advance its generation without reloading history',async()=>{
+ const gate=deferred(),entered=deferred(),saved:SeatSession[]=[];let generation=0,reads=0;
+ const value={...session(1),knownMembers:[{userId:'101',username:'alice',displayName:'Alice'}]};
+ const version=checkpoint(value),snapshot=()=>{reads++;return value;};
+ const writer=new SessionWriter(async(current,fence)=>{
+  if(fence===0){entered.resolve();await gate.ready;}
+  if(fence<generation)return false;
+  saved.push(current);return true;
+ });
+ writer.offerLazy([version],snapshot,0);await entered.ready;
+ value.knownMembers[0]!.displayName='Mutated outside the writer';
+ generation=1;writer.offerLazy([version],snapshot,1);
+ writer.offerLazy([{...version,revision:999}],snapshot,0);
+ expect(reads).toBe(1);
+ gate.resolve();await writer.flush();
+ expect(saved).toHaveLength(1);expect(saved[0]!.knownMembers![0]!.displayName).toBe('Alice');
+ writer.offerLazy([version],snapshot,1);await writer.flush();expect(reads).toBe(1);
+});
+
+test('lazy retries retain the failed history and cannot label a different snapshot as the checkpoint',async()=>{
+ let fail=true,reads=0;const value=session(1),writes:number[]=[];
+ const writer=new SessionWriter(current=>{writes.push(current.revision);if(fail)throw Error('disk unavailable');return true;});
+ const snapshot=()=>{reads++;return value;};
+ writer.offerLazy([checkpoint(value)],snapshot,0);
+ await expect(writer.flush()).rejects.toThrow('SESSION_WRITE_FAILED');expect(reads).toBe(1);
+ fail=false;writer.offerLazy([checkpoint(value)],snapshot,0);await writer.flush();
+ expect(reads).toBe(1);expect(writes).toEqual([1,1,1]);
+ expect(()=>writer.offerLazy([{...checkpoint(value),revision:2}],snapshot,0)).toThrow('SESSION_CHECKPOINT_CHANGED');
+ expect(writer.pendingCount).toBe(0);expect(writes).toEqual([1,1,1]);
 });

@@ -18,7 +18,19 @@ export class ProviderRecording {
     if(this.active)throw new Error('RECORDING_ALREADY_ACTIVE');
     if(state.source==='replay')throw new Error('CANNOT_RECORD_REPLAY');
     this.rows=[];this.aliases.clear();this.generations.clear();this.bytes=0;this.origin=state.serverNowMs;this.end=this.origin;this.limitReached=false;this.active=true;
-    this.session={...structuredClone(state.session),sessionId:'recording-session',channelId:this.alias('channel',state.session.channelId),reservations:state.session.reservations.map(r=>({...r,userId:this.alias('user',r.userId),reservedAtUtc:new Date(0).toISOString()})),waitingUserIds:state.session.waitingUserIds.map(id=>this.alias('user',id)),moderatorIds:state.session.moderatorIds?.map(id=>this.alias('user',id))};
+    // Explicit projection: adding identity or local-history fields to a seat
+    // session must never silently add them to an anonymized recording.
+    const session=state.session;
+    this.session={schemaVersion:1,sessionId:'recording-session',channelId:this.alias('channel',session.channelId),
+      revision:session.revision,minSeats:session.minSeats,capacity:session.capacity,peakPresentCount:session.peakPresentCount,
+      reservations:session.reservations.map(reservation=>({userId:this.alias('user',reservation.userId),
+        seatId:`seat-${reservation.slotIndex}`,slotIndex:reservation.slotIndex,reservedAtUtc:new Date(0).toISOString()})),
+      waitingUserIds:session.waitingUserIds.map(id=>this.alias('user',id)),
+      ...(session.seatPitch===undefined?{}:{seatPitch:session.seatPitch}),
+      ...(session.moderatorIds===undefined?{}:{moderatorIds:session.moderatorIds.map(id=>this.alias('user',id))}),
+      ...(session.moderatorSlots===undefined?{}:{moderatorSlots:[...session.moderatorSlots]}),
+      ...(session.straightLengthFloor===undefined?{}:{straightLengthFloor:session.straightLengthFloor}),
+      ...(session.growthAnchorLength===undefined?{}:{growthAnchorLength:session.growthAnchorLength})};
     const channel=state.channel?{channelId:this.alias('channel',state.channel.channelId),name:'Voice channel',kind:state.channel.kind}:null;
     this.push({type:'snapshot',channel,participants:state.participants.filter(p=>p.presence==='present').map(p=>this.person(p)),sourceGeneration:1,receivedAtMs:0},0);
     this.push({type:'connection',status:state.connection,sourceGeneration:1,receivedAtMs:0},0);
