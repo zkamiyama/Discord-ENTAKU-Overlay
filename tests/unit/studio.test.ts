@@ -60,3 +60,9 @@ test('studio GLB may bind to a participant; invalid identifiers and non-model bi
  const nonModel=scene();nonModel.objects=[{id:'floor',kind:'plane',size:[1,1],color:'#ffffff',transform:base.transform,speakerUserId:'123'} as any];
  expect(()=>validateStudioScene(nonModel)).toThrow('STUDIO_SCENE_INVALID');
 });
+
+test('studio collision proxies are finite, bounded, model-local and opt-out is explicit',()=>{
+ const value=scene(),model={id:'room',kind:'model' as const,bundleId:'a'.repeat(64),transform:{position:[0,0,0] as [number,number,number],yawDeg:0,scale:[1,1,1] as [number,number,number]},collisionBoxes:[{min:[-1,0,-1] as [number,number,number],max:[1,.1,1] as [number,number,number]}]};
+ value.objects=[model];value.avatarCollisionEnabled=false;expect(validateStudioScene(value)).toEqual(value);
+ for(const collisionBoxes of [Array(65).fill(model.collisionBoxes[0]),[{min:[0,0,0],max:[0,1,1]}],[{min:[NaN,0,0],max:[1,1,1]}]])expect(()=>validateStudioScene({...value,objects:[{...model,collisionBoxes}]})).toThrow('STUDIO_SCENE_INVALID');
+});

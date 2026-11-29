@@ -11,8 +11,11 @@ export interface StudioTransform {
   yawDeg: number;
   scale: Vec3;
 }
+/** Conservative model-local solid proxies, generated from the loaded geometry. */
+export interface StudioCollisionBox { min:Vec3;max:Vec3 }
+export const MAX_MODEL_COLLISION_BOXES=64,MAX_STUDIO_COLLISION_BOXES=256;
 export type StudioObject =
-  | { id: string; kind: 'model'; bundleId: string; transform: StudioTransform; speakerUserId?:string }
+  | { id: string; kind: 'model'; bundleId: string; transform: StudioTransform; speakerUserId?:string; collisionBoxes?:StudioCollisionBox[] }
   | { id: string; kind: 'box'; size: Vec3; color: string; transform: StudioTransform }
   | { id: string; kind: 'plane'; size: readonly [number, number]; color: string; transform: StudioTransform }
   | { id: string; kind: 'point-light'; position: Vec3; color: string; intensity: number };
@@ -27,6 +30,8 @@ export interface StudioScene {
   tableEnvelope: { maxStraightLength: number; overflow: 'hide-studio' | 'warn-only' };
   objects: StudioObject[];
   camera?: StudioCamera;
+  /** Undefined means enabled. This is independent of camera blockers. */
+  avatarCollisionEnabled?:boolean;
   exposure?: ExposureSettings;
   quality?: QualitySettings;
   post?: PostSettings;
@@ -77,7 +82,7 @@ function transform(v: unknown): StudioTransform {
   return { position: vec3(x.position,-100,100), yawDeg: finite(x.yawDeg,-360,360), scale: vec3(x.scale,0.01,20) };
 }
 export function validateStudioScene(value: unknown): StudioScene {
-  const scene = object(value,['schemaVersion','revision','tableAnchor','tableEnvelope','objects','camera','broadcast','exposure','quality','post','direction','gaussian']);
+  const scene = object(value,['schemaVersion','revision','tableAnchor','tableEnvelope','objects','camera','broadcast','exposure','quality','post','direction','gaussian','avatarCollisionEnabled']);
   if (scene.schemaVersion !== 1) throw new Error('STUDIO_SCHEMA_UNSUPPORTED');
   const rev=finite(scene.revision,0,Number.MAX_SAFE_INTEGER);
   if (!Number.isSafeInteger(rev)) throw new Error('STUDIO_SCENE_INVALID');
@@ -86,17 +91,27 @@ export function validateStudioScene(value: unknown): StudioScene {
   if (envelope.overflow !== 'hide-studio' && envelope.overflow !== 'warn-only') throw new Error('STUDIO_SCENE_INVALID');
   if (!Array.isArray(scene.objects) || scene.objects.length > MAX_STUDIO_OBJECTS) throw new Error('STUDIO_SCENE_INVALID');
   const objects: StudioObject[] = [];
-  const ids=new Set<string>();
+  const ids=new Set<string>();let collisionCount=0;
+  if(scene.avatarCollisionEnabled!==undefined&&typeof scene.avatarCollisionEnabled!=='boolean')throw new Error('STUDIO_SCENE_INVALID');
   for (const raw of scene.objects) {
-    const o = object(raw,['id','kind','transform','bundleId','size','color','position','intensity','speakerUserId']);
+    const o = object(raw,['id','kind','transform','bundleId','size','color','position','intensity','speakerUserId','collisionBoxes']);
     const objectId=id(o.id);
     if (ids.has(objectId)) throw new Error('STUDIO_SCENE_INVALID');
     ids.add(objectId);
     if (o.kind === 'model') {
-      object(raw,['id','kind','transform','bundleId','speakerUserId']);
+      object(raw,['id','kind','transform','bundleId','speakerUserId','collisionBoxes']);
       const userId=o.speakerUserId;
       if(userId!==undefined&&(typeof userId!=='string'||!/^\d{1,20}$/.test(userId)))throw new Error('STUDIO_MODEL_SPEAKER_INVALID');
-      objects.push({ id:objectId, kind:'model',bundleId:bundleId(o.bundleId),transform:transform(o.transform),...(userId===undefined?{}:{speakerUserId:userId}) });
+      let collisionBoxes:StudioCollisionBox[]|undefined;
+      if(o.collisionBoxes!==undefined){
+        if(!Array.isArray(o.collisionBoxes)||o.collisionBoxes.length>MAX_MODEL_COLLISION_BOXES)throw new Error('STUDIO_SCENE_INVALID');
+        collisionCount+=o.collisionBoxes.length;if(collisionCount>MAX_STUDIO_COLLISION_BOXES)throw new Error('STUDIO_SCENE_INVALID');
+        collisionBoxes=o.collisionBoxes.map(raw=>{
+          const b=object(raw,['min','max']),min=vec3(b.min,-1e6,1e6),max=vec3(b.max,-1e6,1e6);
+          if(min.some((n,i)=>n>=max[i]!))throw new Error('STUDIO_SCENE_INVALID');return {min,max};
+        });
+      }
+      objects.push({ id:objectId, kind:'model',bundleId:bundleId(o.bundleId),transform:transform(o.transform),...(userId===undefined?{}:{speakerUserId:userId}),...(collisionBoxes===undefined?{}:{collisionBoxes}) });
     } else if (o.kind === 'box') {
       object(raw,['id','kind','size','color','transform']);
       objects.push({ id:objectId,kind:'box',size:vec3(o.size,0.01,60),color:color(o.color),transform:transform(o.transform) });
@@ -114,6 +129,7 @@ export function validateStudioScene(value: unknown): StudioScene {
     tableAnchor:{ position:vec3(anchor.position,-100,100), yawDeg:finite(anchor.yawDeg,-360,360) },
     tableEnvelope:{maxStraightLength:finite(envelope.maxStraightLength,0,100),overflow:envelope.overflow},
     objects,
+    ...(scene.avatarCollisionEnabled===undefined?{}:{avatarCollisionEnabled:scene.avatarCollisionEnabled}),
     ...(scene.gaussian===undefined?{}:{gaussian:validateGaussianSettings(scene.gaussian)}),
     ...(scene.direction===undefined?{}:{direction:validateDirection(scene.direction)}),
     ...(scene.camera===undefined?{}:{camera:validateStudioCamera(scene.camera)}),

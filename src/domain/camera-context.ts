@@ -1,3 +1,5 @@
+import {resolveAvatarAnchor,studioAvatarColliders} from '../studio/avatar-collision.ts';
+import type {StudioScene} from '../studio/manifest.ts';
 import type {AvatarProfile} from '../assets/avatar-profile.ts';
 import {avatarEnvelopeBounds,avatarFramingBounds,isGaussianProfile} from '../assets/avatar-profile.ts';
 import {gaussianBounds,gaussianFaceSize} from '../assets/gaussian-profile.ts';
@@ -12,19 +14,21 @@ export class CameraContext {
   readonly pairs=new Map<string,boolean>();
   readonly splits=new Map<string,boolean>();
   invalidate():void {this.cached=undefined;this.pairs.clear();this.splits.clear();}
-  geometry(session:()=>SeatSession,layout:DeskLayout,participants:ReadonlyMap<string,Participant>,profiles:ReadonlyMap<string,AvatarProfile>){
+  geometry(session:()=>SeatSession,layout:DeskLayout,participants:ReadonlyMap<string,Participant>,profiles:ReadonlyMap<string,AvatarProfile>,studio?:StudioScene){
     if(this.cached)return this.cached;
     const seats=new Map<string,SeatTransform>();
+    const colliders=studio?studioAvatarColliders(studio,layout.straightLength):[];
     for(const r of session().reservations){
       if(participants.get(r.userId)?.presence!=='present')continue;
-      const seat=layout.seats[r.slotIndex]!,p=profiles.get(r.userId),yaw=seat.baseYawRad;
-      seats.set(r.userId,p?{...seat,faceAnchor:[seat.faceAnchor[0]+Math.cos(yaw)*p.offsetX+Math.sin(yaw)*(isGaussianProfile(p)?p.offsetZ:0),seat.faceAnchor[1]+p.offsetY,seat.faceAnchor[2]-Math.sin(yaw)*p.offsetX+Math.cos(yaw)*(isGaussianProfile(p)?p.offsetZ:0)]}:seat);
+      const seat=layout.seats[r.slotIndex]!,p=profiles.get(r.userId);
+      seats.set(r.userId,p||colliders.length?{...seat,faceAnchor:resolveAvatarAnchor(seat,p,colliders)}:seat);
     }
     const extents=new Map<string,AvatarExtent>();
     for(const [id,p] of profiles){
       const b=avatarFramingBounds(p),body=avatarEnvelopeBounds(p);
       const face=isGaussianProfile(p)?gaussianFaceSize(p):{halfHeight:.14*p.scale,halfWidth:.14*p.scale*(p.faceRect[2]*p.image.width)/(p.faceRect[3]*p.image.height)};
-      extents.set(id,{bodyHalfWidth:Math.max(-body.left,body.right),bodyTopY:1.25+p.offsetY+body.top,bodyBottomY:Math.max(0,1.25+p.offsetY+body.bottom),faceHalfHeight:face.halfHeight,faceHalfWidth:face.halfWidth,halfWidth:Math.max(-b.left,b.right)+Math.abs(p.offsetX),topY:1.25+p.offsetY+b.top,bottomY:Math.max(0,1.25+p.offsetY+b.bottom)});
+      const anchorY=seats.get(id)?.faceAnchor[1]??1.25+p.offsetY;
+      extents.set(id,{bodyHalfWidth:Math.max(-body.left,body.right),bodyTopY:anchorY+body.top,bodyBottomY:Math.max(0,anchorY+body.bottom),faceHalfHeight:face.halfHeight,faceHalfWidth:face.halfWidth,halfWidth:Math.max(-b.left,b.right)+Math.abs(p.offsetX),topY:anchorY+b.top,bottomY:Math.max(0,anchorY+b.bottom)});
       if(isGaussianProfile(p)){
         // GS volumes retain their actual depth after user scale/yaw. Images
         // keep the existing camera-facing depth approximation in the planners.
@@ -32,6 +36,8 @@ export class CameraContext {
         Object.assign(extents.get(id)!,{back:framing.back,front:framing.front,bodyBack:body.back,bodyFront:body.front,faceBack:face.back,faceFront:face.front});
       }
     }
+    // Even the standard Discord icon may be displaced by a studio collider.
+    if(colliders.length)for(const [id,seat] of seats)if(!profiles.has(id))extents.set(id,{halfWidth:.28,topY:seat.faceAnchor[1]+.28,bottomY:Math.max(0,seat.faceAnchor[1]-.28)});
     return this.cached={seats,extents};
   }
   pair(a:string,b:string,compute:()=>boolean):boolean {

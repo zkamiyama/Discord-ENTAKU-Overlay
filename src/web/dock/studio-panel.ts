@@ -1,3 +1,5 @@
+import {collectStudioCollisionBoxes} from '../studio/collision-proxies.ts';
+import {MAX_MODEL_COLLISION_BOXES,MAX_STUDIO_COLLISION_BOXES} from '../../studio/manifest.ts';
 import {SETTINGS_ERROR_MESSAGES} from './settings-errors.ts';
 import * as THREE from 'three';
 import {loadStudioBundle,disposeObject} from '../studio/loader.ts';
@@ -15,16 +17,25 @@ export class StudioPanel {
   get('studio-reset').onclick=()=>void this.reset();
   get<HTMLSelectElement>('studio-speaker-model').onchange=()=>this.syncSpeakerSelection(this.client.state);
   get('studio-speaker-apply').onclick=()=>void this.saveSpeaker();
+  get<HTMLInputElement>('studio-collision-enabled').onchange=()=>void this.saveCollisionEnabled();
+  get('studio-collision-build').onclick=()=>void this.rebuildCollisions();
  }
  update(state:AppSnapshot):void {
-  const models=state.studio.objects.filter(o=>o.kind==='model'),key=models.map(m=>m.bundleId+':'+m.id+':'+(m.speakerUserId??'')).join(',');
+  const models=state.studio.objects.filter(o=>o.kind==='model');
+  if(!this.busy){
+   get<HTMLInputElement>('studio-collision-enabled').checked=state.studio.avatarCollisionEnabled!==false;
+   get<HTMLButtonElement>('studio-collision-build').disabled=!models.length;
+  }
+  const generated=models.reduce((n,m)=>n+(m.collisionBoxes?.length??0),0),missing=models.filter(m=>m.collisionBoxes===undefined).length;
+  get('studio-collision-status').textContent=generated+'個のモデル判定箱'+(missing?' / 未生成モデル '+missing+'個':'');
+  const key=models.map(m=>m.bundleId+':'+m.id+':'+(m.speakerUserId??'')).join(',');
   const displayKey=key+'|'+!!state.studio.broadcast?.enabled+'|'+state.participants.map(p=>p.userId+':'+p.displayName).join(',');
   if(displayKey===this.key)return;this.key=displayKey;const token=++this.generation;
   this.syncSpeakerModels(state);
   get('studio-current').textContent=models.length?'読み込み済みのモデル':state.studio.broadcast?.enabled?'標準セット':'背景なし';
   if(models.length)void this.client.localJson<{entry:string}>('/api/studio/bundles/'+models[0]!.bundleId).then(b=>{if(token===this.generation)get('studio-current').textContent=b.entry+(models.length>1?` ほか${models.length-1}個`:'');}).catch(()=>{});
  }
- private lock(value:boolean){this.busy=value;for(const id of ['studio-files','studio-folder','studio-reset','studio-pick','studio-folder-pick','studio-speaker-model','studio-speaker-user','studio-speaker-apply'])(get(id) as HTMLInputElement).disabled=value;}
+ private lock(value:boolean){this.busy=value;for(const id of ['studio-files','studio-folder','studio-reset','studio-pick','studio-folder-pick','studio-speaker-model','studio-speaker-user','studio-speaker-apply','studio-collision-enabled','studio-collision-build'])(get(id) as HTMLInputElement).disabled=value;}
  private syncSpeakerModels(state:AppSnapshot):void {
   const models=state.studio.objects.filter(o=>o.kind==='model');
   get('studio-mesh-speaker-controls').hidden=models.length===0;
@@ -63,23 +74,45 @@ export class StudioPanel {
   }catch(e){this.report(e);}
   finally{this.lock(false);if(this.client.state)this.update(this.client.state);}
  }
- private report(e:unknown){const code=e instanceof Error?e.message:'STUDIO_IMPORT_FAILED';get('studio-feedback').textContent=SETTINGS_ERROR_MESSAGES[code]??code;}
- private async load(input:HTMLInputElement):Promise<void>{
-  const files=[...(input.files??[])];if(this.busy||!files.length||!this.client.state)return;
-  this.lock(true);const state=this.client.state;get('studio-feedback').textContent='素材を検証中…';let renderer:THREE.WebGLRenderer|undefined;
+ private async saveCollisionEnabled():Promise<void>{
+  const state=this.client.state;if(this.busy||!state)return;
+  const enabled=get<HTMLInputElement>('studio-collision-enabled').checked;this.lock(true);
+  try{await this.client.command({type:'studio-set',scene:{...state.studio,avatarCollisionEnabled:enabled}},state.revision);get('studio-feedback').textContent=enabled?'衝突回避を有効にしました。':'衝突回避を無効にしました。';}
+  catch(error){this.report(error);}finally{this.lock(false);if(this.client.state)this.update(this.client.state);}
+ }
+ private async collisionBoxes(bundleId:string,limit=MAX_MODEL_COLLISION_BOXES){
+  let renderer:THREE.WebGLRenderer|undefined,model:THREE.Group|undefined;
   try{
-   const bundle=await this.client.importStudio(files);
-   let model:THREE.Group;
-   try{model=await loadStudioBundle(this.client,undefined,bundle.bundleId);}
+   try{model=await loadStudioBundle(this.client,undefined,bundleId);}
    catch(error){
     if(!(error instanceof Error)||error.message!=='STUDIO_GPU_VALIDATION_REQUIRED')throw error;
     renderer=new THREE.WebGLRenderer({canvas:document.createElement('canvas'),antialias:false});
-    model=await loadStudioBundle(this.client,renderer,bundle.bundleId);
+    model=await loadStudioBundle(this.client,renderer,bundleId);
    }
-   disposeObject(model);
-   await this.client.command({type:'studio-set',scene:{...state.studio,objects:[{id:'studio',kind:'model',bundleId:bundle.bundleId,transform:{position:[0,0,0],yawDeg:0,scale:[1,1,1]}}],camera:{blockers:[]},broadcast:{enabled:false,title:'',subtitle:''}}},state.revision);
-   get('studio-feedback').textContent='適用しました';
-  }catch(e){this.report(e);}finally{renderer?.dispose();renderer?.forceContextLoss();input.value='';this.lock(false);}
+   return await collectStudioCollisionBoxes(model,limit);
+  }finally{if(model)disposeObject(model);renderer?.dispose();renderer?.forceContextLoss();}
+ }
+ private async rebuildCollisions():Promise<void>{
+  const state=this.client.state;if(this.busy||!state)return;
+  const models=state.studio.objects.filter(o=>o.kind==='model');if(!models.length)return;
+  this.lock(true);get('studio-feedback').textContent='衝突判定箱を生成中…';
+  try{
+   const limit=Math.min(MAX_MODEL_COLLISION_BOXES,Math.floor(MAX_STUDIO_COLLISION_BOXES/models.length));
+   const objects=[];for(const item of state.studio.objects)objects.push(item.kind==='model'?{...item,collisionBoxes:await this.collisionBoxes(item.bundleId,limit)}:item);
+   await this.client.command({type:'studio-set',scene:{...state.studio,objects}},state.revision);
+   get('studio-feedback').textContent='衝突判定箱を更新しました。';
+  }catch(error){this.report(error);}finally{this.lock(false);if(this.client.state)this.update(this.client.state);}
+ }
+ private report(e:unknown){const code=e instanceof Error?e.message:'STUDIO_IMPORT_FAILED';get('studio-feedback').textContent=code==='STUDIO_COLLISION_BOUNDS_INVALID'?'衝突判定範囲を作成できません。モデルの単位・座標を確認してください。':SETTINGS_ERROR_MESSAGES[code]??code;}
+ private async load(input:HTMLInputElement):Promise<void>{
+  const files=[...(input.files??[])];if(this.busy||!files.length||!this.client.state)return;
+  this.lock(true);const state=this.client.state;get('studio-feedback').textContent='素材と衝突判定範囲を検証中…';
+  try{
+   const bundle=await this.client.importStudio(files);
+   const collisionBoxes=await this.collisionBoxes(bundle.bundleId);
+   await this.client.command({type:'studio-set',scene:{...state.studio,objects:[{id:'studio',kind:'model',bundleId:bundle.bundleId,collisionBoxes,transform:{position:[0,0,0],yawDeg:0,scale:[1,1,1]}}],camera:{blockers:[]},broadcast:{enabled:false,title:'',subtitle:''}}},state.revision);
+   get('studio-feedback').textContent='適用しました（衝突判定箱 '+collisionBoxes.length+'個）。';
+  }catch(e){this.report(e);}finally{input.value='';this.lock(false);if(this.client.state)this.update(this.client.state);}
  }
  private async reset():Promise<void>{
   if(this.busy||!this.client.state)return;this.lock(true);

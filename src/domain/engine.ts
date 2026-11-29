@@ -178,10 +178,10 @@ export class AppEngine {
     this.membershipDue=null;
   }
   private byUser(): Map<string, SeatTransform> {
-    return this.cameraContext.geometry(()=>this.allocator.snapshot(false),this.layout,this.membership.participants,this.profiles).seats;
+    return this.cameraContext.geometry(()=>this.allocator.snapshot(false),this.layout,this.membership.participants,this.profiles,this.studio).seats;
   }
   private avatarExtents(): Map<string,AvatarExtent> {
-    return this.cameraContext.geometry(()=>this.allocator.snapshot(false),this.layout,this.membership.participants,this.profiles).extents;
+    return this.cameraContext.geometry(()=>this.allocator.snapshot(false),this.layout,this.membership.participants,this.profiles,this.studio).extents;
   }
   /** Roll back synchronous settings failures, including camera/layout planning.
    * The optional commit runs last and must be synchronous. Never span an await:
