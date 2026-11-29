@@ -34,3 +34,10 @@ test('old settings GET response cannot populate a replacement connection even if
   await expect(result).rejects.toThrow('接続が切り替わりました');
  }finally{globalThis.fetch=original;client.disconnect();}
 });
+
+test('only an explicit null means indefinite on the wire; invalid finite or absent deadlines fail closed',()=>{
+ const good=state(),card=good.cards[0]!;
+ expect(parseMisskeyState({...good,cards:[{...card,expiresAt:null}]})).not.toBeNull();
+ for(const expiresAt of [undefined,NaN,Infinity,-1,0,card.shownAt,card.shownAt+120001,'null'])
+   expect(parseMisskeyState({...good,cards:[{...card,expiresAt}]})).toBeNull();
+});

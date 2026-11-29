@@ -140,3 +140,32 @@ test.describe('Dock source configuration without external connections',()=>{
   await expect(page.locator('#misskey-status')).toContainText('停止中');expect(errors).toEqual([]);
  });
 });
+
+test('zero seconds is saved and oldest cards are replaced at the configured capacity',async({page,request,context})=>{
+ test.setTimeout(90000);
+ await page.goto('/dock');
+ await expect(page.locator('#misskey-save')).toBeEnabled();
+ await page.locator('#misskey-advanced > summary').click();
+ await page.locator('#misskey-lifetime').fill('0');
+ await page.locator('#misskey-max').fill('30');
+ await page.locator('#misskey-save').click();
+ await expect(page.locator('#misskey-feedback')).toContainText('保存しました');
+ expect((await (await request.get('/api/misskey/settings')).json()).settings.lifetimeMs).toBe(0);
+ await page.reload();
+ await expect(page.locator('#misskey-save')).toBeEnabled();
+ await expect(page.locator('#misskey-lifetime')).toHaveValue('0');
+ const overlay=await context.newPage();await overlay.goto('/overlay');
+ const scene=overlay.locator('#scene');await expect(scene).toHaveAttribute('data-studio-status','READY');
+ await request.post('http://127.0.0.1:31341/',{data:{action:'seed',count:30}});
+ await expect(scene).toHaveAttribute('data-misskey-cards','30');
+ const initial=(await (await request.get('/api/misskey')).json()).cards;
+ expect(initial).toHaveLength(30);expect(initial.every((card:{expiresAt:unknown})=>card.expiresAt===null)).toBe(true);
+ await request.post('http://127.0.0.1:31341/',{data:{action:'seed',count:1}});
+ const latest=(await (await request.get('/api/misskey')).json()).cards;
+ expect(latest).toHaveLength(30);expect(latest.slice(0,-1)).toEqual(initial.slice(1));expect(latest[29].slot).toBe(initial[0].slot);
+ await expect(page.locator('.misskey-note')).toHaveCount(30);
+ await expect(page.locator('.misskey-note').first()).toHaveAttribute('data-note-id',initial[1].id);
+ await expect(scene).toHaveAttribute('data-misskey-cards','30');
+ await expect(scene).toHaveAttribute('data-misskey-allocated','30');
+ await page.locator('#misskey-clear').click();await expect(scene).toHaveAttribute('data-misskey-cards','0');
+});

@@ -41,6 +41,11 @@ export function normalizeMisskeyTag(value:unknown):string {
   return tag;
 }
 
+/** Keep the existing timed range; zero is the only indefinite mode. */
+export function validateMisskeyLifetime(value:unknown):number {
+  return value===0?0:integer(value,5_000,120_000);
+}
+
 export function validateMisskeySettings(value:unknown):MisskeySettings {
   if(!value||typeof value!=='object'||Array.isArray(value))return invalid();
   const v=value as Record<string,unknown>;
@@ -60,7 +65,7 @@ export function validateMisskeySettings(value:unknown):MisskeySettings {
     enabled:v.enabled,instanceUrl:normalizeMisskeyInstance(v.instanceUrl),hashtag:normalizeMisskeyTag(v.hashtag),
     localOnly:v.localOnly,includeHome:v.includeHome,
     maxCards:integer(v.maxCards,1,30),maxPerUser:integer(v.maxPerUser,1,3),
-    lifetimeMs:integer(v.lifetimeMs,5_000,120_000),maxCharacters:integer(v.maxCharacters,40,400),
+    lifetimeMs:validateMisskeyLifetime(v.lifetimeMs),maxCharacters:integer(v.maxCharacters,40,400),
     blockedWords:[...new Set(words)],blockedUsers:[...new Set(users)],
   };
 }

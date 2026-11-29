@@ -9,6 +9,7 @@ export interface MisskeySettings {
   includeHome:boolean;
   maxCards:number;
   maxPerUser:number;
+  /** Zero retains cards until replaced or explicitly removed. */
   lifetimeMs:number;
   maxCharacters:number;
   blockedWords:string[];
@@ -18,7 +19,8 @@ export type MisskeyStatus='disabled'|'connecting'|'live'|'reconnecting'|'error';
 export type MisskeyRejectReason='invalid'|'not-public'|'remote'|'wrong-tag'|'sensitive'|'empty'|'blocked-word'|'blocked-user'|'repetition'|'duplicate'|'user-limit'|'queue-full'|'too-old'|'rate-limit';
 export interface MisskeyCard {
   id:string;userId:string;username:string;authorName:string;text:string;url:string;
-  createdAt:string;shownAt:number;expiresAt:number;slot:number;truncated:boolean;
+  /** null is an explicit indefinite lifetime, never a non-finite timestamp. */
+  createdAt:string;shownAt:number;expiresAt:number|null;slot:number;truncated:boolean;
 }
 export interface MisskeyState {
   revision:number;status:MisskeyStatus;errorCode:string|null;
@@ -51,7 +53,7 @@ export function parseMisskeyState(value:unknown):MisskeyState|null {
     if(!card||typeof card!=='object'||!short(card.id,128)||!card.id||!/^[A-Za-z0-9_-]+$/.test(card.id)||
       !short(card.userId,128)||!card.userId||!short(card.username,128)||!short(card.authorName,256)||!short(card.text,2000)||
       !short(card.createdAt,40)||!Number.isFinite(Date.parse(card.createdAt))||
-      !integer(card.shownAt)||!integer(card.expiresAt)||card.expiresAt<=card.shownAt||card.expiresAt-card.shownAt>120000||
+      !integer(card.shownAt)||!(card.expiresAt===null||(integer(card.expiresAt)&&card.expiresAt>card.shownAt&&card.expiresAt-card.shownAt<=120000))||
       !integer(card.slot,MISSKEY_CARD_LIMIT-1)||typeof card.truncated!=='boolean'||
       card.url!==`${origin}/notes/${card.id}`||ids.has(card.id)||slots.has(card.slot))return null;
     ids.add(card.id);slots.add(card.slot);

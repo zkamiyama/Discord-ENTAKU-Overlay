@@ -40,3 +40,9 @@ test('validated lists are independent from caller mutations',()=>{
   const output=validateMisskeySettings(input);input.blockedWords.push('あとから');input.blockedUsers.length=0;
   expect(output.blockedWords).toEqual(['禁止']);expect(output.blockedUsers).toEqual(['user1']);
 });
+
+test('zero is the only no-expiry setting and the existing timed range remains valid',()=>{
+  for(const lifetimeMs of [0,5000,45000,120000])expect(validateMisskeySettings({...DEFAULT_MISSKEY_SETTINGS,lifetimeMs}).lifetimeMs).toBe(lifetimeMs);
+  for(const lifetimeMs of [-1,1,1000,4999,120001,NaN,Infinity,null,'0'])
+    expect(()=>validateMisskeySettings({...DEFAULT_MISSKEY_SETTINGS,lifetimeMs})).toThrow('MISSKEY_SETTINGS_INVALID');
+});

@@ -10,7 +10,7 @@
 |---|---|---|
 | 通話入力とドメイン | Discord provider、AppEngine | 参加者、発話、席、カメラ計画を更新する。席のない退出者の履歴を解放する |
 | 席の事前予約 | SeatAllocator、SeatReservationPanel | IPCで取得したメンバーの履歴をVCごとに最大512人保存し、Dockで選んだ人を未入室の予約として追加する。入室権限の確認には使わない |
-| 公開ノート | MisskeyStream、MisskeyFeed | 匿名hashtag購読、有限の補完、審査、表示30件＋待機60件、削除と期限を扱う。通話状態や録画へ本文を入れない |
+| 公開ノート | MisskeyStream、MisskeyFeed | 匿名hashtag購読、有限の補完、審査、表示30件＋待機60件、削除と期限を扱う。表示時間0秒では時間切れがなく、上限に達すると表示順の最古カード（投稿者上限では同じ投稿者の最古カード）を置き換える。通話状態や録画へ本文を入れない |
 | ノート紹介 | VcChatFeed、NoteIntroductionFeed | チャットの新しいURLから公開ノートを取得し、表示1件と最新の取得待ち1件を管理する。Dockで終了する |
 | 設定操作 | WorkQueue、SettingsService | 受付数と要求の寿命を管理し、素材検証後に状態変更と保存を実行する |
 | 環境の共有 | EnvironmentService、environment/package | 現在の設定と素材をZIPで移す。確認後の競合を検査し、保存時の出演者は独立したプレビューへ渡す |

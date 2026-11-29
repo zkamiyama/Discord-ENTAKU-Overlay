@@ -117,7 +117,7 @@ export class MisskeyCards {
     for(const slot of this.slots.values())slot.mesh.visible=false;
     if(!state||!connected||state.status==='disabled'||state.paused||!Number.isFinite(wallNow))return;
     for(const card of state.cards.slice(0,MISSKEY_CARD_LIMIT)){
-      if(card.shownAt>wallNow||card.expiresAt<=wallNow||!Number.isInteger(card.slot)||card.slot<0||card.slot>=MISSKEY_CARD_LIMIT)continue;
+      if(card.shownAt>wallNow||(card.expiresAt!==null&&card.expiresAt<=wallNow)||!Number.isInteger(card.slot)||card.slot<0||card.slot>=MISSKEY_CARD_LIMIT)continue;
       const slot=this.slots.get(card.slot)??this.allocate(card.slot);
       if(this.dirty||slot.card!==card||!slot.signature){
         const signature=JSON.stringify([card.id,card.authorName,card.username,card.text,card.truncated,state.hashtag,this.fontRevision]);
@@ -125,8 +125,9 @@ export class MisskeyCards {
       }
       slot.card=card;
       slot.position=misskeyCardPosition(card.slot,straightLength,offsetZ);
-      const age=wallNow-card.shownAt,remaining=card.expiresAt-wallNow;
-      slot.baseOpacity=ease(age/420)*ease(remaining/850);
+      const age=wallNow-card.shownAt;
+      const fadeOut=card.expiresAt===null?1:ease((card.expiresAt-wallNow)/850);
+      slot.baseOpacity=ease(age/420)*fadeOut;
       slot.mesh.material.opacity=slot.baseOpacity;
       const phase=card.slot*2.399963229728653,time=wallNow/1000;
       slot.mesh.position.set(slot.position.x,slot.position.y+Math.sin(time*.45+phase)*.035+(1-ease(age/420))*.08,slot.position.z);
