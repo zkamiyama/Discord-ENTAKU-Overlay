@@ -18,6 +18,8 @@ jobs:
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
+      - if: matrix.os == 'ubuntu-latest'
+        run: python3 -B -m unittest discover -s tests/release -p 'test_*.py'
       - run: bun run check
       - run: bun run build:exe
       - run: bun run smoke:exe
@@ -35,6 +37,7 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           compression-level: 0
+          overwrite: true
   browser:
     strategy:
       fail-fast: false
@@ -57,6 +60,7 @@ jobs:
           name: entaku-material-regression-harness-${{ matrix.shard }}
           path: .work/studio-material-probe.js
           retention-days: 7
+          overwrite: true
           if-no-files-found: error
       - run: bunx playwright install --with-deps chromium
       - run: bun run build:web
@@ -73,4 +77,27 @@ jobs:
             .work/gaussian/
             test-results/
           if-no-files-found: ignore
+          overwrite: true
           retention-days: 14
+
+  release-candidate:
+    # PR jobs and failed/cancelled CI never receive release write access.
+    if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    needs: [check, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: entaku-windows-development
+          path: dist
+      - name: Publish verified Windows candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/publish-candidate.py

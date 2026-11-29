@@ -1,0 +1,121 @@
+"""Publish a verified Windows package from the successful main CI run only."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import zipfile
+
+
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
+def gh(*args):
+    return subprocess.check_output(['gh', *args], text=True).strip()
+
+
+def api(path, *args):
+    return json.loads(gh('api', path, *args))
+
+
+def digest(path):
+    with path.open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def verify_package(directory, version, sha):
+    filename = f'Discord-ENTAKU-Overlay-{version}-windows-x64.zip'
+    archive = directory / filename
+    checksum = directory / (filename + '.sha256')
+    require(archive.is_file() and checksum.is_file(), 'PACKAGE_MISSING')
+    require(checksum.read_text(encoding='utf-8').strip() == f'{digest(archive)}  {filename}', 'PACKAGE_HASH_MISMATCH')
+    with zipfile.ZipFile(archive) as zipped:
+        root = 'Discord-ENTAKU-Overlay/'
+        info = json.loads(zipped.read(root + 'BUILD-INFO.json'))
+        require(info['sourceCommit'] == sha and info['version'] == version and info['target'] == 'windows-x64-baseline' and info['signed'] is False, 'PACKAGE_BUILD_INFO_INVALID')
+        with zipped.open(root + 'ENTAKU-Overlay.exe') as executable:
+            require(executable.read(2) == b'MZ', 'PACKAGE_EXE_INVALID')
+    return {path.name: {'path': path, 'size': path.stat().st_size, 'digest': 'sha256:' + digest(path)} for path in (archive, checksum)}
+
+
+def matching_release(repo, tag):
+    pages = api(f'repos/{repo}/releases?per_page=100', '--paginate', '--slurp')
+    matches = [release for page in pages for release in page if release['tag_name'] == tag]
+    require(len(matches) <= 1, 'DUPLICATE_RELEASE')
+    return matches[0] if matches else None
+
+
+def ensure_tag(repo, tag, sha):
+    endpoint = f'repos/{repo}/git/matching-refs/tags/{tag}'
+    ref = f'refs/tags/{tag}'
+    matches = [item for item in api(endpoint) if item['ref'] == ref]
+    if not matches:
+        api(f'repos/{repo}/git/refs', '-X', 'POST', '-f', f'ref={ref}', '-f', f'sha={sha}')
+        matches = [item for item in api(endpoint) if item['ref'] == ref]
+    require(len(matches) == 1 and matches[0]['object']['type'] == 'commit' and matches[0]['object']['sha'] == sha, 'TAG_TARGET_MISMATCH')
+
+
+def verify_assets(release, expected, complete):
+    assets = release['assets']
+    names = {asset['name'] for asset in assets}
+    require(len(names) == len(assets) and names <= expected.keys(), 'UNEXPECTED_RELEASE_ASSETS')
+    require(not complete or names == expected.keys(), 'INCOMPLETE_RELEASE_ASSETS')
+    for asset in assets:
+        wanted = expected[asset['name']]
+        require(asset['state'] == 'uploaded' and asset['size'] == wanted['size'] and asset.get('digest') == wanted['digest'], 'RELEASE_ASSET_MISMATCH')
+    return names
+
+
+def publish():
+    require(os.environ.get('GITHUB_EVENT_NAME') == 'push' and os.environ.get('GITHUB_REF') == 'refs/heads/main', 'MAIN_PUSH_REQUIRED')
+    repo = os.environ['GITHUB_REPOSITORY']
+    sha = os.environ['GITHUB_SHA']
+    require(re.fullmatch(r'[0-9a-f]{40}', sha) and subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == sha, 'SOURCE_COMMIT_MISMATCH')
+    version = json.loads(Path('package.json').read_text(encoding='utf-8'))['version']
+    require(re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?', version), 'INVALID_VERSION')
+    tag = f'v{version}-main.{sha}'
+    expected = verify_package(Path('dist'), version, sha)
+    release = matching_release(repo, tag)
+    ensure_tag(repo, tag, sha)
+    if release is not None:
+        require(release['prerelease'] and f'<!-- entaku-main-candidate:{sha} -->' in (release.get('body') or ''), 'EXISTING_RELEASE_NOT_CANDIDATE')
+    if release is not None and not release['draft']:
+        require({asset['name'] for asset in release['assets']} == expected.keys(), 'UNEXPECTED_RELEASE_ASSETS')
+        # A rebuilt ZIP may have different timestamps. Verify the original bytes instead.
+        with tempfile.TemporaryDirectory() as temporary:
+            gh('release', 'download', tag, '--repo', repo, '--dir', temporary, '--pattern', '*')
+            original = verify_package(Path(temporary), version, sha)
+            verify_assets(release, original, complete=True)
+        print(f'Already published and verified: {release["html_url"]}')
+        return
+    if release is None:
+        notes = (f'<!-- entaku-main-candidate:{sha} -->\n自動生成の開発版（プレリリース）。\n\nコミット: {sha}\n'
+                 f'CI: https://github.com/{repo}/actions/runs/{os.environ["GITHUB_RUN_ID"]}\n\n'
+                 'Windows x64用。ZIPを展開し Start-Demo.cmd または Start-Live.cmd を起動してください。'
+                 'Bun / Node.jsの別途インストールは不要です。\n\n'
+                 '未署名です。Discord・OBS実機での受け入れ試験、長時間配信、StreamKit互換認証の配布条件は未確認です。'
+                 '配信前にデモとプレビューで確認してください。更新前にdata/をバックアップしてください。\n')
+        gh('release', 'create', tag, '--repo', repo, '--verify-tag', '--draft', '--prerelease', '--latest=false', '--title', f'ENTAKU Overlay {version} (main {sha[:12]})', '--notes', notes)
+        release = matching_release(repo, tag)
+    require(release is not None and release['draft'] and release['prerelease'], 'CANDIDATE_DRAFT_REQUIRED')
+    uploaded = verify_assets(release, expected, complete=False)
+    missing = [str(item['path']) for name, item in expected.items() if name not in uploaded]
+    if missing:
+        gh('release', 'upload', tag, '--repo', repo, *missing)
+    release = matching_release(repo, tag)
+    require(release is not None and release['draft'] and release['prerelease'], 'CANDIDATE_DRAFT_REQUIRED')
+    verify_assets(release, expected, complete=True)
+    ensure_tag(repo, tag, sha)
+    gh('release', 'edit', tag, '--repo', repo, '--draft=false', '--prerelease', '--latest=false', '--verify-tag')
+    release = matching_release(repo, tag)
+    require(release is not None and not release['draft'] and release['prerelease'], 'PUBLICATION_NOT_CONFIRMED')
+    verify_assets(release, expected, complete=True)
+    print(f'Published and verified: {release["html_url"]}')
+
+
+if __name__ == '__main__':
+    publish()

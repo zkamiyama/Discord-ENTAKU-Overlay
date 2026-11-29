@@ -22,14 +22,15 @@ Discordのボイスチャット（VC）参加者を、討論番組のような3D
 
 必要なのはWindows x64のPCです。実際のDiscord通話と連携するときは、同じPCでDiscordデスクトップアプリを起動してください。OBSは配信画面を使う段階で必要です。
 
-現在は正式なインストーラーではなく、GitHub Actionsの開発用ZIPを配布しています。
+[GitHub Releases](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases)では、mainへのpushに対する全CIが成功したコミットの開発版をプレリリースとして自動公開します。正式なインストーラーではなく、Bunを内包するZIPです。
 
-1. [GitHub ActionsのCI一覧](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/actions/workflows/ci.yml)を開き、成功（緑のチェック）の実行を選びます。
-2. 実行ページ下部の Artifacts から `entaku-windows-development` をダウンロードします。GitHubへのサインインが必要な場合があります。
-3. ダウンロードしたZIPを開き、中の `Discord-ENTAKU-Overlay-...-windows-x64.zip` をさらに展開します（ZIPは二重です）。
-4. 展開先に `ENTAKU-Overlay.exe`、`Start-Demo.cmd`、`Start-Live.cmd` があれば準備完了です。
+1. Releasesから対象のプレリリースを選び、Assetsの `Discord-ENTAKU-Overlay-...-windows-x64.zip` をダウンロードします。付属の `.sha256` でZIPのハッシュを確認できます。
+2. ZIPをすべて展開します。
+3. 展開先に `ENTAKU-Overlay.exe`、`Start-Demo.cmd`、`Start-Live.cmd` があれば準備完了です。
 
-Artifactsは14日間だけ保存されます。見つからない場合は、別の成功した実行を確認してください。exeは未署名です。OSの警告が出たときは、配布元とファイルを確認し、保護設定を無効にせずに判断してください。
+公開済みのプレリリースがまだない場合は、[GitHub ActionsのCI一覧](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/actions/workflows/ci.yml)からWindowsのcheckジョブが成功した実行の `entaku-windows-development` を取得できます。Artifactsは14日間保存され、GitHubへのサインインが必要な場合があります。外側のZIPの中に配布ZIPがあるので、さらに展開してください。CI全体に失敗がある実行は自動公開の対象になりません。
+
+exeは未署名です。OSの警告が出たときは、配布元とファイルを確認し、保護設定を無効にせずに判断してください。
 
 ## 2. まずはデモを試す（Discord不要）
 
