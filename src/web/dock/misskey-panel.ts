@@ -1,10 +1,10 @@
 import type {MisskeySettings,MisskeyState,MisskeyRejectReason} from '../../contracts/misskey.ts';
-import {normalizeMisskeyInstance,normalizeMisskeyTag} from '../../misskey/settings.ts';
+import {normalizeMisskeyInstance,normalizeMisskeyTag,validateMisskeyLifetime} from '../../misskey/settings.ts';
 import {StudioClient} from '../shared/client.ts';
 const get=<T extends HTMLElement>(id:string)=>document.getElementById('misskey-'+id) as T;
 const labels:Record<string,string>={disabled:'停止中',connecting:'購読を接続中',live:'受信中',reconnecting:'再接続を待機中',error:'接続を確認してください'};
 const reasons:Record<MisskeyRejectReason,string>={'invalid':'不正なデータ','not-public':'公開範囲','remote':'別インスタンス','wrong-tag':'対象外タグ','sensitive':'CW・センシティブ','empty':'本文なし','blocked-word':'除外語句','blocked-user':'除外投稿者','repetition':'反復','duplicate':'重複','user-limit':'投稿者の上限','queue-full':'待機上限','too-old':'期限外','rate-limit':'短時間の大量投稿'};
-const errors:Record<string,string>={SETTINGS_CONFLICT:'設定が別の操作で更新されました。現在の値を読み直しました。変更を確認してもう一度保存してください。',MISSKEY_INSTANCE_INVALID:'インスタンスは公開ホスト名か https:// で始まるURLを入力してください。ポート・認証情報・パスは指定できません。',MISSKEY_TAG_INVALID:'ハッシュタグは1つ入力してください。先頭の # は省略できます。空白や途中の # は使えません。',MISSKEY_SETTINGS_INVALID:'接続先・タグ・表示上限・除外リストを確認してください。',SETTINGS_WRITE_FAILED:'設定を保存できませんでした。以前の設定を維持しています。'};
+const errors:Record<string,string>={SETTINGS_CONFLICT:'設定が別の操作で更新されました。現在の値を読み直しました。変更を確認してもう一度保存してください。',MISSKEY_INSTANCE_INVALID:'インスタンスは公開ホスト名か https:// で始まるURLを入力してください。ポート・認証情報・パスは指定できません。',MISSKEY_TAG_INVALID:'ハッシュタグは1つ入力してください。先頭の # は省略できます。空白や途中の # は使えません。',MISSKEY_LIFETIME_INVALID:'表示時間は0秒（時間制限なし）または5〜120秒で指定してください。',MISSKEY_SETTINGS_INVALID:'接続先・タグ・表示上限・除外リストを確認してください。',SETTINGS_WRITE_FAILED:'設定を保存できませんでした。以前の設定を維持しています。'};
 export class MisskeyPanel {
  private current:{generation:number;settings:MisskeySettings}|null=null;
  private loading=false;private busy=false;private request=0;private controlRequest=0;private stopped=false;
@@ -38,9 +38,12 @@ export class MisskeyPanel {
   catch{throw new Error('MISSKEY_INSTANCE_INVALID');}
   try{hashtag=normalizeMisskeyTag(get<HTMLInputElement>('tag').value);}
   catch{throw new Error('MISSKEY_TAG_INVALID');}
+  let lifetimeMs:number;
+  try{lifetimeMs=validateMisskeyLifetime(get<HTMLInputElement>('lifetime').valueAsNumber*1000);}
+  catch{throw new Error('MISSKEY_LIFETIME_INVALID');}
   return {enabled:get<HTMLInputElement>('enabled').checked,instanceUrl,hashtag,
    localOnly:get<HTMLInputElement>('local').checked,includeHome:get<HTMLInputElement>('home').checked,maxCards:get<HTMLInputElement>('max').valueAsNumber,maxPerUser:get<HTMLInputElement>('per-user').valueAsNumber,
-   lifetimeMs:get<HTMLInputElement>('lifetime').valueAsNumber*1000,maxCharacters:get<HTMLInputElement>('characters').valueAsNumber,blockedWords:lines('words'),blockedUsers:lines('users')};
+   lifetimeMs,maxCharacters:get<HTMLInputElement>('characters').valueAsNumber,blockedWords:lines('words'),blockedUsers:lines('users')};
  }
  private async load():Promise<void>{
   if(this.loading||this.stopped)return;this.loading=true;const request=++this.request;

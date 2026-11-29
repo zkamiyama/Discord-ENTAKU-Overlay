@@ -195,3 +195,78 @@ test('many rejected users and note IDs leave no unbounded retained payload',()=>
   f.advance(600_001);f.feed.clear();
   for(const value of Object.values(f.feed))if(value instanceof Map)expect(value.size).toBe(0);
 });
+
+test('zero lifetime retains thirty cards beyond the old deadline and evicts in display order',()=>{
+  const f=fixture({lifetimeMs:0});
+  for(let i=0;i<30;i++){expect(f.feed.ingest(f.note(String(i)))).toBe(true);f.advance(500);}
+  const initial=f.feed.snapshot().cards;
+  expect(initial).toHaveLength(30);expect(initial.every(card=>card.expiresAt===null)).toBe(true);
+  f.advance(3_600_000);
+  expect(f.feed.snapshot().cards).toEqual(initial);
+  expect(parseMisskeyState(JSON.parse(JSON.stringify(f.feed.snapshot())))).not.toBeNull();
+  for(let i=30;i<110;i++){
+    expect(f.feed.ingest(f.note(String(i)))).toBe(true);
+    const state=f.feed.snapshot();
+    expect(state.cards.map(card=>card.id)).toEqual(Array.from({length:30},(_,j)=>String(i-29+j)));
+    expect(new Set(state.cards.map(card=>card.slot)).size).toBe(30);
+    expect(state.cards.at(-1)?.slot).toBe(i%30);
+    expect(state.queued).toBe(0);
+    expect(f.feed.trackedNoteIds.length).toBe(30);
+    f.advance(500);
+  }
+});
+
+test('indefinite replacements preserve author fairness, cooldown and other cards',()=>{
+  const f=fixture({lifetimeMs:0,maxCards:3,maxPerUser:1});
+  f.feed.ingest(f.note('1','a'));f.advance(500);f.feed.ingest(f.note('2','b'));f.advance(500);
+  f.feed.ingest(f.note('3','c'));
+  expect(f.feed.ingest(f.note('too-fast','b'))).toBe(false);
+  f.advance(10_000);
+  expect(f.feed.ingest(f.note('4','b'))).toBe(true);
+  expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['1','3','4']);
+  expect(f.feed.snapshot().cards.at(-1)?.slot).toBe(1);
+  f.advance(500);expect(f.feed.ingest(f.note('5','d'))).toBe(true);
+  expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['3','4','5']);
+  expect(f.feed.snapshot().rejected['rate-limit']).toBe(1);
+});
+
+test('indefinite cards deduplicate active IDs and full normalized text after cache expiry',()=>{
+  const f=fixture({lifetimeMs:0,maxCards:3});
+  expect(f.feed.ingest(f.note('old','a','ＨＥＬＬＯ！ #NicoMiss'))).toBe(true);
+  f.advance(600_001);
+  expect(f.feed.ingest(f.note('old','other','different #NicoMiss'))).toBe(false);
+  expect(f.feed.ingest(f.note('copy','b','hello #nicomiss'))).toBe(false);
+  expect(f.feed.snapshot().rejected.duplicate).toBe(2);
+  expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['old']);
+  f.feed.remove('old');
+  expect(f.feed.ingest(f.note('copy','b','hello #nicomiss'))).toBe(true);
+  expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['copy']);
+});
+
+test('a waiting replacement is bounded and deletion never removes the still-visible card',()=>{
+  const f=fixture({lifetimeMs:0,maxCards:1});
+  f.feed.ingest(f.note('old'));f.feed.ingest(f.note('new'));
+  expect(f.feed.snapshot()).toMatchObject({queued:1,cards:[{id:'old',expiresAt:null}]});
+  f.feed.remove('new');f.advance(500);
+  expect(f.feed.snapshot()).toMatchObject({queued:0,cards:[{id:'old'}]});
+  f.feed.ingest(f.note('newer'));f.feed.ingest(f.note('last'));
+  expect(f.feed.snapshot()).toMatchObject({queued:1,cards:[{id:'newer'}]});
+  f.advance(120_001);expect(f.feed.snapshot()).toMatchObject({queued:0,cards:[{id:'newer'}]});
+  f.feed.setPaused(true);expect(f.feed.trackedNoteIds).toEqual([]);
+  f.feed.setPaused(false);f.feed.ingest(f.note('fresh'));f.advance(500);
+  expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['fresh']);
+  f.feed.clear();expect(f.feed.trackedNoteIds).toEqual([]);
+});
+
+test('changing lifetime or moderation keeps the existing clear-on-settings-change policy',()=>{
+  const f=fixture({lifetimeMs:0});
+  f.feed.ingest(f.note('1'));
+  f.feed.configure({...f.settings,lifetimeMs:5000});
+  expect(f.feed.snapshot().cards).toEqual([]);
+  f.feed.ingest(f.note('2'));expect(f.feed.snapshot().cards[0]?.expiresAt).toBe(f.now+5000);
+  f.advance(5000);expect(f.feed.snapshot().cards).toEqual([]);
+  f.feed.configure(f.settings);f.feed.ingest(f.note('3'));
+  f.feed.configure({...f.settings,blockedWords:['場面']});
+  expect(f.feed.snapshot().cards).toEqual([]);
+  expect(f.feed.ingest(f.note('4'))).toBe(false);
+});

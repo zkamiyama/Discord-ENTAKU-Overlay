@@ -165,3 +165,17 @@ test('non-uniform parent scale and parented cameras preserve the world center an
   const moved=renderCard(scene,mesh,camera);expect(new THREE.Vector3().setFromMatrixPosition(moved).distanceTo(movedCenter)).toBeLessThan(1e-9);
   expect(Math.abs(basis(moved,0).dot(basis(moved,1)))).toBeLessThan(1e-10);expectScreenParallel(moved,camera);view.dispose();
 });
+
+test('indefinite cards do not fade with wall time and replacement reuses one texture',()=>{
+ const view=new MisskeyCards(canvasFactory),initial=state([{...card(),expiresAt:null}]);
+ view.setState(initial);view.prepare(6,0,true,2000);
+ const mesh=view.root.children[0] as CardMesh,texture=mesh.material.map;
+ view.prepare(6,0,true,3_601_000);expect(view.stats.visible).toBe(1);expect(mesh.material.opacity).toBe(1);
+ expect(view.stats.textureUpdates).toBe(1);
+ view.setState(state([{...card(0,3_601_000),id:'replacement',text:'次のノート',expiresAt:null}]));
+ view.prepare(6,0,true,3_601_500);
+ expect(view.stats.visible).toBe(1);expect(view.stats.textureUpdates).toBe(2);expect(mesh.material.map).toBe(texture);
+ view.prepare(6,0,false,3_602_000);expect(view.stats.visible).toBe(0);
+ view.setState(state([]));view.prepare(6,0,true,3_602_000);expect(view.stats.visible).toBe(0);
+ view.dispose();
+});

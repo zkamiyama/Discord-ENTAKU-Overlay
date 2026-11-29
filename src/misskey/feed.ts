@@ -4,7 +4,7 @@ import {validateMisskeySettings} from './settings.ts';
 
 const DEDUPE_TTL=600_000,DEDUPE_LIMIT=2048,USER_COOLDOWN=10_000,USER_LIMIT=4096;
 const PUBLISH_INTERVAL=250,PROMOTION_INTERVAL=500,INGRESS_BURST=40;
-interface QueuedNote {note:MisskeyCandidate;createdAtMs:number}
+interface QueuedNote {note:MisskeyCandidate;createdAtMs:number;fingerprint:string}
 
 /** One bounded owner for moderation and display lifetime. No raw note bodies,
  * network objects, timers, or external images survive ingestion. */
@@ -12,6 +12,8 @@ export class MisskeyFeed {
   private configuration:MisskeySettings;
   private state:MisskeyState=emptyMisskeyState();
   private queue:QueuedNote[]=[];
+  // Active content remains deduplicated even after the short-term cache expires.
+  private readonly activeFingerprints=new Map<string,string>();
   private readonly seenIds=new Map<string,number>();
   private readonly seenContents=new Map<string,number>();
   private readonly users=new Map<string,number>();
@@ -69,8 +71,14 @@ export class MisskeyFeed {
   private prune(cache:Map<string,number>,before:number):void {
     for(const [key,time] of cache){if(time>before)break;cache.delete(key);}
   }
+  private discardAll():void {
+    this.queue=[];this.state.cards=[];this.activeFingerprints.clear();
+  }
   private maintain(now:number):void {
-    const live=this.state.cards.filter(card=>card.expiresAt>now);
+    const live=this.state.cards.filter(card=>{
+      if(card.expiresAt===null||card.expiresAt>now)return true;
+      this.activeFingerprints.delete(card.id);return false;
+    });
     if(live.length!==this.state.cards.length){this.state.cards=live;this.dirty=true;}
     const queued=this.queue.filter(item=>{
       if(item.createdAtMs>=now-MISSKEY_MAX_AGE_MS)return true;
@@ -84,16 +92,35 @@ export class MisskeyFeed {
     this.state.queued=this.queue.length;
   }
   private promote(now:number):void {
-    if(!this.configuration.enabled||this.state.paused||this.state.cards.length>=this.configuration.maxCards||
-      !this.queue.length||now-this.lastPromoted<PROMOTION_INTERVAL)return;
-    const occupied=new Set(this.state.cards.map(card=>card.slot));
-    let slot=this.nextSlot;
-    for(let i=0;i<MISSKEY_CARD_LIMIT;i++){
-      const candidate=(this.nextSlot+i)%MISSKEY_CARD_LIMIT;
-      if(!occupied.has(candidate)){slot=candidate;break;}
+    if(!this.configuration.enabled||this.state.paused||!this.queue.length||now-this.lastPromoted<PROMOTION_INTERVAL)return;
+    const indefinite=this.configuration.lifetimeMs===0;
+    const full=this.state.cards.length>=this.configuration.maxCards;
+    if(full&&!indefinite)return;
+    const next=this.queue[0]!;
+    let slot:number|undefined;
+    if(indefinite){
+      // Cards are kept in display order, not note timestamp order. If the
+      // author's own limit is full, replace their oldest card instead of
+      // allowing one author to evict everyone else.
+      const own=this.state.cards.filter(card=>card.userId===next.note.userId);
+      const evicted=own.length>=this.configuration.maxPerUser?own[0]:full?this.state.cards[0]:undefined;
+      if(evicted){
+        this.state.cards=this.state.cards.filter(card=>card.id!==evicted.id);
+        this.activeFingerprints.delete(evicted.id);
+        slot=evicted.slot;
+      }
     }
-    const next=this.queue.shift()!;
-    const card:MisskeyCard={...next.note,shownAt:now,expiresAt:now+this.configuration.lifetimeMs,slot};
+    if(slot===undefined){
+      const occupied=new Set(this.state.cards.map(card=>card.slot));
+      for(let i=0;i<MISSKEY_CARD_LIMIT;i++){
+        const candidate=(this.nextSlot+i)%MISSKEY_CARD_LIMIT;
+        if(!occupied.has(candidate)){slot=candidate;break;}
+      }
+    }
+    if(slot===undefined)throw new Error('MISSKEY_SLOT_INVARIANT');
+    this.queue.shift();
+    const card:MisskeyCard={...next.note,shownAt:now,expiresAt:indefinite?null:now+this.configuration.lifetimeMs,slot};
+    this.activeFingerprints.set(card.id,next.fingerprint);
     this.state.cards.push(card);this.nextSlot=(slot+1)%MISSKEY_CARD_LIMIT;this.lastPromoted=now;this.dirty=true;
     this.state.queued=this.queue.length;
   }
@@ -103,7 +130,7 @@ export class MisskeyFeed {
     if(JSON.stringify(clean)===JSON.stringify(previous))return;
     const newInstance=clean.instanceUrl!==previous.instanceUrl;
     const newScope=newInstance||clean.hashtag!==previous.hashtag;
-    this.configuration=clean;this.queue=[];this.state.cards=[];
+    this.configuration=clean;this.discardAll();
     if(newScope){this.seenIds.clear();this.seenContents.clear();this.users.clear();this.resumeAfter=0;}
     if(newScope){
       const revision=this.state.revision;
@@ -123,6 +150,7 @@ export class MisskeyFeed {
     if(source==='live')this.state.lastEventAt=now;
     const rawId=raw&&typeof raw==='object'&&!Array.isArray(raw)?(raw as Record<string,unknown>).id:undefined;
     if(validMisskeyId(rawId)){
+      if(this.activeFingerprints.has(rawId)||this.queue.some(item=>item.note.id===rawId))return this.count('duplicate');
       const prior=this.seenIds.get(rawId);
       if(prior!==undefined&&now-prior<DEDUPE_TTL)return this.count('duplicate');
       this.seenIds.delete(rawId);
@@ -140,9 +168,13 @@ export class MisskeyFeed {
     const {note,fingerprint,createdAtMs}=result;
     if(createdAtMs<this.resumeAfter)return this.count('too-old');
     const duplicate=this.seenContents.get(fingerprint);
-    if(duplicate!==undefined&&now-duplicate<DEDUPE_TTL)return this.count('duplicate');
-    const userCount=this.state.cards.filter(card=>card.userId===note.userId).length+this.queue.filter(item=>item.note.userId===note.userId).length;
-    if(userCount>=this.configuration.maxPerUser)return this.count('user-limit');
+    if(duplicate!==undefined&&now-duplicate<DEDUPE_TTL||
+      [...this.activeFingerprints.values()].includes(fingerprint)||this.queue.some(item=>item.fingerprint===fingerprint))return this.count('duplicate');
+    const visibleByUser=this.state.cards.filter(card=>card.userId===note.userId).length;
+    const queuedByUser=this.queue.filter(item=>item.note.userId===note.userId).length;
+    // Timed mode preserves the combined visible + queued cap. In indefinite
+    // mode queued replacements have their own cap and cannot grow without bound.
+    if((this.configuration.lifetimeMs===0?queuedByUser:visibleByUser+queuedByUser)>=this.configuration.maxPerUser)return this.count('user-limit');
     const previous=this.users.get(note.userId);
     if(previous!==undefined&&now-previous<USER_COOLDOWN)return this.count('rate-limit');
     if(this.queue.length>=MISSKEY_QUEUE_LIMIT)return this.count('queue-full');
@@ -152,7 +184,7 @@ export class MisskeyFeed {
     this.remember(this.seenIds,note.id,now,DEDUPE_LIMIT);
     this.seenContents.delete(fingerprint);this.remember(this.seenContents,fingerprint,now,DEDUPE_LIMIT);
     this.users.delete(note.userId);this.remember(this.users,note.userId,now,USER_LIMIT);
-    this.queue.push({note,createdAtMs});this.state.accepted=Math.min(Number.MAX_SAFE_INTEGER,this.state.accepted+1);
+    this.queue.push({note,createdAtMs,fingerprint});this.state.accepted=Math.min(Number.MAX_SAFE_INTEGER,this.state.accepted+1);
     this.promote(now);this.changed();return true;
   }
   /** An edit notification does not prove the new visibility, sensitivity or
@@ -163,20 +195,20 @@ export class MisskeyFeed {
     this.remember(this.seenIds,id,this.time(),DEDUPE_LIMIT);
     const cards=this.state.cards.filter(card=>card.id!==id),queue=this.queue.filter(item=>item.note.id!==id);
     if(cards.length===this.state.cards.length&&queue.length===this.queue.length)return;
-    this.state.cards=cards;this.queue=queue;this.changed(true);
+    this.activeFingerprints.delete(id);this.state.cards=cards;this.queue=queue;this.changed(true);
   }
   /** Keep deduplication history: reconnect recovery must not resurrect cards
    * which an operator cleared or which disappeared during a connection gap. */
   clear():void {
     if(this.stopped||!this.state.cards.length&&!this.queue.length)return;
-    this.state.cards=[];this.queue=[];this.changed(true);
+    this.discardAll();this.changed(true);
   }
   setPaused(paused:boolean):void {
     if(this.stopped||this.state.paused===paused)return;
     // An HTTP recovery begun before the pause may finish after resuming. Its
     // earlier notes must not reappear when the operator asked for new arrivals.
     if(!paused)this.resumeAfter=this.time();
-    this.state.paused=paused;this.state.cards=[];this.queue=[];this.changed(true);
+    this.state.paused=paused;this.discardAll();this.changed(true);
   }
   setConnection(status:MisskeyStatus,errorCode:string|null=null,retryAt:number|null=null):void {
     if(this.stopped)return;
@@ -198,7 +230,7 @@ export class MisskeyFeed {
   }
   dispose():void {
     if(this.stopped)return;
-    this.stopped=true;this.queue=[];this.state.cards=[];this.state.queued=0;this.state.status='disabled';
+    this.stopped=true;this.discardAll();this.state.queued=0;this.state.status='disabled';
     this.listeners.clear();this.seenIds.clear();this.seenContents.clear();this.users.clear();
   }
 }

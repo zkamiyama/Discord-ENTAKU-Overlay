@@ -62,7 +62,7 @@ test('Misskey configuration survives restart and an unrelated studio setting tra
  const directory=await mkdtemp(join(tmpdir(),'entaku-misskey-'));
  const store=new SettingsStore(directory);await store.initialize();const f=fixture(store);
  try{
-  const initial=store.snapshot();const settings={...initial.misskey,maxCards:17,blockedUsers:['abc123'],blockedWords:['custom phrase']};
+  const initial=store.snapshot();const settings={...initial.misskey,maxCards:17,lifetimeMs:0,blockedUsers:['abc123'],blockedWords:['custom phrase']};
   expect((await f.post('/api/misskey/settings',{settings,generation:initial.generation})).status).toBe(200);
   const state=f.engine.snapshot();
   const result=await f.post('/api/commands',{type:'studio-set',scene:state.studio,requestId:crypto.randomUUID(),expectedRevision:state.revision});expect(result.status).toBe(200);

@@ -149,3 +149,16 @@ for(const outcome of ['success','failure'] as const)test(`a late ${outcome} from
   expect(f.get('feedback').textContent).toBe(feedback);expect(f.get('feedback').dataset.error).toBe('false');
  }finally{release();await settle();f.restore();}
 });
+
+test('Dock saves zero and rejects the gap below five seconds without a request',async()=>{
+ const f=await setupPanel();
+ try{
+  for(const value of ['1','4']){
+   f.get('lifetime').value=value;f.get('form').onsubmit({preventDefault(){}});await settle();
+   expect(f.writes).toHaveLength(0);expect(f.get('feedback').textContent).toContain('表示時間');
+  }
+  f.get('lifetime').value='0';f.get('form').onsubmit({preventDefault(){}});await settle();
+  expect(f.writes).toHaveLength(1);expect(f.snapshot().settings.lifetimeMs).toBe(0);
+  expect(f.get('lifetime').value).toBe('0');
+ }finally{f.restore();}
+});
