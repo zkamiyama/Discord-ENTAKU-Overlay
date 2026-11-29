@@ -33,8 +33,27 @@ def verify_package(directory, version, sha):
     checksum = directory / (filename + '.sha256')
     require(archive.is_file() and checksum.is_file(), 'PACKAGE_MISSING')
     require(checksum.read_text(encoding='utf-8').strip() == f'{digest(archive)}  {filename}', 'PACKAGE_HASH_MISMATCH')
+    layout = json.loads(Path(__file__).with_name('windows-package-layout.json').read_text(encoding='utf-8'))
+    root = layout['root']
+    expected = {root + name for name in [*layout['copied'], *layout['generated']]}
     with zipfile.ZipFile(archive) as zipped:
-        root = 'Discord-ENTAKU-Overlay/'
+        entries = zipped.infolist()
+        names = {item.filename for item in entries}
+        require(len(entries) == len(names) and names == expected, 'PACKAGE_LAYOUT_INVALID')
+        require(all(0 < item.file_size <= 256 * 1024 * 1024 for item in entries) and
+                sum(item.file_size for item in entries) <= 512 * 1024 * 1024, 'PACKAGE_EXPANSION_REJECTED')
+        manifest_name = root + 'SHA256SUMS.txt'
+        checked = set()
+        for line in zipped.read(manifest_name).decode('utf-8').splitlines():
+            match = re.fullmatch(r'([0-9a-f]{64})  (.+)', line)
+            require(match is not None, 'PACKAGE_MANIFEST_INVALID')
+            wanted, name = match.groups()
+            path = root + name
+            require(path in expected and path != manifest_name and path not in checked, 'PACKAGE_MANIFEST_INVALID')
+            with zipped.open(path) as stream:
+                require(hashlib.file_digest(stream, 'sha256').hexdigest() == wanted, 'PACKAGE_CONTENT_HASH_MISMATCH')
+            checked.add(path)
+        require(checked == expected - {manifest_name}, 'PACKAGE_MANIFEST_INCOMPLETE')
         info = json.loads(zipped.read(root + 'BUILD-INFO.json'))
         require(info['sourceCommit'] == sha and info['version'] == version and info['target'] == 'windows-x64-baseline' and info['signed'] is False, 'PACKAGE_BUILD_INFO_INVALID')
         with zipped.open(root + 'ENTAKU-Overlay.exe') as executable:
@@ -114,7 +133,7 @@ def publish():
         notes = (f'<!-- entaku-main-candidate:{sha} -->\n自動生成の開発版（プレリリース）。\n\nコミット: {sha}\n'
                  f'CI: https://github.com/{repo}/actions/runs/{os.environ["GITHUB_RUN_ID"]}\n\n'
                  'Windows x64用。ZIPを展開し Start-Demo.cmd または Start-Live.cmd を起動してください。'
-                 'Bun / Node.jsの別途インストールは不要です。\n\n'
+                 'Bun / Node.jsの別途インストールは不要です。ソースコードはこのタグのSource codeから取得できます。\n\n'
                  '未署名です。Discord・OBS実機での受け入れ試験、長時間配信、StreamKit互換認証の配布条件は未確認です。'
                  '配信前にデモとプレビューで確認してください。更新前にdata/をバックアップしてください。\n')
         # Keep the ID returned by creation. A newly created draft need not be

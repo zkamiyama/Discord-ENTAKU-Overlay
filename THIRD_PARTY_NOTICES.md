@@ -1,6 +1,6 @@
 # Third-party notices
 
-This application bundles JavaScript, WebAssembly decoders, and the Bun runtime. The Windows ZIP contains the tracked application source and license notices. User-supplied avatars and studio models are not included in the repository or distribution; their licenses remain the user's responsibility.
+This application bundles JavaScript, WebAssembly decoders, and the Bun runtime. The Windows binary ZIP includes license notices but not the application source tree. The matching application source and build scripts are available from the Source code archives of the same GitHub release; the exact commit is recorded in BUILD-INFO.json. User-supplied avatars and studio models are not included in the repository or distribution; their licenses remain the user's responsibility.
 
 | Component | Use | Notice |
 |---|---|---|
@@ -29,7 +29,7 @@ Bun source and bundled-library notices: https://github.com/oven-sh/bun/tree/bun-
 
 The application source is provided under this repository's LICENSE. Upstream runtime and bundled components retain their own terms. JavaScriptCore/WebKit source and license references are listed in Bun's notices. A compiled executable does not replace those notices or upstream source obligations.
 
-TypeScript, Playwright, and type packages are development tools and are not included as application runtime dependencies. No font files are distributed.
+TypeScript, Playwright, and type packages are development tools and are not included as application runtime dependencies. See the corresponding source archive's README.md for build instructions. No font files are distributed.
 
 Discord and OBS are separate applications and are not included. StreamKit compatibility authentication is an explicitly enabled interoperability path, not an independently approved application credential. It does not itself establish permission to distribute that authentication method. User tokens are not extracted and self-bots are not used.
 

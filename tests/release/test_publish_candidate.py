@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import json
 import os
@@ -31,12 +32,48 @@ class PublisherTests(unittest.TestCase):
         self.checksum = self.root / (self.archive.name + '.sha256')
         self.write_package()
 
-    def write_package(self, sha=SHA):
+    def write_package(self, sha=SHA, extra=None, omit=None, duplicate=None):
+        layout = json.loads(Path(p.__file__).with_name('windows-package-layout.json').read_text(encoding='utf-8'))
+        root = layout['root']
+        files = {name: b'test file' for name in layout['copied']}
+        files['BUILD-INFO.json'] = json.dumps(dict(sourceCommit=sha, version=VERSION, target='windows-x64-baseline', signed=False)).encode()
+        files['ENTAKU-Overlay.exe'] = b'MZexample'
+        if extra:
+            files[extra] = b'unexpected'
+        if omit:
+            del files[omit]
+        manifest = ''.join(f'{hashlib.sha256(data).hexdigest()}  {name}\n' for name, data in files.items())
         with zipfile.ZipFile(self.archive, 'w') as z:
-            root = 'Discord-ENTAKU-Overlay/'
-            z.writestr(root + 'BUILD-INFO.json', json.dumps(dict(sourceCommit=sha, version=VERSION, target='windows-x64-baseline', signed=False)))
-            z.writestr(root + 'ENTAKU-Overlay.exe', b'MZexample')
+            for name, data in files.items():
+                z.writestr(root + name, data)
+            z.writestr(root + 'SHA256SUMS.txt', manifest)
+            if duplicate:
+                z.writestr(root + duplicate, files[duplicate])
         self.checksum.write_text(f'{p.digest(self.archive)}  {self.archive.name}\n')
+
+    def test_extra_or_missing_file_even_with_valid_checksums(self):
+        for kwargs in ({'extra':'source/src/cli.ts'}, {'extra':'data/settings.sqlite'}, {'omit':'LICENSE'}):
+            with self.subTest(kwargs=kwargs):
+                self.write_package(**kwargs)
+                with self.assertRaisesRegex(RuntimeError, 'PACKAGE_LAYOUT_INVALID'):
+                    p.verify_package(self.root, VERSION, SHA)
+
+    def test_duplicate_zip_entry(self):
+        with self.assertWarns(UserWarning):
+            self.write_package(duplicate='LICENSE')
+        with self.assertRaisesRegex(RuntimeError, 'PACKAGE_LAYOUT_INVALID'):
+            p.verify_package(self.root, VERSION, SHA)
+
+    def test_wrong_internal_hash_even_with_correct_external_hash(self):
+        with zipfile.ZipFile(self.archive) as z:
+            entries = {name: z.read(name) for name in z.namelist()}
+        entries['Discord-ENTAKU-Overlay/LICENSE'] = b'changed'
+        with zipfile.ZipFile(self.archive, 'w') as z:
+            for name, data in entries.items():
+                z.writestr(name, data)
+        self.checksum.write_text(f'{p.digest(self.archive)}  {self.archive.name}\n')
+        with self.assertRaisesRegex(RuntimeError, 'PACKAGE_CONTENT_HASH_MISMATCH'):
+            p.verify_package(self.root, VERSION, SHA)
 
     def test_valid_package(self):
         self.assertEqual(set(p.verify_package(self.root, VERSION, SHA)), {self.archive.name, self.checksum.name})

@@ -5,7 +5,7 @@ proxy.glbを用意せずに、SPZ/3DGS PLYから深度・法線を描き、SSR�
 ## 操作
 
 1. Dockの「アバターを調整」で3DGSを選び、GLBを添付せずSPZまたは3DGS PLYを取り込みます。ZIPではmanifestのproxyを省略してください。
-2. 配布サンプルの `examples/gaussian/character-01-native.entaku.zip` でも試せます。ソース版は `bun run fixtures:gaussian` で `.generated/gaussian-fixtures/` に生成します。
+2. ソースで `bun run fixtures:gaussian` を実行し、生成された `.generated/gaussian-fixtures/character-01-native.entaku.zip` でも試せます。
 3. 「画質」の「影」と「画面内の反射（SSR）」を有効にします。影を受ける机・床と、DirectionalLightまたはSpotLightが必要です。
 4. 影が欠ける場合は「3DGSの影・反射形状の不透明度閾値」を0.3から下げて比較してください。薄い不要なGaussianが影に出る場合は上げます。値は設定・プリセットへ保存されます。
 

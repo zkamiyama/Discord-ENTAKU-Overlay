@@ -134,7 +134,7 @@ bun run package:windows
 bun run verify:package
 ```
 
-検査対象はWindows x64 baselineのexe、組込みWeb素材、同梱ソース、文書、Sparkのライセンス、8種類のサンプル、各ファイルとZIPのSHA-256です。`BUILD-INFO.json`へ元コミットを記録します。配布ZIPはCIの`entaku-windows-development`に保存します。
+現在の配布ZIPはWindows x64 baselineのexe、起動用CMD、起動案内、ライセンス、ビルド情報、SHA-256に限定します。検査ではファイルの一覧とハッシュを照合します。ソースとサンプルは配布ZIPに含めません。組込みWeb素材の配信は単独起動試験、合成素材の検査は3DGS試験で確認します。`BUILD-INFO.json`へ元コミットを記録します。配布ZIPはCIの`entaku-windows-development`に保存します。
 
 ## 実GPUとOBSでの確認手順
 
@@ -150,7 +150,7 @@ CIのWindows ZIPを新しいフォルダーへすべて展開し、ZIPのSHA-256
 
 コンソールに表示されたDock URLとOverlay URLを手動で開きます。既定ポートなら、それぞれ`http://127.0.0.1:31337/dock`と`http://127.0.0.1:31337/overlay`です。コンソールは開いたままにし、終了時はCtrl+Cを押します。再起動の確認では同じコマンドとデータディレクトリを使います。
 
-Dockの参加者欄の「＋」（デモ参加者を追加）で8人に増やします。`examples/gaussian/character-01.entaku.zip`から`character-08.entaku.zip`までを取り込み、異なる参加者へ割り当ててください。比較用に「GS1体＋2D7人」と「異なるGS8体」のプリセットを保存します。両条件で参加者数と席配置を揃え、1体条件の素材名も記録します。
+Dockの参加者欄の「＋」（デモ参加者を追加）で8人に増やします。ソースで`bun run fixtures:gaussian`を実行し、`.generated/gaussian-fixtures/character-01.entaku.zip`から`character-08.entaku.zip`までを取り込み、異なる参加者へ割り当ててください。比較用に「GS1体＋2D7人」と「異なるGS8体」のプリセットを保存します。両条件で参加者数と席配置を揃え、1体条件の素材名も記録します。
 
 ### 表示・操作・保存を確認する
 
