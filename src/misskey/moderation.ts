@@ -117,7 +117,7 @@ export type ModeratedMisskeyNote=
   | {ok:true;note:MisskeyCandidate;fingerprint:string;createdAtMs:number}
   | {ok:false;reason:MisskeyRejectReason};
 
-export function moderateMisskeyNote(raw:unknown,settings:MisskeySettings,now:number):ModeratedMisskeyNote {
+export function moderateMisskeyNote(raw:unknown,settings:MisskeySettings,now:number,history=false):ModeratedMisskeyNote {
   const reject=(reason:MisskeyRejectReason):ModeratedMisskeyNote=>({ok:false,reason});
   if(!record(raw)||!validMisskeyId(raw.id)||!record(raw.user)||!validMisskeyId(raw.user.id))return reject('invalid');
   const user=raw.user,userId=raw.user.id;
@@ -143,7 +143,7 @@ export function moderateMisskeyNote(raw:unknown,settings:MisskeySettings,now:num
   if(typeof raw.createdAt!=='string'||raw.createdAt.length>40)return reject('invalid');
   const createdAtMs=Date.parse(raw.createdAt);
   if(!Number.isFinite(createdAtMs)||createdAtMs<0||createdAtMs>now+60_000)return reject('invalid');
-  if(createdAtMs<now-MISSKEY_MAX_AGE_MS)return reject('too-old');
+  if(!history&&createdAtMs<now-MISSKEY_MAX_AGE_MS)return reject('too-old');
   if(raw.text==null||raw.text==='')return reject('empty');
   if(typeof raw.text!=='string'||raw.text.length>MISSKEY_MAX_INPUT_UNITS||
     typeof user.username!=='string'||!/^[A-Za-z0-9_]{1,128}$/.test(user.username)||

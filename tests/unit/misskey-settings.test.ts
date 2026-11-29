@@ -4,7 +4,7 @@ import {DEFAULT_MISSKEY_SETTINGS,normalizeMisskeyInstance,validateMisskeySetting
 test('Misskey defaults are public, local, disabled and bounded; input normalization retains hashtag case',()=>{
   expect(validateMisskeySettings(DEFAULT_MISSKEY_SETTINGS)).toMatchObject({
     enabled:false,instanceUrl:'https://otomad.site',hashtag:'NicoMiss',localOnly:true,includeHome:false,
-    maxCards:30,maxPerUser:1,lifetimeMs:45_000,maxCharacters:180,
+    maxCards:30,maxPerUser:1,lifetimeMs:0,maxCharacters:180,
   });
   const value=validateMisskeySettings({...DEFAULT_MISSKEY_SETTINGS,instanceUrl:' HTTPS://OTOMAD.SITE/ ',hashtag:' #NicoMiss ',blockedWords:['禁止','禁止'],blockedUsers:['user-1','user-1']});
   expect(value.instanceUrl).toBe('https://otomad.site');expect(value.hashtag).toBe('NicoMiss');

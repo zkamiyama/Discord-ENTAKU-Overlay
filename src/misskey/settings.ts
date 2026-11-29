@@ -2,7 +2,7 @@ import type {MisskeySettings} from '../contracts/misskey.ts';
 
 export const DEFAULT_MISSKEY_SETTINGS:Readonly<MisskeySettings> = Object.freeze({
   enabled:false, instanceUrl:'https://otomad.site', hashtag:'NicoMiss', localOnly:true,
-  includeHome:false, maxCards:30, maxPerUser:1, lifetimeMs:45_000, maxCharacters:180,
+  includeHome:false, maxCards:30, maxPerUser:1, lifetimeMs:0, maxCharacters:180,
   blockedWords:[], blockedUsers:[],
 });
 

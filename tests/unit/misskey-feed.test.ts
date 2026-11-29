@@ -23,7 +23,7 @@ test('first accepted note is immediate; subsequent cards enter at most twice per
 });
 
 test('visible and queued notes share the user cap and a clear cannot evade the cooldown',()=>{
-  const f=fixture({maxPerUser:2});
+  const f=fixture({maxPerUser:2,lifetimeMs:45000});
   f.feed.ingest(f.note('1','same'));f.feed.ingest(f.note('2','same'));expect(f.feed.snapshot().rejected['rate-limit']).toBe(1);
   f.advance(10_000);expect(f.feed.ingest(f.note('3','same'))).toBe(true);
   f.advance(10_000);expect(f.feed.ingest(f.note('4','same'))).toBe(false);expect(f.feed.snapshot().rejected['user-limit']).toBe(1);
@@ -269,4 +269,28 @@ test('changing lifetime or moderation keeps the existing clear-on-settings-chang
   f.feed.configure({...f.settings,blockedWords:['場面']});
   expect(f.feed.snapshot().cards).toEqual([]);
   expect(f.feed.ingest(f.note('4'))).toBe(false);
+});
+test('initial history fills thirty slots immediately with newest eligible notes and keeps simultaneous live arrivals',()=>{
+ const f=fixture({lifetimeMs:0}),generation=f.feed.historyGeneration;
+ const history=Array.from({length:40},(_,i)=>({...f.note(String(i)),createdAt:new Date(f.now-86400000+(40-i)*1000).toISOString()}));
+ expect(f.feed.ingest(f.note('live'))).toBe(true);
+ expect(f.feed.seedLatest(history,generation)).toBe('full');
+ const state=f.feed.snapshot();
+ expect(state.cards.map(c=>c.id)).toEqual([...Array.from({length:29},(_,i)=>String(28-i)),'live']);
+ expect(state.cards.every(c=>c.expiresAt===null)).toBe(true);
+ expect(new Set(state.cards.map(c=>c.slot)).size).toBe(30);
+ expect(state.queued).toBe(0);
+ f.advance(500);f.feed.ingest(f.note('new'));
+ expect(f.feed.snapshot().cards.map(c=>c.id)).toEqual([...Array.from({length:28},(_,i)=>String(27-i)),'live','new']);
+});
+test('initial history applies author, visibility, block and tombstone rules and cannot return after clear or pause',()=>{
+ const f=fixture({lifetimeMs:0,maxCards:3,blockedUsers:['blocked']});
+ const old=(id:string,userId?:string)=>({...f.note(id,userId),createdAt:new Date(f.now-86400000).toISOString()});
+ const generation=f.feed.historyGeneration;f.feed.remove('deleted');
+ expect(f.feed.seedLatest([old('deleted'),old('blocked','blocked'),{...old('home'),visibility:'home'},old('newest','same'),old('older','same'),old('another')],generation)).toBe('more');
+ expect(f.feed.snapshot().cards.map(c=>c.id)).toEqual(['another','newest']);
+ f.feed.clear();expect(f.feed.seedLatest([old('late')],generation)).toBe('cancelled');
+ const next=f.feed.historyGeneration;f.feed.clear();expect(f.feed.seedLatest([old('late2')],next)).toBe('cancelled');
+ const paused=f.feed.historyGeneration;f.feed.setPaused(true);f.feed.setPaused(false);
+ expect(f.feed.seedLatest([old('late3')],paused)).toBe('cancelled');expect(f.feed.snapshot().cards).toEqual([]);
 });
