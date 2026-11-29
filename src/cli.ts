@@ -63,7 +63,7 @@ export async function main(embeddedAssets?: WebAssets, compiled=false, args=proc
     {sessions,generation:settingsStore.generation},()=>console.error('SESSION_WRITE_FAILED: reserved seats could not be saved; the latest state remains queued for retry.'));
   const persist=():void=>{
     if(options.safeMode||options.mode==='replay')return;
-    sessionWriter.offer(engine.sessions(),settingsStore.generation);
+    sessionWriter.offerLazy(engine.sessionCheckpoints(),channelId=>engine.session(channelId),settingsStore.generation);
   };
   let provider:IpcVoiceProvider|null=null,retrying=false,stopping=false;
   const retry=()=>{

@@ -1,6 +1,7 @@
 import type {SeatSession} from '../contracts/domain.ts';
 
-const signature=(session:SeatSession)=>`${session.sessionId}:${session.revision}`;
+type SessionVersion=Pick<SeatSession,'channelId'|'sessionId'|'revision'>;
+const signature=(session:SessionVersion)=>`${session.sessionId}:${session.revision}`;
 interface PendingSession {session:SeatSession;generation:number;signature:string}
 interface SessionCheckpoint {sessions:readonly SeatSession[];generation:number}
 
@@ -23,17 +24,30 @@ export class SessionWriter {
  }
  get pendingCount():number{return this.pending.size;}
  offer(sessions:readonly SeatSession[],generation:number):void {
+  this.offerVersions(sessions,session=>session,generation);
+ }
+ /** Inspect only scalar versions on frequent voice events. A complete history
+  * snapshot is materialized only for a newly dirty session. */
+ offerLazy(checkpoints:readonly SessionVersion[],snapshot:(channelId:string)=>SeatSession|undefined,generation:number):void{
+  this.offerVersions(checkpoints,checkpoint=>snapshot(checkpoint.channelId),generation);
+ }
+ private offerVersions<T extends SessionVersion>(checkpoints:readonly T[],snapshot:(checkpoint:T)=>SeatSession|undefined,generation:number):void {
   if(generation<this.generation)return;
   this.generation=generation;
-  for(const session of sessions){
-   const key=signature(session),channel=session.channelId;
+  for(const checkpoint of checkpoints){
+   const key=signature(checkpoint),channel=checkpoint.channelId;
    if(this.durable.get(channel)===key&&this.current?.session.channelId!==channel){
     this.pending.delete(channel);continue;
    }
    const previous=this.pending.get(channel);
    // Unchanged durable sessions need no write when settings change. A dirty
    // snapshot still needs the latest fence, even when its content is identical.
-   if(previous?.signature===key&&previous.generation===generation)continue;
+   if(previous?.signature===key){
+    if(previous.generation!==generation)this.pending.set(channel,{...previous,generation});
+    continue;
+   }
+   const session=snapshot(checkpoint);
+   if(!session||session.channelId!==channel||signature(session)!==key)throw new Error('SESSION_CHECKPOINT_CHANGED');
    this.pending.set(channel,{session:structuredClone(session),generation,signature:key});
   }
   if(this.pending.size)void this.start();

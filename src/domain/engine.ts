@@ -10,9 +10,10 @@ import { protectStudioCamera } from '../studio/camera-safety.ts';
 import { DEFAULT_STUDIO_SCENE, validateStudioScene, type StudioScene } from '../studio/manifest.ts';
 import { validateProfile, type AvatarProfile } from '../assets/avatar-profile.ts';
 import type { AppSnapshot, CameraPlan, Channel, ConnectionStatus, Decision, DirectorMode, Participant, ProviderEvent, SeatSession, SeatTransform, Shot } from '../contracts/domain.ts';
+import {MAX_KNOWN_SEAT_MEMBERS,MAX_SEAT_MEMBER_NAME,SEAT_MEMBER_PAGE_SIZE,type SeatMemberPage} from '../contracts/seat-members.ts';
 import { APP,TABLE } from './defaults.ts';
 import { makeLayout, makeSessionLayout } from '../geometry/capsule.ts';
-import { newSession, SeatAllocator } from './seat-allocator.ts';
+import { compareIds, newSession, SeatAllocator } from './seat-allocator.ts';
 import { ShotDirector } from './shot-director.ts';
 import { moderatorRearLimit, pairPose, planCamera, widePose, wideFaces, fitsCameraFrame, avatarFramePoints, type AvatarExtent } from './camera-planner.ts';
 
@@ -80,6 +81,18 @@ export class AppEngine {
     if(this.pendingManual&&this.director.mode==='MANUAL'&&this.director.autoResumeAtMs===null)this.director.setMode('AUTO');
     this.pendingManual=null;
   }
+  private rememberParticipants(participants:readonly Participant[],returned=false):void {
+    if(this.channel?.kind!=='guild-voice')return;
+    const name=(value:unknown,fallback:string):string=>{
+      const text=typeof value==='string'&&value.length?value:fallback;
+      return text.slice(0,MAX_SEAT_MEMBER_NAME).replace(/[\uD800-\uDBFF]$/,'')||fallback.slice(0,MAX_SEAT_MEMBER_NAME);
+    };
+    const members=participants.filter(person=>person.channelId===this.channel?.channelId&&typeof person.userId==='string'&&/^\d{1,20}$/.test(person.userId)).map(person=>{
+      const username=name(person.username,`user-${person.userId.slice(-4)}`);
+      return {userId:person.userId,username,displayName:name(person.displayName,username)};
+    });
+    this.allocator.remember(members,returned);
+  }
   apply(event: ProviderEvent, processingMs = event.receivedAtMs): boolean {
     if (event.sourceGeneration < this.generation) return false;
     this.advance(processingMs);
@@ -107,22 +120,27 @@ export class AppEngine {
               this.allocators.set(nextId, allocator);
             }
             this.allocator = allocator;
-            this.layout = makeSessionLayout(allocator.snapshot());
+            this.layout = makeSessionLayout(allocator.snapshot(false));
             this.layoutMotion = undefined;
             this.layoutHoldUntil = -Infinity;
             this.forceWide('CHANNEL_CHANGED');
           }
         }
         this.channel = event.channel;
+        const returned=event.participants.some(person=>this.membership.participants.get(person.userId)?.presence!=='present');
         this.membership.replace(event.participants,this.now);
         this.allocate();
+        this.rememberParticipants(event.participants,returned);
         break;
       }
-      case 'participant-upsert':
+      case 'participant-upsert': {
         if (event.participant.channelId !== this.channel?.channelId) return false;
+        const returned=this.membership.participants.get(event.participant.userId)?.presence!=='present';
         this.membership.upsert(event.participant,this.now);
+        this.rememberParticipants([event.participant],returned);
         this.membershipDue ??= this.now + 500;
         break;
+      }
       case 'participant-left':
         this.membership.leave(event.userId,this.now);
         this.membershipDue ??= this.now + 500;
@@ -147,14 +165,23 @@ export class AppEngine {
       this.layoutHoldUntil=this.now+TABLE.growthDurationMs+500;this.layoutHoldReason='LAYOUT_GROWTH';
       this.forceWide('LAYOUT_GROWTH');
     }
-    this.membership.pruneAbsent(new Set(this.allocator.snapshot().reservations.map(r=>r.userId)));
+    const reservations=this.allocator.snapshot(false).reservations;
+    // A burst can exceed the bounded history before the layout debounce assigns
+    // seats. Recover identities from actual members once those seats are known;
+    // the allocator now protects them from eviction. Ordinary ticks skip this path.
+    const seated=reservations.flatMap(reservation=>{
+      const person=this.membership.participants.get(reservation.userId);
+      return person?.presence==='present'?[person]:[];
+    });
+    if(seated.length)this.rememberParticipants(seated);
+    this.membership.pruneAbsent(new Set(reservations.map(reservation=>reservation.userId)));
     this.membershipDue=null;
   }
   private byUser(): Map<string, SeatTransform> {
-    return this.cameraContext.geometry(()=>this.allocator.snapshot(),this.layout,this.membership.participants,this.profiles).seats;
+    return this.cameraContext.geometry(()=>this.allocator.snapshot(false),this.layout,this.membership.participants,this.profiles).seats;
   }
   private avatarExtents(): Map<string,AvatarExtent> {
-    return this.cameraContext.geometry(()=>this.allocator.snapshot(),this.layout,this.membership.participants,this.profiles).extents;
+    return this.cameraContext.geometry(()=>this.allocator.snapshot(false),this.layout,this.membership.participants,this.profiles).extents;
   }
   /** Roll back synchronous settings failures, including camera/layout planning.
    * The optional commit runs last and must be synchronous. Never span an await:
@@ -231,6 +258,7 @@ export class AppEngine {
     if(expectedRevision!==this.revision)throw new Error('REVISION_CONFLICT');
     const p=validatePreset(input);this.cameraContext.invalidate();
     const next=new SeatAllocator(seatingSession(p.seating,this.channel?.channelId??'0',crypto.randomUUID()));
+    if(this.channel?.channelId===this.allocator.snapshot(false).channelId)next.remember(this.allocator.knownMembers());
     next.updatePresent(this.presentIds(),this.options.utcNow?.()??new Date().toISOString());
     // Validate the entire replacement before touching the active state.
     makeSessionLayout(next.snapshot());this.advance(now);
@@ -255,7 +283,7 @@ export class AppEngine {
     this.membership.expire(this.now);
     if (this.membershipDue !== null && this.now >= this.membershipDue) this.allocate();
     const byUser = this.byUser();
-    const present = this.allocator.snapshot().reservations.filter(r => this.membership.participants.get(r.userId)?.presence === 'present').sort((a, b) => a.slotIndex - b.slotIndex).map(r => r.userId);
+    const present = this.allocator.snapshot(false).reservations.filter(r => this.membership.participants.get(r.userId)?.presence === 'present').sort((a, b) => a.slotIndex - b.slotIndex).map(r => r.userId);
     if(this.pendingManual&&this.connection==='ready'&&this.now>=this.layoutHoldUntil){
       const shot=this.pendingManual;this.cancelPendingManual();
       if(shot.userIds.every(id=>present.includes(id))){
@@ -306,13 +334,15 @@ export class AppEngine {
       if(!this.channel)throw new Error('NO_CHANNEL');
       this.allocator.setModerators(command.userIds);this.allocate();
     } else if (command.type === 'release') {
-      if (this.connection !== 'ready' || this.channel?.channelId !== this.allocator.snapshot().channelId || this.membership.participants.get(command.userId)?.presence === 'stale') throw new Error('MEMBERSHIP_UNCONFIRMED');
+      if (this.connection !== 'ready' || this.channel?.channelId !== this.allocator.snapshot(false).channelId || this.membership.participants.get(command.userId)?.presence === 'stale') throw new Error('MEMBERSHIP_UNCONFIRMED');
       this.allocator.release(command.userId, this.presentIds()); this.allocate();
     }
     else {
       if (!this.channel) throw new Error('NO_CHANNEL');
-      const previousHosts=(this.allocator.snapshot().moderatorIds??[]).filter(id=>this.presentIds().includes(id));
+      const previousHosts=(this.allocator.snapshot(false).moderatorIds??[]).filter(id=>this.presentIds().includes(id));
+      const knownMembers=this.allocator.knownMembers();
       this.allocator = new SeatAllocator(newSession(this.channel.channelId, this.options.sessionId?.() ?? crypto.randomUUID()));
+      this.allocator.remember(knownMembers);
       this.allocators.set(this.channel.channelId, this.allocator);
       this.allocator.updatePresent(this.presentIds(),this.options.utcNow?.()??new Date().toISOString());
       if(previousHosts.length)this.allocator.setModerators(previousHosts);
@@ -330,6 +360,43 @@ export class AppEngine {
     this.observers=observers;
   }
   sessions(): SeatSession[] { return [...this.allocators.values()].map(a => a.snapshot()); }
+  sessionCheckpoints():Array<Pick<SeatSession,'channelId'|'sessionId'|'revision'>>{
+    return [...this.allocators.values()].map(allocator=>allocator.checkpoint());
+  }
+  session(channelId:string):SeatSession|undefined{return this.allocators.get(channelId)?.snapshot();}
+  currentSession():SeatSession|undefined{
+    return this.channel&&this.allocator.checkpoint().channelId===this.channel.channelId?this.allocator.snapshot():undefined;
+  }
+  seatMembers(query:string,after?:string):SeatMemberPage {
+    if(this.source==='replay')throw new Error('REPLAY_READ_ONLY');
+    if(!this.channel)throw new Error('NO_CHANNEL');
+    const session=this.allocator.snapshot(false);
+    if(this.connection!=='ready'||this.channel.kind!=='guild-voice'||this.channel.channelId!==session.channelId)throw new Error('MEMBERSHIP_UNCONFIRMED');
+    if(typeof query!=='string'||query.length>100||(after!==undefined&&(typeof after!=='string'||!/^\d{1,20}$/.test(after))))throw new Error('INVALID_MEMBER_QUERY');
+    const match=query.normalize('NFKC').trim().toLowerCase(),history=this.allocator.knownMembers();
+    const matching=history.filter(member=>(!after||compareIds(member.userId,after)>0)&&
+      (!match||[member.username,member.displayName,member.userId].some(text=>text.normalize('NFKC').toLowerCase().includes(match))))
+      .sort((a,b)=>compareIds(a.userId,b.userId));
+    const members=matching.slice(0,SEAT_MEMBER_PAGE_SIZE);
+    return {channelId:this.channel.channelId,sessionId:session.sessionId,source:this.source==='demo'?'demo':'history',members,
+      nextAfter:matching.length>members.length?members.at(-1)!.userId:null,limited:history.length===MAX_KNOWN_SEAT_MEMBERS};
+  }
+  /** The caller persists the complete active session in the same synchronous transaction. */
+  reserveMembers(channelId:string,sessionId:string,userIds:readonly string[],expectedRevision:number,now:number,commit?:()=>void):void {
+    if(this.source==='replay')throw new Error('REPLAY_READ_ONLY');
+    if(expectedRevision!==this.revision)throw new Error('REVISION_CONFLICT');
+    const session=this.allocator.snapshot(false);
+    if(channelId!==this.channel?.channelId||channelId!==session.channelId||sessionId!==session.sessionId)throw new Error('SEAT_CONTEXT_CHANGED');
+    if(this.connection!=='ready'||this.channel.kind!=='guild-voice')throw new Error('MEMBERSHIP_UNCONFIRMED');
+    this.settingsTransaction(()=>{
+      this.advance(now);
+      // Process the current membership before filling seats from history, even
+      // while a real arrival is still inside the layout debounce window.
+      this.allocate();
+      this.allocator.reserve(userIds,this.options.utcNow?.()??new Date().toISOString());
+      this.allocate();this.revision++;this.seq++;this.tick(this.now);
+    },commit);
+  }
   journalState(now=this.now):Pick<AppSnapshot,'camera'|'mode'|'connection'|'serverNowMs'>{
     return {camera:structuredClone(this.camera),mode:this.director.mode,connection:this.connection,serverNowMs:Math.max(this.now,now)};
   }
@@ -340,7 +407,7 @@ export class AppEngine {
       speech:this.presentIds().map(userId=>{const s=this.membership.tracker.stats(userId,this.now);return {userId,activeMs:s.activeMs,ratio:s.ratio,qualified:s.qualified,speechWindowMs:s.windowMs,speechMs10s:this.membership.tracker.intervals(userId,this.now,10000).reduce((n,i)=>n+i.end-i.start,0)};}),
       studio:this.studio, avatarProfiles:[...this.profiles.values()],
       connection: this.connection, errorCode: this.error, channel: this.channel, participants: [...this.membership.participants.values()],
-      session: this.allocator.snapshot(), straightLength: this.layout.straightLength, deskOffsetZ:this.layout.offsetZ??0, seats: this.layout.seats, layoutMotion: this.layoutMotion,
+      session: this.allocator.snapshot(false), straightLength: this.layout.straightLength, deskOffsetZ:this.layout.offsetZ??0, seats: this.layout.seats, layoutMotion: this.layoutMotion,
       autoResumeAtMs:this.director.autoResumeAtMs, mode: this.director.mode, decision: withDecisionPhase(this.decision), camera: this.camera, source: this.options.source,
     });
   }

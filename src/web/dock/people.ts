@@ -20,7 +20,7 @@ export function dockPeople(state: AppSnapshot): DockPerson[] {
     const participant = participants.get(userId), reservation = reservations.get(userId);
     const presence = participant?.presence ?? (membershipKnown ? 'absent' : 'unverified');
     return {
-      userId, name: participant?.displayName ?? `ID ${userId}（名前未取得）`,
+      userId, name: participant?.displayName ?? reservation?.member?.displayName ?? `ID ${userId}（名前未取得）`,
       ...(reservation ? { slotIndex: reservation.slotIndex } : {}),
       ...(participant ? { participant } : {}), presence,
       speaking: participant?.speaking ?? 'unknown',

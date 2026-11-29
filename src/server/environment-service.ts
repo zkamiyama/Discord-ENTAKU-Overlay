@@ -86,12 +86,13 @@ export class EnvironmentService {
     if(snapshot.channel===null&&snapshot.session.channelId==='0'&&settings.preferences)preset.seating=structuredClone(settings.preferences.seating);
     const previous=new Map(settings.environment?.identities.map(person=>[person.userId,person]));
     const current=new Map(snapshot.participants.map(person=>[person.userId,person]));
+    const reserved=new Map(snapshot.channel?.channelId===snapshot.session.channelId?snapshot.session.reservations.filter(r=>r.member).map(r=>[r.userId,r.member!]):[]);
     const referenced=new Set([...preset.seating.assignments.map(a=>a.userId),...preset.avatarProfiles.map(a=>a.userId),...current.keys()]);
     for(const object of preset.studio.objects)if(object.kind==='model'&&object.speakerUserId)referenced.add(object.speakerUserId);
     const identities:EnvironmentPerson[]=[];
     const urls=new Map<string,string>();
     for(const userId of referenced){
-      const person=current.get(userId),saved=previous.get(userId),identity=person??saved;
+      const person=current.get(userId),saved=previous.get(userId),identity=person??reserved.get(userId)??saved;
       if(!identity)continue;
       // A participant without an avatarUrl now has a default Discord portrait.
       // Do not resurrect an older saved icon after an avatar was deleted.
@@ -152,10 +153,10 @@ export class EnvironmentService {
     const before=this.saved(),preset=validatePreset(content.manifest.preset);
     preset.studio.revision=before.studio.revision+1;
     this.engine.applyPreset(preset,request.expectedRevision,this.now(),()=>{
-      const state=this.engine.snapshot(),source=this.engine.source;
+      const source=this.engine.source,session=this.engine.currentSession();
       this.settings.commit({...before,studio:preset.studio,avatarProfiles:preset.avatarProfiles,preferences:presetPreferences(preset),
         misskey:content.manifest.misskey,environment:content.manifest.people,noteIntroduction:content.manifest.noteIntroduction??before.noteIntroduction},
-      state.channel&&source!=='replay'?{source,session:state.session}:undefined);
+      session&&source!=='replay'?{source,session}:undefined);
     });
     this.inspected.delete(request.sha256);
     return {summary,theme:preset.theme,generation:this.settings.generation,previewAvailable:true};

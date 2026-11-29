@@ -3,6 +3,8 @@ import {ProviderRecording} from '../../src/diagnostics/recording.ts';
 import {AppEngine} from '../../src/domain/engine.ts';
 import {demoEvents} from '../../src/replay/demo.ts';
 import {parseReplay,ReplayPlayer} from '../../src/replay/player.ts';
+import {newSession,SeatAllocator} from '../../src/domain/seat-allocator.ts';
+import {demoParticipant} from '../../src/replay/demo.ts';
 test('provider recordings redact identities and replay without authentication or network data',async()=>{
  const engine=new AppEngine({source:'demo',serverEpoch:'private-epoch'});for(const e of demoEvents())engine.apply(e);
  const hostIds=engine.snapshot().participants.slice(0,2).map(p=>p.userId);
@@ -20,4 +22,31 @@ test('provider recordings redact identities and replay without authentication or
  const epoch=replayEngine.snapshot().serverEpoch;await player.seekTo(1000);expect(player.elapsedMs).toBe(1000);expect(replayEngine.snapshot().serverEpoch).not.toBe(epoch);
  await player.seekTo(replay.durationMs);expect(replayEngine.snapshot().session.reservations).toEqual(end);
  expect(()=>engine.rewindReplay([])).toThrow('REPLAY_ONLY');
+});
+test('recording projects only replay geometry, omitting absent reservation names and complete local history',()=>{
+ const channelId='912345678901234567',absentId='812345678901234567',historicalId='712345678901234567',presentId='612345678901234567';
+ const seat=new SeatAllocator(newSession(channelId,'PRIVATE_SESSION'));
+ seat.remember([{userId:absentId,username:'PRIVATE_ABSENT_USER',displayName:'PRIVATE_ABSENT_NAME'},
+  {userId:historicalId,username:'PRIVATE_HISTORY_USER',displayName:'PRIVATE_HISTORY_NAME'}]);
+ seat.reserve([absentId],'2026-11-29T00:00:00.000Z');
+ const engine=new AppEngine({source:'ipc',serverEpoch:'PRIVATE_EPOCH',sessions:[seat.snapshot()]});
+ const person={...demoParticipant(presentId),channelId,username:'PRIVATE_PRESENT_USER',displayName:'PRIVATE_PRESENT_NAME'};
+ engine.apply({type:'snapshot',channel:{channelId,name:'PRIVATE_CHANNEL',kind:'guild-voice'},participants:[person],sourceGeneration:1,receivedAtMs:0});
+ engine.apply({type:'connection',status:'ready',sourceGeneration:1,receivedAtMs:0});
+ const state=engine.snapshot();
+ // Exercise even a caller accidentally supplying the complete persisted session.
+ state.session=engine.sessions()[0]!;
+ Object.assign(state.session,{futurePrivateField:'PRIVATE_FUTURE_SESSION'});
+ Object.assign(state.session.reservations[0]!,{seatId:'PRIVATE_SEAT_ID',futurePrivateField:'PRIVATE_FUTURE_RESERVATION'});
+ const recording=new ProviderRecording();recording.start(state);recording.stop(100);
+ const text=recording.export(100),replay=parseReplay(text);
+ for(const secret of [channelId,absentId,historicalId,presentId,'PRIVATE_','knownMembers','"member":'])expect(text).not.toContain(secret);
+ expect(replay.session?.knownMembers).toBeUndefined();
+ expect(replay.session?.reservations).toHaveLength(2);
+ expect(replay.session?.reservations.every(reservation=>reservation.member===undefined&&reservation.seatId===`seat-${reservation.slotIndex}`)).toBe(true);
+ const first=replay.events[0]!.event;
+ expect(first.type).toBe('snapshot');
+ if(first.type!=='snapshot')throw new Error('SNAPSHOT_EXPECTED');
+ expect(first.participants).toHaveLength(1);
+ expect(replay.session?.reservations.some(reservation=>reservation.userId===first.participants[0]!.userId)).toBe(true);
 });

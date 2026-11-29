@@ -10,6 +10,7 @@ export type Command =
   | {type:'release';userId:string;confirm:true}
   | {type:'new-session';confirm:true}
   | {type:'seat-move';userId:string;slotIndex:number}
+  | {type:'seat-reserve';channelId:string;sessionId:string;userIds:string[]}
   | {type:'moderators';userIds:string[]}
   | {type:'studio-set';scene:unknown}
   | {type:'avatar-set';profile:unknown}
@@ -33,6 +34,7 @@ export function parseCommand(value:unknown):CommandEnvelope {
     case 'release':valid=id(c.userId)&&c.confirm===true;break;
     case 'new-session':valid=c.confirm===true;break;
     case 'seat-move':valid=id(c.userId)&&Number.isInteger(c.slotIndex);break;
+    case 'seat-reserve':valid=id(c.channelId)&&typeof c.sessionId==='string'&&c.sessionId.length>0&&c.sessionId.length<=128&&Array.isArray(c.userIds)&&c.userIds.length>0&&c.userIds.length<=32&&c.userIds.every(id)&&new Set(c.userIds).size===c.userIds.length;break;
     case 'moderators':valid=Array.isArray(c.userIds)&&c.userIds.every(id);break;
     case 'studio-set':valid='scene' in c;break;
     case 'avatar-set':valid='profile' in c;break;

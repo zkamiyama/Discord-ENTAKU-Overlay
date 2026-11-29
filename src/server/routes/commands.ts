@@ -51,6 +51,7 @@ export function commandRoute(context:RouteContext):HttpRoute {
           } else if(c.type==='avatar-reset'){
             await settings.resetAvatar(c.userId,c.expectedRevision);
           } else if(c.type==='mode')engine.control({type:'mode',mode:c.mode},c.expectedRevision,current);
+          else if(c.type==='seat-reserve')settings.reserveMembers(c.channelId,c.sessionId,c.userIds,c.expectedRevision);
           else if(c.type==='seat-move')engine.control({type:'seat-move',userId:c.userId,slotIndex:c.slotIndex},c.expectedRevision,current);
           else if(c.type==='moderators')engine.control({type:'moderators',userIds:c.userIds},c.expectedRevision,current);
           else if(c.type==='wide')engine.control({type:'shot',shot:{kind:'WIDE',userIds:[]}},c.expectedRevision,current);
@@ -67,7 +68,8 @@ export function commandRoute(context:RouteContext):HttpRoute {
             const id = String(demoId);
             applyDemo({ type: 'participant-upsert', participant: demoParticipant(id), sourceGeneration: 1, receivedAtMs: current });
           } else if (engine.source === 'demo' && (c.type==='demo-speaking'||c.type==='demo-presence')) {
-            const person = engine.participant(c.userId);
+            const reserved=engine.snapshot().session.reservations.find(r=>r.userId===c.userId);
+            const person = engine.participant(c.userId)??(c.type==='demo-presence'&&c.present&&reserved?.member?{...demoParticipant(c.userId,reserved.member.displayName),username:reserved.member.username,channelId:engine.snapshot().session.channelId}:undefined);
             if (!person) throw new Error('TARGET_NOT_PRESENT');
             if(c.type==='demo-speaking')applyDemo({ type: 'speaking', userId: person.userId, state: c.active ? 'active' : 'inactive', sourceGeneration: 1, receivedAtMs: current });
             else applyDemo(c.present
@@ -79,7 +81,7 @@ export function commandRoute(context:RouteContext):HttpRoute {
           if (replies.size >= 256) replies.delete(replies.keys().next().value!);
           replies.set(c.requestId, { digest, result }); return json(result);
         } catch (error) {
-          const code = error instanceof Error && (/^(STUDIO|PRESET|SETTINGS|GAUSSIAN)_[A-Z0-9_]+$/.test(error.message) || assetErrors.has(error.message) || ['REVISION_CONFLICT','INVALID_COMMAND','TARGET_NOT_PRESENT','CANNOT_RELEASE_PRESENT_USER','RESERVATION_NOT_FOUND','INVALID_SEAT_TARGET','NO_CHANNEL','MEMBERSHIP_UNCONFIRMED','INVALID_MODERATORS','CANNOT_RECORD_REPLAY','RECORDING_ALREADY_ACTIVE','INVALID_REPLAY_TIME','INVALID_REPLAY_RATE'].includes(error.message)) ? error.message : 'COMMAND_REJECTED';
+          const code = error instanceof Error && (/^(STUDIO|PRESET|SETTINGS|GAUSSIAN)_[A-Z0-9_]+$/.test(error.message) || assetErrors.has(error.message) || ['REVISION_CONFLICT','INVALID_COMMAND','TARGET_NOT_PRESENT','CANNOT_RELEASE_PRESENT_USER','RESERVATION_NOT_FOUND','RESERVATION_EXISTS','RESERVATION_MEMBER_UNKNOWN','SEAT_CAPACITY_REACHED','SEAT_CONTEXT_CHANGED','INVALID_RESERVATION_SELECTION','REPLAY_READ_ONLY','INVALID_SEAT_TARGET','NO_CHANNEL','MEMBERSHIP_UNCONFIRMED','INVALID_MODERATORS','CANNOT_RECORD_REPLAY','RECORDING_ALREADY_ACTIVE','INVALID_REPLAY_TIME','INVALID_REPLAY_RATE'].includes(error.message)) ? error.message : 'COMMAND_REJECTED';
           const status=/_CONFLICT$|_CONTEXT_CHANGED$/.test(code)?409:/_WRITE_FAILED$/.test(code)?500:422;
           return json({ error: code }, status);
         }

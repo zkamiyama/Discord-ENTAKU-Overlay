@@ -3,6 +3,7 @@ import {DEFAULT_DIRECTION} from '../../studio/direction.ts';
 import {VcChatPanel} from './vc-chat-panel.ts';
 import {MisskeyPanel} from './misskey-panel.ts';
 import {NoteIntroductionPanel} from './note-introduction-panel.ts';
+import {SeatReservationPanel} from './seat-reservation-panel.ts';
 import {seatLabel} from '../../geometry/seat-label.ts';
 import {PresetPanel} from './preset-panel.ts';
 import {EnvironmentPackagePanel} from './environment-package-panel.ts';
@@ -22,6 +23,7 @@ decorateShell();installTheme();
 const client=new StudioClient(),editor=new AvatarEditor(client);new VcChatPanel(client);
 const misskeyPanel=new MisskeyPanel(client);
 const noteIntroductionPanel=new NoteIntroductionPanel(client);
+const seatReservationPanel=new SeatReservationPanel(client);
 const studioPanel=new StudioPanel(client),presetPanel=new PresetPanel(client);new DiagnosticsPanel(client);const exposurePanel=new ExposurePanel(client),qualityPanel=new QualityPanel(client),postPanel=new PostPanel(client),directionPanel=new DirectionPanel(client);
 const environmentPanel=new EnvironmentPackagePanel(client,()=>{presetPanel.resetActive();misskeyPanel.reloadSettings();noteIntroductionPanel.reloadSettings();});
 installNumericControls();
@@ -37,7 +39,7 @@ get('retry').onclick=()=>{if(confirm('Discordの認可画面が表示される�
 get('new-session').onclick=()=>{if(confirm('退出者の席予約を消し、現在の参加者で配置し直しますか？'))void command({type:'new-session',confirm:true});};
 get('add').onclick=()=>void command({type:'demo-add'});
 get('copy').onclick=()=>{const value=get<HTMLInputElement>('overlay-url').value;void navigator.clipboard.writeText(value).catch(()=>{get<HTMLInputElement>('overlay-url').closest('details')?.setAttribute('open','');get<HTMLInputElement>('overlay-url').select();errors.textContent='URL欄を選択しました。コピーしてください。';});};
-client.onConnection=status=>{get('transport').textContent=status;environmentPanel.connectionChanged();noteIntroductionPanel.connectionChanged();};
+client.onConnection=status=>{get('transport').textContent=status;environmentPanel.connectionChanged();noteIntroductionPanel.connectionChanged();seatReservationPanel.connectionChanged();};
 interface Row {element:HTMLElement;seat:HTMLElement;name:HTMLElement;status:HTMLElement;duration:HTMLElement;focus:HTMLButtonElement;speak:HTMLButtonElement;more:HTMLButtonElement;user:DockPerson}
 const rows=new Map<string,Row>(),menu=document.createElement('div');menu.className='context-menu';menu.setAttribute('role','menu');menu.hidden=true;document.body.append(menu);
 let menuTrigger:HTMLButtonElement|null=null;
@@ -64,7 +66,7 @@ function openMenu(row:Row,seats=false):void{
  add('crown','司会に指定',()=>void command({type:'moderators',userIds:[user.userId]}),user.slotIndex===undefined);
  add('users','共同司会に追加',()=>void command({type:'moderators',userIds:[...hosts,user.userId]}),user.slotIndex===undefined||hosts.includes(user.userId)||hosts.length>=2);
  if(hosts.includes(user.userId)&&hosts.length===2)add('users','司会指定を解除',()=>void command({type:'moderators',userIds:hosts.filter(id=>id!==user.userId)}));
- if(state.source==='demo'&&user.participant)add(user.presence==='present'?'sign-out':'sign-in',user.presence==='present'?'退出':'復帰',()=>void command({type:'demo-presence',userId:user.userId,present:user.presence!=='present'}));
+ if(state.source==='demo'&&(user.participant||state.session.reservations.some(r=>r.userId===user.userId&&r.member)))add(user.presence==='present'?'sign-out':'sign-in',user.presence==='present'?'退出':'復帰',()=>void command({type:'demo-presence',userId:user.userId,present:user.presence!=='present'}));
  if(user.slotIndex!==undefined&&user.presence!=='present')add('trash','予約を解放',()=>{if(confirm(`${user.name}の席予約を解放しますか？`))void command({type:'release',userId:user.userId,confirm:true});},!user.canRelease);
  const move=add('users','席移動 ›',()=>openMenu(row,true),user.slotIndex===undefined);move.setAttribute('aria-haspopup','menu');
  move.onkeydown=e=>{if(e.key==='ArrowRight'){e.preventDefault();openMenu(row,true);}};
@@ -87,6 +89,7 @@ function row(user:DockPerson):Row {
 const compositionNames:Record<string,string>={SPLIT:'左右2分割',WIDE:'全景',SINGLE_OTS:'肩越し',SINGLE_CLEAN:'単独',TWO_SHOT:'2人',MODERATOR_SINGLE:'司会',MODERATOR_TWO:'共同司会'};
 const visibilityNames:Record<string,string>={OVER_SHOULDER:'肩越し',ELEVATED_TO_AVOID_OCCLUSION:'高さを補正',SHIFTED_TO_AVOID_OCCLUSION:'横位置を補正',FALLBACK_TO_CLEAN_SINGLE:'通常構図',NO_CLEAR_COMPOSITION:'見通しを確認',TARGET_UNAVAILABLE:'対象待ち'};
 client.onState=state=>{
+ seatReservationPanel.update(state);
  const peopleById=new Map(state.participants.map(p=>[p.userId,p])),speechById=new Map(state.speech.map(p=>[p.userId,p]));
  exposurePanel.update(state);qualityPanel.update(state);postPanel.update(state);directionPanel.update(state);
  studioPanel.update(state);presetPanel.update(state);
