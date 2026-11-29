@@ -43,10 +43,28 @@ def verify_package(directory, version, sha):
 
 
 def matching_release(repo, tag):
-    pages = api(f'repos/{repo}/releases?per_page=100', '--paginate', '--slurp')
-    matches = [release for page in pages for release in page if release['tag_name'] == tag]
-    require(len(matches) <= 1, 'DUPLICATE_RELEASE')
-    return matches[0] if matches else None
+    # Drafts have a pending tag. Resolve it like gh's FetchRelease does: GraphQL
+    # provides the database ID, then REST returns the complete release object.
+    owner, name = repo.split('/', 1)
+    query = ('query($owner:String!,$name:String!,$tag:String!){'
+             'repository(owner:$owner,name:$name){release(tagName:$tag){databaseId}}}')
+    result = api('graphql', '-f', f'query={query}', '-f', f'owner={owner}', '-f', f'name={name}', '-f', f'tag={tag}')
+    require(not result.get('errors') and isinstance(result.get('data'), dict) and
+            isinstance(result['data'].get('repository'), dict), 'RELEASE_LOOKUP_FAILED')
+    found = result['data']['repository']['release']
+    if found is None:
+        return None
+    release_id = found.get('databaseId')
+    require(type(release_id) is int and release_id > 0, 'RELEASE_LOOKUP_FAILED')
+    release = api(f'repos/{repo}/releases/{release_id}')
+    require(release['tag_name'] == tag, 'RELEASE_TAG_MISMATCH')
+    return release
+
+
+def require_candidate(release, tag, sha):
+    require(isinstance(release, dict) and type(release.get('id')) is int and release['id'] > 0 and
+            release.get('tag_name') == tag and release.get('prerelease') is True and
+            f'<!-- entaku-main-candidate:{sha} -->' in (release.get('body') or ''), 'EXISTING_RELEASE_NOT_CANDIDATE')
 
 
 def ensure_tag(repo, tag, sha):
@@ -80,9 +98,9 @@ def publish():
     tag = f'v{version}-main.{sha}'
     expected = verify_package(Path('dist'), version, sha)
     release = matching_release(repo, tag)
-    ensure_tag(repo, tag, sha)
     if release is not None:
-        require(release['prerelease'] and f'<!-- entaku-main-candidate:{sha} -->' in (release.get('body') or ''), 'EXISTING_RELEASE_NOT_CANDIDATE')
+        require_candidate(release, tag, sha)
+    ensure_tag(repo, tag, sha)
     if release is not None and not release['draft']:
         require({asset['name'] for asset in release['assets']} == expected.keys(), 'UNEXPECTED_RELEASE_ASSETS')
         # A rebuilt ZIP may have different timestamps. Verify the original bytes instead.
@@ -99,19 +117,26 @@ def publish():
                  'Bun / Node.jsの別途インストールは不要です。\n\n'
                  '未署名です。Discord・OBS実機での受け入れ試験、長時間配信、StreamKit互換認証の配布条件は未確認です。'
                  '配信前にデモとプレビューで確認してください。更新前にdata/をバックアップしてください。\n')
-        gh('release', 'create', tag, '--repo', repo, '--verify-tag', '--draft', '--prerelease', '--latest=false', '--title', f'ENTAKU Overlay {version} (main {sha[:12]})', '--notes', notes)
-        release = matching_release(repo, tag)
+        # Keep the ID returned by creation. A newly created draft need not be
+        # visible in the repository's release listing immediately afterwards.
+        release = api(f'repos/{repo}/releases', '-X', 'POST', '-f', f'tag_name={tag}', '-f', f'target_commitish={sha}',
+                      '-F', 'draft=true', '-F', 'prerelease=true', '-f', 'make_latest=false',
+                      '-f', f'name=ENTAKU Overlay {version} (main {sha[:12]})', '-f', f'body={notes}')
+    require_candidate(release, tag, sha)
     require(release is not None and release['draft'] and release['prerelease'], 'CANDIDATE_DRAFT_REQUIRED')
+    release_id = release['id']
     uploaded = verify_assets(release, expected, complete=False)
     missing = [str(item['path']) for name, item in expected.items() if name not in uploaded]
     if missing:
         gh('release', 'upload', tag, '--repo', repo, *missing)
-    release = matching_release(repo, tag)
+    release = api(f'repos/{repo}/releases/{release_id}')
+    require_candidate(release, tag, sha)
     require(release is not None and release['draft'] and release['prerelease'], 'CANDIDATE_DRAFT_REQUIRED')
     verify_assets(release, expected, complete=True)
     ensure_tag(repo, tag, sha)
     gh('release', 'edit', tag, '--repo', repo, '--draft=false', '--prerelease', '--latest=false', '--verify-tag')
-    release = matching_release(repo, tag)
+    release = api(f'repos/{repo}/releases/{release_id}')
+    require_candidate(release, tag, sha)
     require(release is not None and not release['draft'] and release['prerelease'], 'PUBLICATION_NOT_CONFIRMED')
     verify_assets(release, expected, complete=True)
     print(f'Published and verified: {release["html_url"]}')
