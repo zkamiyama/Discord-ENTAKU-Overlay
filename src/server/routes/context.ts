@@ -1,3 +1,4 @@
+import type {MisskeyAvatarCache} from '../misskey-avatar-cache.ts';
 import type {ServerOptions} from '../app.ts';
 import type {SettingsService} from '../settings-service.ts';
 import type {StudioStore} from '../../studio/store.ts';
@@ -18,6 +19,7 @@ export interface RouteContext {
  misskey:MisskeyFeed;misskeyStream:MisskeyStream|null;
  environment:EnvironmentService;
  noteIntroduction:NoteIntroductionFeed;
+ misskeyAvatars:MisskeyAvatarCache;
  serial:(work:()=>Promise<Response>,signal?:AbortSignal)=>Promise<Response>;
 }
 export type HttpRoute=(request:Request,url:URL,port:number)=>Promise<Response|undefined>;

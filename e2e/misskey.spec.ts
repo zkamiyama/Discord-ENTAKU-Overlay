@@ -20,7 +20,7 @@ test('public hashtag cards render in bounded resources, survive split views, and
  await scene.screenshot({path:'.work/misskey-cards-split.png',omitBackground:true});
  await page.locator('#camera-split').uncheck();
  await expect(scene).toHaveAttribute('data-split-count','1',{timeout:20000});
- const state=await (await request.get('/api/diagnostics')).json();expect(JSON.stringify(state)).not.toContain('NicoMiss');
+ const state=await (await request.get('/api/diagnostics')).json();expect(JSON.stringify(state)).not.toContain('音朝生');
  await request.post('http://127.0.0.1:31341/',{data:{action:'edit',id:'1',text:'changed'}});await expect(scene).toHaveAttribute('data-misskey-cards','29');
  await request.post('http://127.0.0.1:31341/',{data:{action:'delete',id:'2'}});await expect(scene).toHaveAttribute('data-misskey-cards','28');
  await page.locator('#misskey-pause').click();await expect(scene).toHaveAttribute('data-misskey-cards','0');await expect(page.locator('#misskey-status')).toContainText('一時停止');
@@ -36,7 +36,7 @@ test('Dock settings and synthetic input handle scope, safe text, responsive layo
  await expect(page.locator('#misskey-feedback')).toContainText('保存しました');
  const settings=await (await request.get('/api/misskey/settings')).json();expect(settings.settings.maxCards).toBe(12);expect(settings.settings.includeHome).toBe(true);
  await request.post('http://127.0.0.1:31341/',{data:{action:'live'}});
- await request.post('http://127.0.0.1:31341/',{data:{action:'seed',count:1,text:'#NicoMiss <img src="https://invalid.example/a" onerror="alert(1)"> 合成本文'}});
+ await request.post('http://127.0.0.1:31341/',{data:{action:'seed',count:1,text:'#音朝生 <img src="https://invalid.example/a" onerror="alert(1)"> 合成本文'}});
  await page.locator('#misskey-notes').locator('..').evaluate((el:HTMLDetailsElement)=>el.open=true);
  await expect(page.locator('.misskey-note')).toHaveCount(1);await expect(page.locator('#misskey-notes img')).toHaveCount(0);
  await expect(page.locator('.misskey-note a')).toHaveAttribute('rel','noopener noreferrer');
@@ -70,7 +70,7 @@ test('Dock pause and clear remain available while a source change is awaiting sa
   const cleared=page.waitForResponse(response=>response.url().endsWith('/api/misskey/control')&&response.request().postDataJSON()?.action==='clear');
   await page.locator('#misskey-clear').click();expect((await cleared).ok()).toBe(true);
   await expect(page.locator('#misskey-feedback')).toContainText('表示と待機中のノートを消去しました');
-  expect((await (await request.get('/api/misskey/settings')).json()).settings.hashtag).toBe('NicoMiss');
+  expect((await (await request.get('/api/misskey/settings')).json()).settings.hashtag).toBe('音朝生');
 
   release();await expect(page.locator('#misskey-save')).toBeEnabled();
   await expect(page.locator('#misskey-feedback')).toContainText('保存しました');

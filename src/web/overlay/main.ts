@@ -56,7 +56,7 @@ function frame(time:number):void{
   publish({...debug,cameraNear:String(near),studioStatus,gaussianRenderStatus:world.gaussian.renderFailed?'FAILED':'READY',gaussianInstances:String(summary.instances),
    gaussianAssets:String(summary.assets),gaussianSelectedSplats:String(summary.selectedSplats),
    meshSpeakerCount:String(world.studio.meshSpeechCount),meshSpeaking:String(world.studio.activeMeshSpeakers),
-   misskeyCards:String(cards.visible),misskeyAllocated:String(cards.allocated),misskeyTextureBytes:String(cards.textureBytes),misskeyTextureUpdates:String(cards.textureUpdates),
+   misskeyCards:String(cards.visible),misskeyAllocated:String(cards.allocated),misskeyTextureBytes:String(cards.textureBytes),misskeyTextureUpdates:String(cards.textureUpdates),misskeyAvatarCount:String(world.misskey.readyAvatars),
    renderCalls:String(renderer.info.render.calls),renderTextures:String(renderer.info.memory.textures)});
   if(state)publish({studioRevision:String(state.studio.revision),composition:state.camera.composition??state.camera.shot.kind,
    transition:state.camera.transition,straightLength:String(length),deskOffsetZ:String(offsetZ),cameraPosition:world.camera.position.toArray().join(','),

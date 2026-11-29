@@ -1,3 +1,5 @@
+import {png} from '../tests/helpers/png.ts';
+import {moderateMisskeyNote} from '../src/misskey/moderation.ts';
 import {VcChatFeed} from '../src/chat/vc-chat-feed.ts';
 import { AppEngine } from '../src/domain/engine.ts';
 import { startServer,type WebAssets } from '../src/server/app.ts';
@@ -27,7 +29,7 @@ const noteIntroduction=syntheticIntroductions?new NoteIntroductionFeed(settingsS
   // Deliberately ignore abort here, so browser tests can exercise stale results.
   if(fixture?.delayMs)await Bun.sleep(fixture.delayMs);
   return Response.json(fixture?.note??{id:noteId,user:{id:'note-author',username:'creator',name:'映像実験室'},
-   visibility:'public',cw:null,files:[],createdAt:'2026-11-28T00:00:00.000Z',text:`音と映像が重なる、この瞬間が好き。 #NicoMiss (${noteId})`},
+   visibility:'public',cw:null,files:[],createdAt:'2026-11-28T00:00:00.000Z',text:`音と映像が重なる、この瞬間が好き。 #${DEFAULT_MISSKEY_SETTINGS.hashtag} (${noteId})`},
    {status:fixture?.status??200,headers:fixture?.headers??{}});
  }) as typeof fetch,
 }):undefined;
@@ -43,7 +45,13 @@ if(syntheticIntroductions){
  assets['/static/note-introduction-layout-probe.js']={body:await script.text(),type:'text/javascript; charset=utf-8'};
  assets['/note-introduction-layout-probe']={type:'text/html; charset=utf-8',body:'<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/static/overlay.css"></head><body><section id="note-introduction-layer"></section><script type="module" src="/static/note-introduction-layout-probe.js"></script></body></html>'};
 }
-const app=startServer({vcChat,engine,misskey,misskeyStream:null,noteIntroduction,settingsStore,assets,port:31339,now:()=>performance.now()-start});
+const liveAvatarProbe=process.env.ENTAKU_LIVE_MISSKEY_AVATAR==='1';
+const app=startServer({vcChat,engine,misskey,misskeyStream:null,noteIntroduction,settingsStore,assets,port:31339,now:()=>performance.now()-start,
+ misskeyAvatarFetch:liveAvatarProbe?fetch:(async(input:RequestInfo|URL)=>{
+  const url=new URL(String(input));if(url.origin!=='https://otomad.site'||url.pathname!=='/proxy/avatar.webp'||url.searchParams.get('static')!=='1'||url.searchParams.get('avatar')!=='1'||url.searchParams.get('origin')!=='1')return new Response(null,{status:400});
+  return new Response(new Uint8Array(png(64,64)),{headers:{'Content-Type':'image/png'}});
+ }) as typeof fetch});
+
 // Synthetic chat controller exists only in this E2E entry point, never in the app.
 let controller:ReturnType<typeof Bun.serve>|undefined;
 let misskeyController:ReturnType<typeof Bun.serve>|undefined;
@@ -62,13 +70,35 @@ if(syntheticIntroductions){
 if(syntheticMisskey){
  misskeyController=Bun.serve({hostname:'127.0.0.1',port:31341,maxRequestBodySize:65536,async fetch(request){
   if(request.method!=='POST')return new Response('',{status:405});const data=await request.json();
+  if(data.action==='live-avatar-probe'&&liveAvatarProbe){
+   // Explicit opt-in, read-only. Use the real API, normal moderation and feed,
+   // then let the overlay fetch the same avatar route as production.
+   const response=await fetch('https://otomad.site/api/notes/search-by-tag',{method:'POST',
+    headers:{'Content-Type':'application/json',Accept:'application/json','User-Agent':'ENTAKU-Overlay avatar probe'},
+    body:JSON.stringify({tag:DEFAULT_MISSKEY_SETTINGS.hashtag,limit:20}),redirect:'error',signal:AbortSignal.timeout(10000)});
+   if(!response.ok){void response.body?.cancel().catch(()=>{});return Response.json({stage:'search',status:response.status},{status:502});}
+   const reader=response.body?.getReader(),chunks:Uint8Array[]=[];let size=0;
+   if(!reader)return Response.json({stage:'empty-body'},{status:502});
+   try{for(;;){const part=await reader.read();if(part.done)break;size+=part.value.length;if(size>2*1024*1024)throw Error('PROBE_RESPONSE_TOO_LARGE');chunks.push(part.value);}}
+   finally{void reader.cancel().catch(()=>{});reader.releaseLock();}
+   const notes:unknown=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+   if(!Array.isArray(notes)||notes.length>20)return Response.json({stage:'invalid-notes'},{status:502});
+   misskeyClock=Date.now()-1000;
+   const settings={...misskey.settings,includeHome:true,lifetimeMs:0,maxCards:3};
+   misskey.configure(settings);
+   const candidates=notes.filter(note=>{const checked=moderateMisskeyNote(note,settings,misskeyClock,true);return checked.ok&&!!checked.avatarSource;});
+   misskey.seedLatest(candidates,misskey.historyGeneration);
+   const cards=misskey.snapshot().cards;
+   // Do not print public note text, account IDs, image URLs or keys.
+   return Response.json({stage:'seeded',searched:notes.length,eligible:candidates.length,cards:cards.length});
+  }
   if(data.action==='seed'){
    const count=Math.min(100,Math.max(1,Number(data.count)||1));
    for(let i=0;i<count;i++){
     misskeyClock+=500;const id=String(++misskeyId);
-    misskey.ingest({id,user:{id:'user'+id,username:'guest_'+id,name:['音楽と映像','Geometry Nodes','映像実験室','ENTAKUの視聴者'][i%4]},
-     visibility:'public',createdAt:new Date(misskeyClock).toISOString(),cw:null,tags:['nicomiss'],files:[],
-     text:data.text??`#NicoMiss ${['この瞬間の音と映像が好き。次の展開も楽しみ！','画面の奥に言葉が浮かんで、みんなで観ている感じがする。','今日の作品もすごい。細かいところまで見返したくなる。','色もリズムもぴったり。新しい表現にわくわくします。'][i%4]} ${id}`});
+    misskey.ingest({id,user:{id:'user'+id,username:'guest_'+id,avatarUrl:data.avatarUrl,name:['音楽と映像','Geometry Nodes','映像実験室','ENTAKUの視聴者'][i%4]},
+     visibility:'public',createdAt:new Date(misskeyClock).toISOString(),cw:null,tags:[misskey.settings.hashtag],files:[],
+     text:data.text??`#${misskey.settings.hashtag} ${['この瞬間の音と映像が好き。次の展開も楽しみ！','画面の奥に言葉が浮かんで、みんなで観ている感じがする。','今日の作品もすごい。細かいところまで見返したくなる。','色もリズムもぴったり。新しい表現にわくわくします。'][i%4]} ${id}`});
     misskey.tick();
    }
   }else if(data.action==='note'){misskey.ingest(data.note);misskeyClock+=250;misskey.tick();}

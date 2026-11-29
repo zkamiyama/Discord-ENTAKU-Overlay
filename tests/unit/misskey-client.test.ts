@@ -6,7 +6,7 @@ class Socket {
  send(value:string){this.sent.push(value);}close(){this.readyState=3;}
  receive(value:unknown){this.onmessage?.call(this as unknown as WebSocket,{data:JSON.stringify(value)} as MessageEvent);}
 }
-const state=():MisskeyState=>({...emptyMisskeyState(),status:'live',revision:1,cards:[{id:'note1',userId:'user1',username:'guest',authorName:'Guest',text:'Synthetic #NicoMiss',url:'https://otomad.site/notes/note1',createdAt:new Date(1_000_000).toISOString(),shownAt:1_000_000,expiresAt:1_045_000,slot:0,truncated:false}]});
+const state=():MisskeyState=>({...emptyMisskeyState(),status:'live',revision:1,cards:[{id:'note1',userId:'user1',username:'guest',authorName:'Guest',text:'Synthetic #音朝生',url:'https://otomad.site/notes/note1',createdAt:new Date(1_000_000).toISOString(),shownAt:1_000_000,expiresAt:1_045_000,slot:0,truncated:false}]});
 test('wire validation rejects unbounded cards, duplicate slots, foreign links and non-finite lifetimes',()=>{
  const good=state();expect(parseMisskeyState(good)).toEqual(good);
  for(const bad of [{...good,cards:Array(31).fill(good.cards[0])},{...good,cards:[...good.cards,...good.cards]},

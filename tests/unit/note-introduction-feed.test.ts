@@ -157,3 +157,11 @@ test('dismiss cancels a scheduled retry and the same source metadata cannot rest
   f.feed.accept({type:'update',message:message('1',url('note1')+' 補足')});await f.clock.advance(10_000);
   expect(f.calls).toHaveLength(1);expect(f.feed.snapshot()).toMatchObject({status:'idle',card:null,pendingUrl:null});f.feed.dispose();
 });
+
+test('introduced note exposes only its current avatar reference, and dismiss retires it',async()=>{
+ const raw=note('note1'),f=setup([()=>Response.json({...raw,user:{...raw.user,avatarUrl:'https://cdn.example.com/avatar.gif'}})]);
+ f.create('1');await flush();const card=f.feed.snapshot().card!,key=card.avatarKey!;
+ expect(key).toMatch(/^[a-f0-9]{64}$/);expect(JSON.stringify(card)).not.toContain('cdn.example.com');
+ expect(f.feed.avatarSource(key)?.url).toBe('https://cdn.example.com/avatar.gif');
+ f.feed.dismiss();expect(f.feed.avatarSource(key)).toBeUndefined();f.feed.dispose();
+});

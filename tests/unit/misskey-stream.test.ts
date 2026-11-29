@@ -4,11 +4,11 @@ import { MisskeyStream, misskeyProxyFor } from '../../src/misskey/stream.ts';
 import type { MisskeySocket, MisskeyStreamFeed } from '../../src/misskey/stream.ts';
 
 const BASE = 1_800_000_000_000;
-const settings = (): MisskeySettings => ({ enabled: true, instanceUrl: 'https://otomad.site', hashtag: 'NicoMiss', localOnly: true, includeHome: false,
+const settings = (): MisskeySettings => ({ enabled: true, instanceUrl: 'https://otomad.site', hashtag: '音朝生', localOnly: true, includeHome: false,
   maxCards: 30, maxPerUser: 1, lifetimeMs: 30_000, maxCharacters: 180, blockedWords: [], blockedUsers: [] });
 const note = (id: number, overrides: Record<string, unknown> = {}) => ({ id: `n${String(id).padStart(5, '0')}`,
   createdAt: new Date(BASE - 1000).toISOString(), user: { id: 'user1', username: 'test', host: null },
-  visibility: 'public', text: `synthetic ${id} #NicoMiss`, tags: ['nicomiss'], ...overrides });
+  visibility: 'public', text: `synthetic ${id} #音朝生`, tags: ['音朝生'], ...overrides });
 const flush = async (): Promise<void> => { for (let i = 0; i < 30; i++) await Promise.resolve(); };
 
 class Clock {
@@ -110,14 +110,14 @@ test('hashtag waits for the matching ACK, then starts one bounded catchup withou
   expect(f.sockets).toHaveLength(1);
   const socket = f.sockets[0]!; socket.open();
   expect(socket.url).toBe('wss://otomad.site/streaming');
-  expect(socket.sent[0]).toEqual({ type: 'connect', body: { channel: 'hashtag', id: 'entaku-hashtag', params: { q: [['NicoMiss']] }, pong: true } });
+  expect(socket.sent[0]).toEqual({ type: 'connect', body: { channel: 'hashtag', id: 'entaku-hashtag', params: { q: [['音朝生']] }, pong: true } });
   expect(f.feed.connection.status).toBe('connecting');
   socket.message({ type: 'connected', body: { id: 'wrong-channel' } });
   await f.clock.advance(500);
   expect(f.requests).toHaveLength(0);
   socket.ack(); await f.clock.advance(0);
   expect(f.feed.connection).toEqual({ status: 'live', errorCode: null, retryAt: null });
-  expect(f.requests[0]?.body).toEqual({ tag: 'NicoMiss', limit: 100, sinceDate: BASE - 120_000 });
+  expect(f.requests[0]?.body).toEqual({ tag: '音朝生', limit: 100, sinceDate: BASE - 120_000 });
   expect(f.requests[0]?.options.redirect).toBe('error');
   await f.clock.advance(120_000);
   expect(socket.pings).toHaveLength(4);
@@ -162,7 +162,7 @@ test('ASC catchup advances past rejected notes and does not jump over pages to s
   socket.note(note(500));
   await f.clock.advance(999); expect(f.requests).toHaveLength(1);
   await f.clock.advance(1);
-  expect(f.requests[1]?.body).toEqual({ tag: 'NicoMiss', limit: 100, sinceId: 'n00100' });
+  expect(f.requests[1]?.body).toEqual({ tag: '音朝生', limit: 100, sinceId: 'n00100' });
   expect(f.feed.recoveryTruncated).toBe(false);
   socket.close(); await f.clock.advance(1000); await f.connect();
   expect(f.requests).toHaveLength(2);
@@ -202,7 +202,7 @@ test('a checkpoint older than the display window restarts from the recent two mi
   f.stream.start(); const socket = await f.connect();
   await f.clock.advance(125_000); socket.close();
   await f.clock.advance(1000); await f.connect();
-  expect(f.requests[1]?.body).toEqual({ tag: 'NicoMiss', limit: 100, sinceDate: BASE + 6000 });
+  expect(f.requests[1]?.body).toEqual({ tag: '音朝生', limit: 100, sinceDate: BASE + 6000 });
   expect(f.feed.recoveryTruncated).toBe(false);
   f.stream.stop();
 });
@@ -388,7 +388,7 @@ test('indefinite startup requests recent history without a two-minute cutoff, ne
  const f=setup([()=>Response.json([note(2),note(3),note(1)])]);f.feed.settings={...f.feed.settings,lifetimeMs:0};
  // Configure the new settings before the transport starts.
  f.stream.configure(f.feed.settings);f.stream.start();await f.connect();
- expect(f.requests[0]?.body).toEqual({tag:'NicoMiss',limit:100});
+ expect(f.requests[0]?.body).toEqual({tag:'音朝生',limit:100});
  expect(f.feed.seeded[0]?.map(n=>(n as {id:string}).id)).toEqual(['n00003','n00002','n00001']);
  expect(f.feed.ingested).toEqual([]);f.stream.dispose();
 });

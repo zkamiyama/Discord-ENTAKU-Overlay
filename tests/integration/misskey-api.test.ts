@@ -16,12 +16,12 @@ import {png} from '../helpers/png.ts';
 
 const until=async(predicate:()=>boolean)=>{const limit=performance.now()+3000;while(!predicate()){if(performance.now()>limit)throw Error('MISSKEY_TEST_TIMEOUT');await Bun.sleep(5);}};
 const BunWS=WebSocket as unknown as {new(url:string,options:{headers:Record<string,string>}):WebSocket};
-function note(id='1'){return {id,user:{id:'u'+id,username:'user_'+id,name:'Synthetic author'},visibility:'public',text:'MISSKEY_PUBLIC_BODY '+id+' #NicoMiss',tags:['nicomiss'],createdAt:new Date().toISOString(),cw:null,files:[]};}
-function fixture(store?:SettingsStore,studioStore?:StudioStore,avatarStore?:AvatarStore){
+function note(id='1'){return {id,user:{id:'u'+id,username:'user_'+id,name:'Synthetic author'},visibility:'public',text:'MISSKEY_PUBLIC_BODY '+id+' #音朝生',tags:['音朝生'],createdAt:new Date().toISOString(),cw:null,files:[]};}
+function fixture(store?:SettingsStore,studioStore?:StudioStore,avatarStore?:AvatarStore,misskeyAvatarFetch?:typeof fetch){
  const engine=new AppEngine({source:'demo',serverEpoch:'misskey-test'});for(const e of demoEvents())engine.apply(e);
  const settingsStore=store??new SettingsStore(null,{...defaultSettings(),misskey:{...DEFAULT_MISSKEY_SETTINGS,enabled:true}});
  const feed=new MisskeyFeed(settingsStore.snapshot().misskey);feed.setConnection('live');
- const app=startServer({engine,assets:{},misskey:feed,misskeyStream:null,settingsStore,studioStore,avatarStore,port:0,now:()=>1000}),origin=`http://127.0.0.1:${app.server.port}`;
+ const app=startServer({engine,assets:{},misskey:feed,misskeyStream:null,settingsStore,studioStore,avatarStore,misskeyAvatarFetch,port:0,now:()=>1000}),origin=`http://127.0.0.1:${app.server.port}`;
  const post=(path:string,data:unknown,from=origin)=>fetch(origin+path,{method:'POST',headers:{Origin:from,'Content-Type':'application/json'},body:JSON.stringify(data)});
  return {engine,settingsStore,feed,app,origin,post};
 }
@@ -106,4 +106,18 @@ test('an earlier queued scope change cannot release a later emergency pause',asy
   expect((await f.post('/api/misskey/control',{action:'pause',paused:false})).status).toBe(200);
   expect(f.feed.snapshot().paused).toBe(false);
  }finally{release();await upload;await change;await f.app.stop();}
+});
+
+test('avatar API serves only an active admitted key and rejects a late response after clear',async()=>{
+ let resolve!:(response:Response)=>void,called=false;
+ const f=fixture(undefined,undefined,undefined,((_input:RequestInfo|URL)=>new Promise<Response>(done=>{called=true;resolve=done;})) as typeof fetch);
+ try{
+  expect((await fetch(f.origin+'/api/misskey/avatars/'+'f'.repeat(64))).status).toBe(404);expect(called).toBe(false);
+  const raw=note('avatar');f.feed.ingest({...raw,user:{...raw.user,avatarUrl:'https://cdn.example.com/avatar.gif'}});
+  const key=f.feed.snapshot().cards[0]!.avatarKey!;
+  expect(key).toMatch(/^[a-f0-9]{64}$/);expect(JSON.stringify(f.feed.snapshot())).not.toContain('cdn.example.com');
+  const pending=fetch(f.origin+'/api/misskey/avatars/'+key);await until(()=>called);f.feed.clear();
+  resolve(new Response(new Uint8Array(png(64,64)),{headers:{'Content-Type':'image/png'}}));
+  expect((await pending).status).toBe(404);
+ }finally{await f.app.stop();}
 });

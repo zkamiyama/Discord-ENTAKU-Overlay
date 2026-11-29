@@ -3,11 +3,11 @@ import {DEFAULT_MISSKEY_SETTINGS,normalizeMisskeyInstance,validateMisskeySetting
 
 test('Misskey defaults are public, local, disabled and bounded; input normalization retains hashtag case',()=>{
   expect(validateMisskeySettings(DEFAULT_MISSKEY_SETTINGS)).toMatchObject({
-    enabled:false,instanceUrl:'https://otomad.site',hashtag:'NicoMiss',localOnly:true,includeHome:false,
+    enabled:false,instanceUrl:'https://otomad.site',hashtag:'音朝生',localOnly:true,includeHome:false,
     maxCards:30,maxPerUser:1,lifetimeMs:0,maxCharacters:180,
   });
-  const value=validateMisskeySettings({...DEFAULT_MISSKEY_SETTINGS,instanceUrl:' HTTPS://OTOMAD.SITE/ ',hashtag:' #NicoMiss ',blockedWords:['禁止','禁止'],blockedUsers:['user-1','user-1']});
-  expect(value.instanceUrl).toBe('https://otomad.site');expect(value.hashtag).toBe('NicoMiss');
+  const value=validateMisskeySettings({...DEFAULT_MISSKEY_SETTINGS,instanceUrl:' HTTPS://OTOMAD.SITE/ ',hashtag:' #音朝生 ',blockedWords:['禁止','禁止'],blockedUsers:['user-1','user-1']});
+  expect(value.instanceUrl).toBe('https://otomad.site');expect(value.hashtag).toBe('音朝生');
   expect(value.blockedWords).toEqual(['禁止']);expect(value.blockedUsers).toEqual(['user-1']);
 });
 
@@ -45,4 +45,8 @@ test('zero is the only no-expiry setting and the existing timed range remains va
   for(const lifetimeMs of [0,5000,45000,120000])expect(validateMisskeySettings({...DEFAULT_MISSKEY_SETTINGS,lifetimeMs}).lifetimeMs).toBe(lifetimeMs);
   for(const lifetimeMs of [-1,1,1000,4999,120001,NaN,Infinity,null,'0'])
     expect(()=>validateMisskeySettings({...DEFAULT_MISSKEY_SETTINGS,lifetimeMs})).toThrow('MISSKEY_SETTINGS_INVALID');
+});
+test('Japanese default and explicitly saved old hashtag remain independent',()=>{
+ expect(DEFAULT_MISSKEY_SETTINGS.hashtag).toBe('音朝生');
+ expect(validateMisskeySettings({...DEFAULT_MISSKEY_SETTINGS,hashtag:'＃NicoMiss'}).hashtag).toBe('NicoMiss');
 });

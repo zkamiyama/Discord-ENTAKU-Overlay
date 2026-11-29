@@ -46,7 +46,7 @@ function metrics(state: MisskeyState): Metrics {
 export async function runMisskeyProbe(args = process.argv.slice(2)): Promise<void> {
   const options = parseMisskeyProbeArguments(args);
   if (options.help) {
-    console.log('ENTAKU Misskey read-only probe: https://otomad.site #NicoMiss\nOptions: --seconds 10..600 (default 180), --include-home, --output <json>, --help\nRecords connection transitions and counters only. Does not post notes or save note text, authors, IDs, or proxy settings.');
+    console.log(`ENTAKU Misskey read-only probe: ${DEFAULT_MISSKEY_SETTINGS.instanceUrl} #${DEFAULT_MISSKEY_SETTINGS.hashtag}\nOptions: --seconds 10..600 (default 180), --include-home, --output <json>, --help\nRecords connection transitions and counters only. Does not post notes or save note text, authors, IDs, or proxy settings.`);
     return;
   }
   const testedSources = await Promise.all([

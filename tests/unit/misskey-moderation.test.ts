@@ -5,14 +5,14 @@ import type {MisskeyRejectReason} from '../../src/contracts/misskey.ts';
 
 const now=1_800_000_000_000;
 const settings={...DEFAULT_MISSKEY_SETTINGS,enabled:true};
-const note=(patch:Record<string,unknown>={})=>({id:'note1',createdAt:new Date(now).toISOString(),visibility:'public',text:'投稿をテストしています #NicoMiss',cw:null,
+const note=(patch:Record<string,unknown>={})=>({id:'note1',createdAt:new Date(now).toISOString(),visibility:'public',text:'投稿をテストしています #音朝生',cw:null,
   user:{id:'user1',username:'tester',name:'テスト投稿者',host:null},files:[],...patch});
 const rejected=(value:unknown,reason:MisskeyRejectReason,config=settings)=>expect(moderateMisskeyNote(value,config,now)).toEqual({ok:false,reason});
 
 test('public local note produces only bounded plain data and an origin-derived URL',()=>{
   const value=moderateMisskeyNote(note({url:'javascript:alert(1)',uri:'https://private.invalid/',files:[{url:'https://tracking.invalid/a.png',isSensitive:false}]}),settings,now);
   expect(value.ok).toBe(true);if(!value.ok)return;
-  expect(value.note).toMatchObject({id:'note1',userId:'user1',authorName:'テスト投稿者',text:'投稿をテストしています #NicoMiss',url:'https://otomad.site/notes/note1',truncated:false});
+  expect(value.note).toMatchObject({id:'note1',userId:'user1',authorName:'テスト投稿者',text:'投稿をテストしています #音朝生',url:'https://otomad.site/notes/note1',truncated:false});
   expect(JSON.stringify(value)).not.toMatch(/private|tracking|javascript/);
   expect(value.fingerprint).toMatch(/^[a-f0-9]{64}$/);
 });
@@ -50,44 +50,46 @@ test('malformed privacy and sensitive flags cannot silently become false',()=>{
 });
 
 test('hashtag extraction uses MFM tokens when packed Note omits tags, with case-insensitive matching',()=>{
-  expect(moderateMisskeyNote(note({text:'日本語 #nicomiss'}),settings,now).ok).toBe(true);
+  expect(moderateMisskeyNote(note({text:'日本語 #音朝生'}),settings,now).ok).toBe(true);
+  expect(moderateMisskeyNote(note({text:'日本語 #nicomiss'}),{...settings,hashtag:'NicoMiss'},now).ok).toBe(true);
+  rejected(note({text:'旧タグ #NicoMiss'}),'wrong-tag');
   rejected(note({text:'違うタグ #AnotherTag'}),'wrong-tag');
-  rejected(note({text:'`#NicoMiss` はコードです'}),'wrong-tag');
-  expect(moderateMisskeyNote(note({text:'タグをパックする派生実装',tags:['NicoMiss']}),settings,now).ok).toBe(true);
+  rejected(note({text:'`#音朝生` はコードです'}),'wrong-tag');
+  expect(moderateMisskeyNote(note({text:'タグをパックする派生実装',tags:['音朝生']}),settings,now).ok).toBe(true);
   rejected(note({tags:[null]}),'invalid');
 });
 
 test('MFM becomes static readable text, leaving HTML inert and emoji names literal',()=>{
-  expect(staticMfmText('$[spin **こんにちは**] :sample: [公式](https://example.com) @tester #NicoMiss')).toBe('こんにちは :sample: 公式 @tester #NicoMiss');
-  const raw=note({text:'<img src=x onerror=alert(1)> #NicoMiss'}),value=moderateMisskeyNote(raw,settings,now);
+  expect(staticMfmText('$[spin **こんにちは**] :sample: [公式](https://example.com) @tester #音朝生')).toBe('こんにちは :sample: 公式 @tester #音朝生');
+  const raw=note({text:'<img src=x onerror=alert(1)> #音朝生'}),value=moderateMisskeyNote(raw,settings,now);
   expect(value.ok).toBe(true);if(value.ok)expect(value.note.text).toContain('<img');
   expect(staticMfmText('最初\n\n\n最後\u202e')).toBe('最初\n\n最後');
 });
 
 test('threat seed and custom words inspect the full normalized body before truncation and also author names',()=>{
-  rejected(note({text:'殺 し**て**やる #NicoMiss'}),'blocked-word');
-  rejected(note({text:'Ｉ ＷＩＬＬ ＫＩＬＬ ＹＯＵ #NicoMiss'}),'blocked-word');
-  rejected(note({text:'あいうえおかきくけこさしすせそたちつてと'.repeat(12)+'お前を殺す #NicoMiss'}),'blocked-word');
+  rejected(note({text:'殺 し**て**やる #音朝生'}),'blocked-word');
+  rejected(note({text:'Ｉ ＷＩＬＬ ＫＩＬＬ ＹＯＵ #音朝生'}),'blocked-word');
+  rejected(note({text:'あいうえおかきくけこさしすせそたちつてと'.repeat(12)+'お前を殺す #音朝生'}),'blocked-word');
   rejected(note({user:{id:'user1',username:'tester',name:'殺してやる',host:null}}),'blocked-word');
   rejected(note({user:{id:'user1',username:'iwillkillyou',name:'無害な表示名',host:null}}),'blocked-word');
-  rejected(note({text:'配信に表示しない秘密の単語 #NicoMiss'}),'blocked-word',{...settings,blockedWords:['秘密の単語']});
-  expect(moderateMisskeyNote(note({text:'殺害予告に関する報道を確認しました #NicoMiss'}),settings,now).ok).toBe(true);
+  rejected(note({text:'配信に表示しない秘密の単語 #音朝生'}),'blocked-word',{...settings,blockedWords:['秘密の単語']});
+  expect(moderateMisskeyNote(note({text:'殺害予告に関する報道を確認しました #音朝生'}),settings,now).ok).toBe(true);
 });
 
 test('cheers, single-character laughter and short replies pass repetition moderation',()=>{
   for(const text of ['きた'+'あ'.repeat(60)+'！','w'.repeat(20),'ｗ'.repeat(40),'😀'.repeat(20),
     'はい'.repeat(20),'haha'.repeat(20),'わーい'.repeat(20),'そうです'.repeat(20),'abc'.repeat(20),'abcd'.repeat(20)]){
     expect(hasMechanicalRepetition(text)).toBe(false);
-    expect(moderateMisskeyNote(note({text:text+' #NicoMiss'}),settings,now).ok).toBe(true);
+    expect(moderateMisskeyNote(note({text:text+' #音朝生'}),settings,now).ok).toBe(true);
   }
   expect(moderateMisskeyNote(note({user:{id:'user1',username:'tester',name:'w'.repeat(100),host:null}}),settings,now).ok).toBe(true);
-  rejected(note({text:'きた'+'あ'.repeat(30)+'！殺してやる #NicoMiss'}),'blocked-word');
+  rejected(note({text:'きた'+'あ'.repeat(30)+'！殺してやる #音朝生'}),'blocked-word');
 });
 
 test('excessive phrase repetition is content-independent and still inspects author names',()=>{
   for(const phrase of ['加藤純一最強！','つぎの演目楽しみ！','ＡＢＣＤＥ！']){
-    expect(moderateMisskeyNote(note({text:phrase+' #NicoMiss'}),settings,now).ok).toBe(true);
-    rejected(note({text:phrase.repeat(6)+' #NicoMiss'}),'repetition');
+    expect(moderateMisskeyNote(note({text:phrase+' #音朝生'}),settings,now).ok).toBe(true);
+    rejected(note({text:phrase.repeat(6)+' #音朝生'}),'repetition');
   }
   rejected(note({user:{id:'user1',username:'tester',name:'加藤純一最強'.repeat(6),host:null}}),'repetition');
   expect(hasMechanicalRepetition('これは普段どおりの日本語の投稿です。読みやすい長さに整えます。')).toBe(false);
@@ -114,32 +116,32 @@ test('phrase repetition requires five copies, thirty graphemes, three kinds and 
 test('phrase checks use normalized static MFM, tolerate punctuation changes and omit the watched tag',()=>{
   const varied=['**加藤純一最強！**','$[spin 加藤純一最強？]','[加藤純一最強](https://example.com)',
     '加 藤 純 一 最 強。','加\u200b藤純一最強','加藤純一最強‼'];
-  rejected(note({text:varied.join('\n')+' #NicoMiss'}),'repetition');
-  rejected(note({text:['ＡＢＣＤＥ！','abcde?','AbCdE。','ＡＢＣＤＥ','abcde','a b c d e'].join('\n')+' #NicoMiss'}),'repetition');
+  rejected(note({text:varied.join('\n')+' #音朝生'}),'repetition');
+  rejected(note({text:['ＡＢＣＤＥ！','abcde?','AbCdE。','ＡＢＣＤＥ','abcde','a b c d e'].join('\n')+' #音朝生'}),'repetition');
   const combined='か\u3099きくけこ';
-  rejected(note({text:(combined+'！').repeat(6)+' #NicoMiss'}),'repetition');
-  rejected(note({text:('👩🏽あいうえ').repeat(6)+' #NicoMiss'}),'repetition');
+  rejected(note({text:(combined+'！').repeat(6)+' #音朝生'}),'repetition');
+  rejected(note({text:('👩🏽あいうえ').repeat(6)+' #音朝生'}),'repetition');
   expect(hasMechanicalRepetition('👩🏽あいう'.repeat(10))).toBe(false);
   // Without removing the monitored tag, 30 of these 58 normalized graphemes
   // would fall below 60%. Other commentary still counts in the denominator.
-  rejected(note({text:'abcdef'.repeat(5)+'z'.repeat(20)+' #NicoMiss'}),'repetition');
+  rejected(note({text:'abcdef'.repeat(5)+'z'.repeat(20)+' #音朝生'}),'repetition');
 });
 
 test('repetition scans the full bounded body and retains malformed-grapheme protection',()=>{
   const prefix=Array.from({length:50},(_,i)=>String.fromCodePoint(0x4e00+i)).join('');
-  rejected(note({text:prefix+'加藤純一最強！'.repeat(20)+' #NicoMiss'}),'repetition',{...settings,maxCharacters:40});
-  const text='w'.repeat(15_990)+' #NicoMiss';
+  rejected(note({text:prefix+'加藤純一最強！'.repeat(20)+' #音朝生'}),'repetition',{...settings,maxCharacters:40});
+  const suffix=' #音朝生',text='w'.repeat(16_000-suffix.length)+suffix;
   expect(text).toHaveLength(16_000);
   const value=moderateMisskeyNote(note({text}),settings,now);
   expect(value.ok).toBe(true);if(value.ok)expect(value.note.truncated).toBe(true);
-  rejected(note({text:'a'+'\u0301'.repeat(100)+' #NicoMiss'}),'repetition');
+  rejected(note({text:'a'+'\u0301'.repeat(100)+' #音朝生'}),'repetition');
 });
 
 test('grapheme truncation preserves family emoji and combining marks and counts the ellipsis',()=>{
   const family='👨‍👩‍👧‍👦';
   expect(truncateGraphemes(family+'か\u3099'+'終わり',3)).toEqual({text:family+'か\u3099…',truncated:true});
   expect(truncateGraphemes(family+'か\u3099',2)).toEqual({text:family+'か\u3099',truncated:false});
-  const text=Array.from({length:50},(_,i)=>`${i}番の場面について考えています`).join('。')+' #NicoMiss';
+  const text=Array.from({length:50},(_,i)=>`${i}番の場面について考えています`).join('。')+' #音朝生';
   const result=moderateMisskeyNote(note({text}),{...settings,maxCharacters:40},now);
   expect(result.ok).toBe(true);if(result.ok){expect(result.note.truncated).toBe(true);expect([...new Intl.Segmenter('ja',{granularity:'grapheme'}).segment(result.note.text)]).toHaveLength(40);}
 });
@@ -155,7 +157,7 @@ test('invalid, too old, huge, empty and malformed metadata fail closed',()=>{
 });
 
 test('content fingerprints normalize case, compatible width, punctuation and invisible separators',()=>{
-  const a=moderateMisskeyNote(note({text:'ＨＥＬＬＯ！ #NicoMiss'}),settings,now);
-  const b=moderateMisskeyNote(note({text:'he\u200bllo #nicomiss'}),settings,now);
+  const a=moderateMisskeyNote(note({text:'ＨＥＬＬＯ！ #音朝生'}),settings,now);
+  const b=moderateMisskeyNote(note({text:'he\u200bllo #音朝生'}),settings,now);
   expect(a.ok&&b.ok).toBe(true);if(a.ok&&b.ok)expect(a.fingerprint).toBe(b.fingerprint);
 });

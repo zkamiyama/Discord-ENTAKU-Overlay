@@ -179,3 +179,16 @@ test('indefinite cards do not fade with wall time and replacement reuses one tex
  view.setState(state([]));view.prepare(6,0,true,3_602_000);expect(view.stats.visible).toBe(0);
  view.dispose();
 });
+test('an obsolete avatar load cannot paint a reused slot or retain its canvas',async()=>{
+ const a='a'.repeat(64),b='b'.repeat(64),pending=new Map<string,{resolve:(image:HTMLCanvasElement)=>void;signal:AbortSignal}>();
+ const view=new MisskeyCards(canvasFactory,(key,signal)=>new Promise(resolve=>pending.set(key,{resolve,signal})));
+ const tick=async()=>{for(let i=0;i<10;i++)await Promise.resolve();};
+ view.setState(state([{...card(),avatarKey:a}]));view.prepare(6,0,true,2000);await tick();
+ view.setState(state([{...card(),id:'new',avatarKey:b}]));view.prepare(6,0,true,2000);await tick();
+ expect(pending.get(a)?.signal.aborted).toBe(true);
+ const old=canvasFactory();old.width=old.height=64;pending.get(a)!.resolve(old);await tick();view.prepare(6,0,true,2000);
+ expect(old.width).toBe(0);expect(view.stats.textureUpdates).toBe(2);
+ const current=canvasFactory();current.width=current.height=64;pending.get(b)!.resolve(current);await tick();view.prepare(6,0,true,2000);
+ expect(view.stats.textureUpdates).toBe(3);expect(view.readyAvatars).toBe(1);expect(view.stats.allocated).toBe(1);
+ view.prepare(6,0,true,3000);expect(view.stats.textureUpdates).toBe(3);view.dispose();expect(current.width).toBe(0);
+});

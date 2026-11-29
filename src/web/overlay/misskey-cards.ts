@@ -1,3 +1,4 @@
+import {StaticMisskeyAvatar,loadMisskeyAvatar,type MisskeyAvatarLoader} from '../shared/misskey-avatar.ts';
 import * as THREE from 'three';
 import {MISSKEY_CARD_LIMIT,type MisskeyCard,type MisskeyState} from '../../contracts/misskey.ts';
 import {MISSKEY_CARD_HEIGHT,MISSKEY_CARD_WIDTH,misskeyCardFacing,misskeyCardPosition,type MisskeyCardPosition} from '../../geometry/misskey-card-layout.ts';
@@ -16,7 +17,7 @@ export interface MisskeyCardStats {
 }
 interface CardSlot {
   mesh:THREE.Mesh<THREE.PlaneGeometry,THREE.MeshBasicMaterial>;texture:THREE.CanvasTexture;context:CanvasRenderingContext2D;
-  card:MisskeyCard|null;signature:string;position:MisskeyCardPosition;baseOpacity:number;
+  card:MisskeyCard|null;signature:string;position:MisskeyCardPosition;baseOpacity:number;avatar:StaticMisskeyAvatar;
 }
 
 function fitText(text:string,maxWidth:number,measure:(text:string)=>number):string {
@@ -92,7 +93,7 @@ export class MisskeyCards {
   private readonly inverseRoot=new THREE.Matrix4();
   private readonly rootMatrix=new THREE.Matrix4();
   private rootInvertible=true;
-  constructor(private readonly canvasFactory:()=>HTMLCanvasElement=()=>document.createElement('canvas')){
+  constructor(private readonly canvasFactory:()=>HTMLCanvasElement=()=>document.createElement('canvas'),private readonly avatarLoader:MisskeyAvatarLoader=loadMisskeyAvatar){
     this.root.name='Misskey public hashtag cards';this.root.visible=false;
     protectDisplayObject(this.root);
     if(typeof document!=='undefined'&&document.fonts){
@@ -102,9 +103,12 @@ export class MisskeyCards {
   get stats():MisskeyCardStats {
     return {visible:this.active,allocated:this.slots.size,textures:this.slots.size,textureBytes:this.slots.size*MISSKEY_TEXTURE_BYTES,textureUpdates:this.updates};
   }
+  get readyAvatars():number {let count=0;for(const slot of this.slots.values())if(slot.mesh.visible&&slot.avatar.image)count++;return count;}
   setState(state:MisskeyState|null):void {
     if(this.disposed)return;
     this.state=state;this.dirty=true;
+    const keys=new Map(state&&!state.paused&&state.status!=='disabled'?state.cards.map(card=>[card.slot,card.avatarKey] as const):[]);
+    for(const [index,slot] of this.slots)if(slot.avatar.key!==keys.get(index))slot.avatar.clear();
     if(!state||state.status==='disabled'||state.paused){
       this.root.visible=false;this.active=0;
       for(const slot of this.slots.values()){slot.mesh.visible=false;slot.card=null;}
@@ -115,12 +119,18 @@ export class MisskeyCards {
     const state=this.state;
     this.active=0;this.root.visible=false;
     for(const slot of this.slots.values())slot.mesh.visible=false;
-    if(!state||!connected||state.status==='disabled'||state.paused||!Number.isFinite(wallNow))return;
+    if(!state||!connected||state.status==='disabled'||state.paused||!Number.isFinite(wallNow)){
+      for(const slot of this.slots.values())if(slot.avatar.key!==undefined){slot.avatar.clear();slot.signature='';}return;
+    }
     for(const card of state.cards.slice(0,MISSKEY_CARD_LIMIT)){
-      if(card.shownAt>wallNow||(card.expiresAt!==null&&card.expiresAt<=wallNow)||!Number.isInteger(card.slot)||card.slot<0||card.slot>=MISSKEY_CARD_LIMIT)continue;
+      if(!Number.isInteger(card.slot)||card.slot<0||card.slot>=MISSKEY_CARD_LIMIT)continue;
+      if(card.shownAt>wallNow||(card.expiresAt!==null&&card.expiresAt<=wallNow)){
+        const retired=this.slots.get(card.slot);if(retired?.avatar.key!==undefined){retired.avatar.clear();retired.signature='';}continue;
+      }
       const slot=this.slots.get(card.slot)??this.allocate(card.slot);
+      slot.avatar.set(card.avatarKey);
       if(this.dirty||slot.card!==card||!slot.signature){
-        const signature=JSON.stringify([card.id,card.authorName,card.username,card.text,card.truncated,state.hashtag,this.fontRevision]);
+        const signature=JSON.stringify([card.id,card.authorName,card.username,card.text,card.truncated,state.hashtag,this.fontRevision,card.avatarKey,!!slot.avatar.image]);
         if(slot.signature!==signature){this.draw(slot,card,state.hashtag);slot.signature=signature;}
       }
       slot.card=card;
@@ -155,7 +165,7 @@ export class MisskeyCards {
     // A prior view's orientation must not cull this view before its callback.
     // There are at most thirty two-triangle cards, each one FrontSide draw.
     mesh.frustumCulled=false;
-    const slot:CardSlot={mesh,texture,context,card:null,signature:'',position:misskeyCardPosition(index,0),baseOpacity:0};
+    const slot:CardSlot={mesh,texture,context,card:null,signature:'',position:misskeyCardPosition(index,0),baseOpacity:0,avatar:new StaticMisskeyAvatar(()=>{if(!this.disposed)this.dirty=true;},this.avatarLoader)};
     mesh.onBeforeRender=(_renderer,_scene,camera)=>{
       const matrix=this.root.matrixWorld;
       if(!this.rootMatrix.equals(matrix)){
@@ -189,7 +199,9 @@ export class MisskeyCards {
     x.fillStyle='#e2f1e9';x.beginPath();x.arc(51,37,20,0,Math.PI*2);x.fill();
     x.fillStyle='#1b6260';x.font=`700 23px ${font}`;x.textAlign='center';x.textBaseline='middle';
     const initial=graphemes.segment(card.authorName||card.username)[Symbol.iterator]().next().value?.segment??'?';
-    x.fillText(initial,51,38,33);x.textAlign='left';x.textBaseline='alphabetic';
+    if(slot.avatar.image){x.save();x.beginPath();x.arc(51,37,20,0,Math.PI*2);x.clip();x.drawImage(slot.avatar.image,31,17,40,40);x.restore();}
+    else x.fillText(initial,51,38,33);
+    x.textAlign='left';x.textBaseline='alphabetic';
     x.fillStyle='#203936';x.font=`700 20px ${font}`;
     x.fillText(fitText(card.authorName||card.username,410,value=>x.measureText(value).width),82,32);
     x.fillStyle='#687c7a';x.font=`500 14px ${font}`;
@@ -210,7 +222,7 @@ export class MisskeyCards {
     if(this.disposed)return;
     this.disposed=true;this.state=null;this.active=0;this.root.visible=false;
     for(const slot of this.slots.values()){
-      slot.mesh.onBeforeRender=()=>{};slot.mesh.material.dispose();slot.texture.dispose();
+      slot.avatar.clear();slot.mesh.onBeforeRender=()=>{};slot.mesh.material.dispose();slot.texture.dispose();
       const canvas=slot.texture.image as HTMLCanvasElement;canvas.width=canvas.height=0;slot.card=null;
     }
     this.geometry.dispose();this.slots.clear();this.root.removeFromParent();this.root.clear();

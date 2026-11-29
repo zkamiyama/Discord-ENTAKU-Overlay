@@ -1,3 +1,4 @@
+import {StaticMisskeyAvatar,loadMisskeyAvatar,type MisskeyAvatarLoader} from '../shared/misskey-avatar.ts';
 import type {IntroducedNote,NoteIntroductionState} from '../../contracts/note-introduction.ts';
 
 const element=<K extends keyof HTMLElementTagNameMap>(tag:K,className:string,text?:string):HTMLElementTagNameMap[K]=>{
@@ -10,6 +11,7 @@ export class NoteIntroductionOverlay {
  private readonly host=element('article','note-introduction-position');
  private readonly surface=element('div','note-introduction-card');
  private readonly monogram=element('span','note-introduction-monogram');
+ private readonly avatar:StaticMisskeyAvatar;
  private readonly author=element('strong','note-introduction-author');
  private readonly source=element('span','note-introduction-source');
  private readonly body=element('p','note-introduction-body');
@@ -29,7 +31,10 @@ export class NoteIntroductionOverlay {
  private readonly resize=()=>this.scheduleFit();
  private readonly motionChanged=()=>{if(this.motion.matches&&this.animation)try{this.animation.finish();}catch{/* It may already have been cancelled. */}};
 
- constructor(layer:HTMLElement){
+ constructor(layer:HTMLElement,avatarLoader:MisskeyAvatarLoader=loadMisskeyAvatar){
+  this.avatar=new StaticMisskeyAvatar(()=>{
+   if(!this.disposed&&this.displayed&&this.phase!=='leaving'&&this.avatar.image)this.monogram.replaceChildren(this.avatar.image);
+  },avatarLoader);
   this.host.id='note-introduction';this.host.hidden=true;this.host.setAttribute('aria-label','紹介ノート');
   const header=element('header','note-introduction-header'),identity=element('div','note-introduction-identity');
   identity.append(this.author,this.source);this.monogram.setAttribute('aria-hidden','true');
@@ -63,7 +68,7 @@ export class NoteIntroductionOverlay {
   this.displayed=note;this.host.dataset.presentationId=String(note.presentationId);this.host.dataset.noteId=note.id;
   this.author.textContent=note.authorName||note.username;
   const segment=new Intl.Segmenter(undefined,{granularity:'grapheme'}).segment(note.authorName||note.username)[Symbol.iterator]().next().value;
-  this.monogram.textContent=segment?.segment??'•';
+  this.monogram.textContent=segment?.segment??'•';this.avatar.set(note.avatarKey);
   this.source.textContent=`@${note.username}${note.userHost?'@'+note.userHost:''} · ${new URL(note.instanceUrl).host}`;
   this.source.title=note.url;this.introducer.textContent=note.introducedBy||'VC';
   this.body.textContent=note.text;this.body.hidden=!note.text;
@@ -102,7 +107,7 @@ export class NoteIntroductionOverlay {
   }).catch(()=>{/* Replaced animations reject finished with AbortError. */});
  }
  private hide():void {
-  this.displayed=null;this.host.hidden=true;this.setPhase('hidden');
+  this.avatar.clear();this.displayed=null;this.host.hidden=true;this.setPhase('hidden');
   delete this.host.dataset.presentationId;delete this.host.dataset.noteId;
   this.body.textContent='';this.author.textContent='';this.source.textContent='';this.source.removeAttribute('title');this.introducer.textContent='';this.monogram.textContent='';this.attachments.textContent='';
  }

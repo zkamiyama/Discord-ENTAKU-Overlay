@@ -1,12 +1,22 @@
 import {boundedText} from '../bounded-body.ts';
 import {validOrigin} from '../security.ts';
-import {json} from '../http.ts';
+import {headers,json} from '../http.ts';
 import type {RouteContext,HttpRoute} from './context.ts';
 
 /** Local Dock writes share the server's same-origin restrictions. */
 export function misskeyRoutes(context:RouteContext):HttpRoute {
-  const {settings,misskey,misskeyStream,serial}=context;
+  const {settings,misskey,misskeyStream,noteIntroduction,misskeyAvatars,serial}=context;
   return async(request,url,port)=>{
+    if(request.method==='GET'){
+      const match=/^\/api\/misskey\/avatars\/([a-f0-9]{64})$/.exec(url.pathname);
+      if(match){
+        const key=match[1]!,current=()=>misskey.avatarSource(key)??noteIntroduction.avatarSource(key);
+        const source=current();if(!source||url.search)return json({error:'MISSKEY_AVATAR_NOT_FOUND'},404);
+        const image=await misskeyAvatars.get(source,()=>!!current());
+        if(!image||!current()||request.signal.aborted)return json({error:'MISSKEY_AVATAR_NOT_FOUND'},404);
+        return new Response(new Blob([image.bytes as Uint8Array<ArrayBuffer>]),{headers:headers(image.mime)});
+      }
+    }
     if(request.method==='GET'&&url.pathname==='/api/misskey')return json(misskey.snapshot());
     if(request.method==='GET'&&url.pathname==='/api/misskey/settings')return json(settings.misskey());
     if(request.method!=='POST'||!['/api/misskey/settings','/api/misskey/control'].includes(url.pathname))return;
