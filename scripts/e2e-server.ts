@@ -29,7 +29,7 @@ const noteIntroduction=syntheticIntroductions?new NoteIntroductionFeed(settingsS
   // Deliberately ignore abort here, so browser tests can exercise stale results.
   if(fixture?.delayMs)await Bun.sleep(fixture.delayMs);
   return Response.json(fixture?.note??{id:noteId,user:{id:'note-author',username:'creator',name:'映像実験室'},
-   visibility:'public',cw:null,files:[],createdAt:'2026-11-28T00:00:00.000Z',text:`音と映像が重なる、この瞬間が好き。 #NicoMiss (${noteId})`},
+   visibility:'public',cw:null,files:[],createdAt:'2026-11-28T00:00:00.000Z',text:`音と映像が重なる、この瞬間が好き。 #${DEFAULT_MISSKEY_SETTINGS.hashtag} (${noteId})`},
    {status:fixture?.status??200,headers:fixture?.headers??{}});
  }) as typeof fetch,
 }):undefined;
@@ -75,7 +75,7 @@ if(syntheticMisskey){
    // then let the overlay fetch the same avatar route as production.
    const response=await fetch('https://otomad.site/api/notes/search-by-tag',{method:'POST',
     headers:{'Content-Type':'application/json',Accept:'application/json','User-Agent':'ENTAKU-Overlay avatar probe'},
-    body:JSON.stringify({tag:'NicoMiss',limit:20}),redirect:'error',signal:AbortSignal.timeout(10000)});
+    body:JSON.stringify({tag:DEFAULT_MISSKEY_SETTINGS.hashtag,limit:20}),redirect:'error',signal:AbortSignal.timeout(10000)});
    if(!response.ok){void response.body?.cancel().catch(()=>{});return Response.json({stage:'search',status:response.status},{status:502});}
    const reader=response.body?.getReader(),chunks:Uint8Array[]=[];let size=0;
    if(!reader)return Response.json({stage:'empty-body'},{status:502});
@@ -97,8 +97,8 @@ if(syntheticMisskey){
    for(let i=0;i<count;i++){
     misskeyClock+=500;const id=String(++misskeyId);
     misskey.ingest({id,user:{id:'user'+id,username:'guest_'+id,avatarUrl:data.avatarUrl,name:['音楽と映像','Geometry Nodes','映像実験室','ENTAKUの視聴者'][i%4]},
-     visibility:'public',createdAt:new Date(misskeyClock).toISOString(),cw:null,tags:['nicomiss'],files:[],
-     text:data.text??`#NicoMiss ${['この瞬間の音と映像が好き。次の展開も楽しみ！','画面の奥に言葉が浮かんで、みんなで観ている感じがする。','今日の作品もすごい。細かいところまで見返したくなる。','色もリズムもぴったり。新しい表現にわくわくします。'][i%4]} ${id}`});
+     visibility:'public',createdAt:new Date(misskeyClock).toISOString(),cw:null,tags:[misskey.settings.hashtag],files:[],
+     text:data.text??`#${misskey.settings.hashtag} ${['この瞬間の音と映像が好き。次の展開も楽しみ！','画面の奥に言葉が浮かんで、みんなで観ている感じがする。','今日の作品もすごい。細かいところまで見返したくなる。','色もリズムもぴったり。新しい表現にわくわくします。'][i%4]} ${id}`});
     misskey.tick();
    }
   }else if(data.action==='note'){misskey.ingest(data.note);misskeyClock+=250;misskey.tick();}

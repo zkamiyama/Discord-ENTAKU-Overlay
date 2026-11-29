@@ -1,5 +1,6 @@
 import {validMisskeyAvatarKey} from './misskey-avatar.ts';
 /** Public social notes have an independent lifetime from voice state and recordings. */
+export const DEFAULT_MISSKEY_HASHTAG = '音朝生';
 export const MISSKEY_CARD_LIMIT = 30;
 export const MISSKEY_QUEUE_LIMIT = 60;
 export interface MisskeySettings {
@@ -33,7 +34,7 @@ export interface MisskeyState {
   recoveryTruncated:boolean;paused:boolean;
 }
 export function emptyMisskeyState():MisskeyState {
-  return {revision:0,status:'disabled',errorCode:null,instanceUrl:'https://otomad.site',hashtag:'NicoMiss',localOnly:true,includeHome:false,cards:[],queued:0,received:0,accepted:0,rejected:{},reconnects:0,lastEventAt:null,retryAt:null,recoveryTruncated:false,paused:false};
+  return {revision:0,status:'disabled',errorCode:null,instanceUrl:'https://otomad.site',hashtag:DEFAULT_MISSKEY_HASHTAG,localOnly:true,includeHome:false,cards:[],queued:0,received:0,accepted:0,rejected:{},reconnects:0,lastEventAt:null,retryAt:null,recoveryTruncated:false,paused:false};
 }
 const reasons=new Set<MisskeyRejectReason>(['invalid','not-public','remote','wrong-tag','sensitive','empty','blocked-word','blocked-user','repetition','duplicate','user-limit','queue-full','too-old','rate-limit']);
 const integer=(v:unknown,max=Number.MAX_SAFE_INTEGER):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0&&v<=max;

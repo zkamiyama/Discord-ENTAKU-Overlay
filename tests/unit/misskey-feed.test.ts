@@ -7,7 +7,7 @@ function fixture(patch:Partial<MisskeySettings>={}){
   let now=1_800_000_000_000;
   const settings={...DEFAULT_MISSKEY_SETTINGS,enabled:true,...patch};
   const feed=new MisskeyFeed(settings,()=>now);
-  const note=(id:string,userId='user'+id,text=`場面${id}についての投稿です #NicoMiss`)=>({id,createdAt:new Date(now).toISOString(),visibility:'public',text,cw:null,files:[],user:{id:userId,username:'tester',name:'投稿者'+id,host:null}});
+  const note=(id:string,userId='user'+id,text=`場面${id}についての投稿です #音朝生`)=>({id,createdAt:new Date(now).toISOString(),visibility:'public',text,cw:null,files:[],user:{id:userId,username:'tester',name:'投稿者'+id,host:null}});
   return {feed,settings,note,advance(ms:number){now+=ms;feed.tick();},get now(){return now;}};
 }
 
@@ -34,29 +34,29 @@ test('visible and queued notes share the user cap and a clear cannot evade the c
 
 test('ID and normalized body deduplication survive deletion, clear and recovery, then expire',()=>{
   const f=fixture();
-  const first=f.note('1','a','ＨＥＬＬＯ！ #NicoMiss');f.feed.ingest(first);f.feed.clear();
+  const first=f.note('1','a','ＨＥＬＬＯ！ #音朝生');f.feed.ingest(first);f.feed.clear();
   expect(f.feed.ingest(first,'recovery')).toBe(false);
-  expect(f.feed.ingest(f.note('2','b','hello #nicomiss'))).toBe(false);
+  expect(f.feed.ingest(f.note('2','b','hello #音朝生'))).toBe(false);
   expect(f.feed.snapshot().rejected.duplicate).toBe(2);
-  f.advance(600_001);expect(f.feed.ingest(f.note('3','c','hello #NicoMiss'))).toBe(true);
+  f.advance(600_001);expect(f.feed.ingest(f.note('3','c','hello #音朝生'))).toBe(true);
 });
 
 test('accepted cheers still obey content deduplication, user limits, cooldown and threat filtering in timed mode',()=>{
   const f=fixture({lifetimeMs:45000});
-  expect(f.feed.ingest(f.note('1','a','w'.repeat(20)+' #NicoMiss'))).toBe(true);
-  expect(f.feed.ingest(f.note('2','b','ｗ'.repeat(20)+' #NicoMiss'))).toBe(false);
-  const cheer=f.note('3','a','きた'+'あ'.repeat(30)+'！ #NicoMiss');
+  expect(f.feed.ingest(f.note('1','a','w'.repeat(20)+' #音朝生'))).toBe(true);
+  expect(f.feed.ingest(f.note('2','b','ｗ'.repeat(20)+' #音朝生'))).toBe(false);
+  const cheer=f.note('3','a','きた'+'あ'.repeat(30)+'！ #音朝生');
   expect(f.feed.ingest(cheer)).toBe(false);
   expect(f.feed.snapshot().rejected).toMatchObject({duplicate:1,'user-limit':1});
   f.feed.clear();expect(f.feed.ingest(cheer)).toBe(false);
-  expect(f.feed.ingest(f.note('4','c','きた'+'あ'.repeat(30)+'！殺してやる #NicoMiss'))).toBe(false);
+  expect(f.feed.ingest(f.note('4','c','きた'+'あ'.repeat(30)+'！殺してやる #音朝生'))).toBe(false);
   expect(f.feed.snapshot().rejected).toMatchObject({'rate-limit':1,'blocked-word':1});
   expect(f.feed.snapshot().rejected.repetition).toBeUndefined();
 });
 
 test('edits and deletions revoke visible and queued content, including deletion before recovery',()=>{
   const f=fixture();f.feed.ingest(f.note('1'));f.feed.ingest(f.note('2'));
-  f.feed.update('1',{text:'殺してやる #NicoMiss'});f.feed.remove('2');f.feed.remove('3');
+  f.feed.update('1',{text:'殺してやる #音朝生'});f.feed.remove('2');f.feed.remove('3');
   expect(f.feed.snapshot().cards).toEqual([]);expect(f.feed.trackedNoteIds).toEqual([]);
   expect(f.feed.ingest(f.note('3'),'recovery')).toBe(false);expect(f.feed.snapshot().rejected.duplicate).toBe(1);
 });
@@ -232,14 +232,14 @@ test('indefinite replacements preserve author fairness, cooldown and other cards
 
 test('indefinite cards deduplicate active IDs and full normalized text after cache expiry',()=>{
   const f=fixture({lifetimeMs:0,maxCards:3});
-  expect(f.feed.ingest(f.note('old','a','ＨＥＬＬＯ！ #NicoMiss'))).toBe(true);
+  expect(f.feed.ingest(f.note('old','a','ＨＥＬＬＯ！ #音朝生'))).toBe(true);
   f.advance(600_001);
-  expect(f.feed.ingest(f.note('old','other','different #NicoMiss'))).toBe(false);
-  expect(f.feed.ingest(f.note('copy','b','hello #nicomiss'))).toBe(false);
+  expect(f.feed.ingest(f.note('old','other','different #音朝生'))).toBe(false);
+  expect(f.feed.ingest(f.note('copy','b','hello #音朝生'))).toBe(false);
   expect(f.feed.snapshot().rejected.duplicate).toBe(2);
   expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['old']);
   f.feed.remove('old');
-  expect(f.feed.ingest(f.note('copy','b','hello #nicomiss'))).toBe(true);
+  expect(f.feed.ingest(f.note('copy','b','hello #音朝生'))).toBe(true);
   expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['copy']);
 });
 
@@ -297,12 +297,12 @@ test('initial history applies author, visibility, block and tombstone rules and 
 
 test('indefinite mode still filters cheers and cooldown, then replaces only the oldest card of that author',()=>{
   const f=fixture({lifetimeMs:0});
-  expect(f.feed.ingest(f.note('1','a','w'.repeat(20)+' #NicoMiss'))).toBe(true);
-  expect(f.feed.ingest(f.note('2','b','ｗ'.repeat(20)+' #NicoMiss'))).toBe(false);
-  const cheer=f.note('3','a','きた'+'あ'.repeat(30)+'！ #NicoMiss');
+  expect(f.feed.ingest(f.note('1','a','w'.repeat(20)+' #音朝生'))).toBe(true);
+  expect(f.feed.ingest(f.note('2','b','ｗ'.repeat(20)+' #音朝生'))).toBe(false);
+  const cheer=f.note('3','a','きた'+'あ'.repeat(30)+'！ #音朝生');
   expect(f.feed.ingest(cheer)).toBe(false);
   expect(f.feed.snapshot().rejected).toMatchObject({duplicate:1,'rate-limit':1});
-  expect(f.feed.ingest(f.note('4','c','きた'+'あ'.repeat(30)+'！殺してやる #NicoMiss'))).toBe(false);
+  expect(f.feed.ingest(f.note('4','c','きた'+'あ'.repeat(30)+'！殺してやる #音朝生'))).toBe(false);
   f.advance(10000);
   expect(f.feed.ingest(cheer)).toBe(true);
   expect(f.feed.snapshot().cards.map(c=>c.id)).toEqual(['3']);

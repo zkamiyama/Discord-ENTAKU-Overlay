@@ -1,13 +1,13 @@
 # Misskeyのハッシュタグ受信と3Dカード
 
-ENTAKUはMisskeyの`hashtag` Streamingチャンネルから公開ノートを受信し、人物の背後に最大30枚のカードを表示する。接続先とハッシュタグはDockから指定する。初期値は`https://otomad.site`と`NicoMiss`。受信は初期状態では無効で、Dockから有効にする。Discordに接続していないデモでも使える。
+ENTAKUはMisskeyの`hashtag` Streamingチャンネルから公開ノートを受信し、人物の背後に最大30枚のカードを表示する。接続先とハッシュタグはDockから指定する。初期値は`https://otomad.site`と`音朝生`。受信は初期状態では無効で、Dockから有効にする。更新前に保存済みのハッシュタグは自動変更しない。Discordに接続していないデモでも使える。
 
 初期実装は`feat/misskey-hashtag-cards`で追加し、この文書には`feat/vc-note-introduction`での安定性修正も反映した。外部仕様の調査日は2026-11-28 JST。初期設計は[ADR 0029](adr/0029-public-hashtag-cards.md)、平面メッシュと反復判定への変更は[ADR 0030](adr/0030-tilted-cards-and-phrase-moderation.md)、装飾の傾きを除く変更は[ADR 0031](adr/0031-screen-parallel-cards.md)に記録した。測定の生データは[実接続](measurements/misskey-live.json)と[画面に平行なカードの描画実験](measurements/misskey-upright.json)にある。各記録の対象ソースと条件を確認し、別のバージョンや実GPUの結果へ読み替えない。
 
 ## 使い始める
 
 1. Dockの「Misskey · ハッシュタグカード」で「受信先とハッシュタグ」を確認する。この欄は初期表示で開いている。
-2. 「接続先インスタンス」と「ハッシュタグ」を入力する。インスタンスは`otomad.site`のようなホスト名、または`https://otomad.site`のようなHTTPS URLを指定できる。タグは1つ指定し、`NicoMiss`・`#NicoMiss`・`＃NicoMiss`はいずれも使える。
+2. 「接続先インスタンス」と「ハッシュタグ」を入力する。インスタンスは`otomad.site`のようなホスト名、または`https://otomad.site`のようなHTTPS URLを指定できる。タグは1つ指定し、`音朝生`・`#音朝生`・`＃音朝生`はいずれも使える。
 3. 「受信・表示を有効にする」をオンにして「保存して反映」を押す。
 4. 「受信中」になったら購読が成立している。対象の新着ノートが採用されるとOverlayにカードが現れる。
 
@@ -22,7 +22,7 @@ ENTAKUはMisskeyの`hashtag` Streamingチャンネルから公開ノートを受
 | 項目 | 初期値 | 設定できる範囲・動作 |
 |---|---:|---|
 | 接続先 | otomad.site | Dockでは公開ホスト名またはHTTPS URLを指定する。保存時にHTTPS URLへそろえる。ポート・認証情報・パスは指定しない |
-| ハッシュタグ | NicoMiss | 先頭の`#`・`＃`は付いていても保存時に外す。1タグを購読 |
+| ハッシュタグ | 音朝生 | 先頭の`#`・`＃`は付いていても保存時に外す。1タグを購読 |
 | このインスタンスの投稿者だけ | オン | `user.host == null`で判定。オフなら接続先が認識しているリモート投稿も対象 |
 | ホーム公開も含める | オフ | オンでもフォロワー限定・ダイレクトは対象外 |
 | 最大表示数 | 30件 | 1〜30件。画面に多いと感じたら12〜20件などへ下げる |
@@ -60,7 +60,7 @@ Misskey公式のStreaming説明から、チャンネルの登録・購読・ノ�
 
 | 論点 | 確認結果 | 実装への反映 |
 |---|---|---|
-| 専用チャンネル | `hashtag`が存在し、認証不要。外側OR・内側ANDの`q`を受け取る [S1] | LTL全体を取得せず、`q:[["NicoMiss"]]`を購読 |
+| 専用チャンネル | `hashtag`が存在し、認証不要。外側OR・内側ANDの`q`を受け取る [S1] | LTL全体を取得せず、`q:[["音朝生"]]`を購読 |
 | 接続成立 | `pong:true`を付けたconnectに`connected`のACKを返す [S2] | socketのopenだけで「受信中」にしない |
 | 匿名の公開範囲 | `public`と`home`が候補。visitor policyやログイン必須設定で隠される場合もある [S1][S6] | 受信後にも公開範囲を検査し、homeは明示オプション |
 | ローカル判定 | 接続先が連合経由で認識したノートも対象 [S1] | 投稿者の`host`で判定。ノートの`localOnly`を投稿者所属の意味には使わない |

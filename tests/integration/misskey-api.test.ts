@@ -16,7 +16,7 @@ import {png} from '../helpers/png.ts';
 
 const until=async(predicate:()=>boolean)=>{const limit=performance.now()+3000;while(!predicate()){if(performance.now()>limit)throw Error('MISSKEY_TEST_TIMEOUT');await Bun.sleep(5);}};
 const BunWS=WebSocket as unknown as {new(url:string,options:{headers:Record<string,string>}):WebSocket};
-function note(id='1'){return {id,user:{id:'u'+id,username:'user_'+id,name:'Synthetic author'},visibility:'public',text:'MISSKEY_PUBLIC_BODY '+id+' #NicoMiss',tags:['nicomiss'],createdAt:new Date().toISOString(),cw:null,files:[]};}
+function note(id='1'){return {id,user:{id:'u'+id,username:'user_'+id,name:'Synthetic author'},visibility:'public',text:'MISSKEY_PUBLIC_BODY '+id+' #音朝生',tags:['音朝生'],createdAt:new Date().toISOString(),cw:null,files:[]};}
 function fixture(store?:SettingsStore,studioStore?:StudioStore,avatarStore?:AvatarStore,misskeyAvatarFetch?:typeof fetch){
  const engine=new AppEngine({source:'demo',serverEpoch:'misskey-test'});for(const e of demoEvents())engine.apply(e);
  const settingsStore=store??new SettingsStore(null,{...defaultSettings(),misskey:{...DEFAULT_MISSKEY_SETTINGS,enabled:true}});
