@@ -8,7 +8,7 @@ export type ConnectionStatus = 'disconnected' | 'discovering' | 'authorizing' | 
 export type Vec3 = readonly [number, number, number];
 export interface Participant {
   userId: string; channelId: string; username: string; displayName: string;
-  avatarUrl?: string; nick?: string; globalName?: string;
+  avatarUrl?: string; iconAssetId?: string; nick?: string; globalName?: string;
   presence: Presence; speaking: SpeakingState;
   voice: { selfMute: boolean; selfDeaf: boolean; serverMute: boolean; serverDeaf: boolean };
 }
@@ -39,7 +39,7 @@ export interface CameraPlan {
   studioHidden?: boolean; safetyReason?: string; composition?: 'SPLIT' | 'WIDE' | 'SINGLE_OTS' | 'SINGLE_CLEAN' | 'TWO_SHOT' | 'MODERATOR_SINGLE' | 'MODERATOR_TWO'; foregroundUserId?: string; visibilityReason?: string;
 }
 export interface AppSnapshot {
-  protocolVersion: 1; serverEpoch: string; seq: number; revision: number; serverNowMs: number; clockRate?: number;
+  protocolVersion: 2; serverEpoch: string; seq: number; revision: number; serverNowMs: number; clockRate?: number;
   connection: ConnectionStatus; errorCode?: string; channel: Channel | null;
   studio: StudioScene;
   speech:Array<{userId:string;activeMs:number;ratio:number;qualified:boolean;speechWindowMs?:number;speechMs10s?:number}>;

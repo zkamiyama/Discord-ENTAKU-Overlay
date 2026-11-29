@@ -28,6 +28,7 @@ add('START-HERE.md',await readFile('docs/getting-started.md'));
 add('README.md',await readFile('README.md'));
 add('LICENSE',await readFile('LICENSE'));
 add('THIRD_PARTY_NOTICES.md',await readFile('THIRD_PARTY_NOTICES.md'));
+add('config/note-introduction.json',await readFile('config/note-introduction.json'));
 for(const [target,source] of Object.entries({
   'licenses/Bun-LICENSE.md':'licenses/Bun-LICENSE.md',
   'licenses/Apache-2.0.txt':'licenses/Apache-2.0.txt',
@@ -35,6 +36,14 @@ for(const [target,source] of Object.entries({
   'licenses/Spark-LICENSE.txt':'node_modules/@sparkjsdev/spark/LICENSE',
   'licenses/Phosphor-LICENSE.txt':'node_modules/@phosphor-icons/core/LICENSE',
   'licenses/fflate-LICENSE.txt':'node_modules/fflate/LICENSE',
+  'licenses/mfm-js-LICENSE.txt':'node_modules/mfm-js/LICENSE',
+  'licenses/emoji-data-NOTICES.txt':'node_modules/@misskey-dev/emoji-data/LICENSE',
+  'licenses/emoji-data-LICENSE-CODE.txt':'node_modules/@misskey-dev/emoji-data/LICENSE-CODE',
+  'licenses/emoji-data-LICENSE-CLDR.txt':'node_modules/@misskey-dev/emoji-data/LICENSE-CLDR',
+  'licenses/emoji-data-LICENSE-EMOJILIB.txt':'node_modules/@misskey-dev/emoji-data/LICENSE-EMOJILIB',
+  'licenses/emoji-data-LICENSE-TWEMOJI-PARSER.txt':'node_modules/@misskey-dev/emoji-data/LICENSE-TWEMOJI-PARSER',
+  'licenses/emoji-data-LICENSE-TWEMOJI.txt':'node_modules/@misskey-dev/emoji-data/LICENSE-TWEMOJI',
+  'licenses/emoji-data-LICENSE-FLUENT-EMOJI.txt':'node_modules/@misskey-dev/emoji-data/LICENSE-FLUENT-EMOJI',
   'licenses/meshoptimizer-LICENSE.md':'node_modules/meshoptimizer/LICENSE.md',
   'licenses/Draco-README.md':'node_modules/three/examples/jsm/libs/draco/README.md',
   'licenses/Basis-README.md':'node_modules/three/examples/jsm/libs/basis/README.md',

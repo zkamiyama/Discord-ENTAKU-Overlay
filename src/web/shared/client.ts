@@ -1,20 +1,41 @@
+import type {FramePerformance} from '../../contracts/diagnostics.ts';
+import {StateReceiver} from '../../contracts/state-stream.ts';
 import type {Command} from '../../contracts/commands.ts';
 import type {VcChatState} from '../../contracts/vc-chat.ts';
+import {parseMisskeyState,type MisskeyState,type MisskeySettings} from '../../contracts/misskey.ts';
+import {parseNoteIntroductionState,type NoteIntroductionState,type NoteIntroductionSettings} from '../../contracts/note-introduction.ts';
+import {validateNoteIntroductionSettings} from '../../note-introduction/settings.ts';
 import type { StudioBundle } from '../../studio/store.ts';
 import type { StoredImage } from '../../assets/store.ts';
 import type {StoredGaussianAsset} from '../../assets/gaussian-store.ts';
 import type {GaussianAvatarManifest} from '../../assets/gaussian-profile.ts';
 import type { AppSnapshot } from '../../contracts/domain.ts';
+import {ENVIRONMENT_LIMITS,type EnvironmentStatus,type EnvironmentInspection,type EnvironmentImportResult,type EnvironmentExportRequest,type EnvironmentImportRequest} from '../../environment/types.ts';
+const commandConnectionChanged=()=>new Error('接続が切り替わりました。操作結果は再同期後の状態で確認してください');
 export class StudioClient {
+  readonly environmentPreview=typeof location!=='undefined'&&new URLSearchParams(location.search).get('environment')==='preview';
   state: AppSnapshot | null = null;
   connected = false;
   chat:VcChatState|null=null;
   onChat:(state:VcChatState|null)=>void=()=>{};
   private wantsChat=false;
-  watchChat():void{this.wantsChat=true;if(this.connected)this.socket?.send(JSON.stringify({type:'vc-chat-subscribe'}));}
+  watchChat():void{if(this.environmentPreview)return;this.wantsChat=true;if(this.greeted)this.send({type:'vc-chat-subscribe'});}
+  misskey:MisskeyState|null=null;
+  onMisskey:(state:MisskeyState|null)=>void=()=>{};
+  private wantsMisskey=false;
+  watchMisskey():void{if(this.environmentPreview)return;this.wantsMisskey=true;if(this.greeted)this.send({type:'misskey-subscribe'});}
+  noteIntroduction:NoteIntroductionState|null=null;
+  onNoteIntroduction:(state:NoteIntroductionState|null)=>void=()=>{};
+  private wantsNoteIntroduction=false;
+  watchNoteIntroduction():void{if(this.environmentPreview)return;this.wantsNoteIntroduction=true;if(this.greeted)this.send({type:'note-introduction-subscribe'});}
   private socket: WebSocket | null = null;
+  private lifetime:AbortController|null=null;
+  private greeted=false;
+  private readonly stream=new StateReceiver();
+  private awaitingFull=false;
   private offset = 0;
   private bestRtt = Infinity;
+  private pingSentAt:number|undefined;
   private lastMessage=0;
   private stateReceivedAt=0;
   private watchdog?:ReturnType<typeof setInterval>;
@@ -25,78 +46,232 @@ export class StudioClient {
   onConnection: (status: string) => void = () => {};
   constructor(
     private readonly createSocket: (url: string) => WebSocket = url => new WebSocket(url),
-    private readonly socketUrl: () => string = () => `ws://${location.host}/ws`,
+    private readonly socketUrl: () => string = () => {
+      const url=new URL('/ws',location.href);url.protocol=location.protocol==='https:'?'wss:':'ws:';
+      if(this.environmentPreview)url.searchParams.set('environment','preview');
+      return url.href;
+    },
     private readonly retryMs = 2000,
+    private readonly staleMs = 10_000,
   ) {}
   private clearTimers(): void {
     clearTimeout(this.retry); clearInterval(this.pingTimer); clearInterval(this.watchdog);
     this.retry = this.pingTimer = this.watchdog = undefined;
   }
+  private detach():WebSocket|null {
+    const previous=this.socket;this.socket=null;
+    this.clearTimers();this.stream.reset();this.awaitingFull=false;
+    this.greeted=false;this.pingSentAt=undefined;
+    this.lifetime?.abort(commandConnectionChanged());this.lifetime=null;
+    this.connected=false;this.chat=null;
+    if(previous)previous.onmessage=previous.onclose=previous.onerror=null;
+    this.onChat(null);
+    this.misskey=null;this.onMisskey(null);
+    this.noteIntroduction=null;this.onNoteIntroduction(null);
+    return previous;
+  }
   disconnect(): void {
-    this.clearTimers();
-    const previous = this.socket; this.socket = null;
-    this.connected = false; this.chat = null; this.onChat(null);
-    previous?.close(1000, 'CLIENT_STOPPED');
+    const previous=this.detach();
+    try{previous?.close(1000,'CLIENT_STOPPED');}catch{/* The detached connection no longer owns state. */}
+  }
+  private lost(socket:WebSocket,code:number,reason?:string):void {
+    if(this.socket!==socket)return;
+    this.detach();
+    // Do not wait for a closing handshake from an unresponsive peer. The
+    // detached socket's eventual events cannot affect its replacement.
+    if(reason)try{socket.close(code,reason);}catch{/* Already closed. */}
+    this.onConnection(code===1008?'接続設定を確認してください':'再接続待ち');
+    if(code!==1008)this.retry=setTimeout(()=>this.connect(),this.retryMs);
+  }
+  private send(message:unknown):boolean {
+    const socket=this.socket;
+    if(socket?.readyState!==1)return false;
+    try{socket.send(JSON.stringify(message));return true;}
+    catch{this.lost(socket,4000,'SEND_FAILED');return false;}
   }
   connect(): void {
     // Detach the old owner before closing: even synchronous/late close events
     // must not reset a replacement connection or schedule another reconnect.
     this.disconnect();
     this.onConnection('接続中');
-    const socket = this.createSocket(this.socketUrl()); this.socket = socket;
+    let socket:WebSocket;
+    try{socket=this.createSocket(this.socketUrl());}
+    catch{this.onConnection('再接続待ち');this.retry=setTimeout(()=>this.connect(),this.retryMs);return;}
+    this.socket=socket;this.lifetime=new AbortController();this.lastMessage=performance.now();
+    // A peer that never sends hello is just as stale as an established peer
+    // that stops sending messages. Start monitoring at socket creation.
+    this.watchdog=setInterval(()=>{
+      if(this.socket!==socket)return;
+      if(performance.now()-this.lastMessage>=this.staleMs)this.lost(socket,4000,'STALE');
+    },Math.min(1000,this.staleMs));
     socket.onmessage = event => {
       if (this.socket !== socket) return;
-      this.lastMessage=performance.now();
-      try {
-        const message = JSON.parse(String(event.data));
+      let message:Record<string,unknown>;
+      try{
+        const value:unknown=JSON.parse(String(event.data));
+        if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('INVALID_MESSAGE');
+        message=value as Record<string,unknown>;
+      }catch{if(this.greeted)this.resync();return;}
         if (message.type === 'hello') {
-          this.connected = true; this.bestRtt = Infinity;
-          this.onConnection('接続済み'); this.ping();if(this.wantsChat)this.watchChat();
-          clearInterval(this.watchdog);this.watchdog=setInterval(()=>{if(performance.now()-this.lastMessage>10000){this.connected=false;socket.close(4000,'STALE');}},1000);
-          clearInterval(this.pingTimer); this.pingTimer = setInterval(() => this.ping(), 5000);
-        } else if (message.type === 'snapshot' && message.state?.protocolVersion === 1) {
-          const state = message.state as AppSnapshot;
-          if (state.serverEpoch !== this.epoch) { this.epoch = state.serverEpoch; this.bestRtt = Infinity; }
-          if (this.bestRtt === Infinity) this.offset = state.serverNowMs - performance.now();
-          this.state = state; this.stateReceivedAt=performance.now(); this.onState(state);
+          if(this.greeted)return;
+          this.greeted=true;this.bestRtt=Infinity;this.lastMessage=performance.now();
+          this.onConnection('状態を同期中');this.ping();if(this.wantsChat)this.watchChat();if(this.wantsMisskey)this.watchMisskey();if(this.wantsNoteIntroduction)this.watchNoteIntroduction();
+          if(this.socket!==socket)return;
+          this.pingTimer=setInterval(()=>this.ping(),5000);
+        } else if (!this.greeted)return;
+        else if (message.type === 'snapshot'||message.type==='snapshot-delta') {
+          if(this.awaitingFull&&message.type!=='snapshot')return;
+          const state=this.stream.accept(message);
+          if(!state){this.resync();return;}
+          this.awaitingFull=false;this.lastMessage=performance.now();
+          const recovered=!this.connected;this.connected=true;
+          // Duplicate full frames are liveness evidence, not a new playback
+          // clock origin or a reason to rebuild unchanged scene resources.
+          if(state!==this.state){
+            if(state.serverEpoch!==this.epoch){this.epoch=state.serverEpoch;this.bestRtt=Infinity;this.pingSentAt=undefined;}
+            if(this.bestRtt===Infinity)this.offset=state.serverNowMs-this.lastMessage;
+            this.state=state;this.stateReceivedAt=this.lastMessage;this.onState(state);
+          }
+          if(recovered&&this.socket===socket)this.onConnection('接続済み');
         } else if(message.type==='vc-chat'&&this.wantsChat&&message.state){
           this.chat=message.state as VcChatState;this.onChat(this.chat);
+        } else if(message.type==='misskey'&&this.wantsMisskey){
+          const state=parseMisskeyState(message.state);
+          // Malformed social data must never retain an earlier on-air card.
+          if(!state){this.misskey=null;this.onMisskey(null);return;}
+          if(this.misskey&&state.revision<this.misskey.revision)return;
+          this.misskey=state;this.onMisskey(state);
+        } else if(message.type==='note-introduction'&&this.wantsNoteIntroduction){
+          this.acceptNoteIntroduction(message.state);
         } else if (message.type === 'pong') {
-          const rtt = performance.now() - message.clientTime;
-          if (rtt >= 0 && rtt < this.bestRtt) { this.bestRtt = rtt; this.offset = message.serverTime - (performance.now() + message.clientTime) / 2; }
+          if(message.clientTime!==this.pingSentAt||typeof message.clientTime!=='number'||typeof message.serverTime!=='number'||!Number.isFinite(message.serverTime))return;
+          const time=performance.now(),rtt=time-message.clientTime;this.pingSentAt=undefined;
+          if(rtt>=0&&rtt<this.bestRtt){this.bestRtt=rtt;this.offset=message.serverTime-(time+message.clientTime)/2;}
         }
-      } catch { this.onConnection('状態の受信に失敗しました'); }
     };
-    socket.onclose = event => {
-      if (this.socket !== socket) return;
-      this.socket = null; this.clearTimers();
-      this.connected = false; this.chat=null;this.onChat(null);clearInterval(this.pingTimer); clearInterval(this.watchdog); this.onConnection(event.code === 1008 ? '接続設定を確認してください' : '再接続待ち');
-      if (event.code !== 1008) this.retry = setTimeout(() => this.connect(), this.retryMs);
-    };
+    socket.onclose=event=>this.lost(socket,event.code);
+    socket.onerror=()=>this.lost(socket,4000,'CONNECTION_FAILED');
   }
   now(): number { return this.state?.source==='replay'?this.state.serverNowMs+(performance.now()-this.stateReceivedAt)*(this.state.clockRate??1):performance.now()+this.offset; }
-  private ping(): void { if (this.socket?.readyState === 1 /* WebSocket.OPEN */) this.socket.send(JSON.stringify({ type: 'ping', clientTime: performance.now() })); }
-  resync():void {if(this.socket?.readyState===1)this.socket.send(JSON.stringify({type:'resync'}));}
+  private ping():void {this.pingSentAt=performance.now();this.send({type:'ping',clientTime:this.pingSentAt});}
+  resync():void {
+    if(!this.greeted||this.awaitingFull)return;
+    this.awaitingFull=true;this.connected=false;this.onConnection('再同期中');this.send({type:'resync'});
+  }
   async command(command: Command, expectedRevision = this.state?.revision): Promise<void> {
     await this.requestCommand(command,expectedRevision);
   }
   async requestCommand(command: Command, expectedRevision = this.state?.revision): Promise<Record<string,unknown>> {
-    if (!this.state) throw new Error('サーバーとの接続を確認してください');
+    this.assertEditable();
+    if (!this.connected||!this.state||!this.stream.ready||!this.lifetime) throw new Error('サーバーとの接続を確認してください');
+    const lifetime=this.lifetime;
     const response = await fetch('/api/commands', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...command, requestId: crypto.randomUUID(), expectedRevision }) });
+      signal:lifetime.signal,body: JSON.stringify({ ...command, requestId: crypto.randomUUID(), expectedRevision }) });
     const result = await response.json();
+    // Aborting transport cannot undo an already committed server operation.
+    // Never retry it automatically or treat a prior connection's reply as new.
+    if(lifetime!==this.lifetime||lifetime.signal.aborted)throw commandConnectionChanged();
     if (!response.ok) throw new Error(result.error ?? 'COMMAND_FAILED');
     return result;
   }
-  reportRender(status:string,frameMs:number,drawCalls:number,triangles:number,exposure?:{exposure:number;exposureStatus:string;authoredLights:number;fallbackLights:boolean;qualityStatus?:string;shadowLights?:number;msaaSamples?:number}):void{
-    if(this.connected&&this.socket?.readyState===1 /* WebSocket.OPEN */)this.socket.send(JSON.stringify({type:'render-status',status,frameMs,drawCalls,triangles,...exposure}));
+  reportRender(status:string,frameMs:number,drawCalls:number,triangles:number,exposure?:{exposure:number;exposureStatus:string;authoredLights:number;fallbackLights:boolean;qualityStatus?:string;shadowLights?:number;msaaSamples?:number},metrics?:FramePerformance):void{
+    if(this.greeted)this.send({type:'render-status',status,frameMs,drawCalls,triangles,...exposure,...metrics});
+  }
+  async misskeySettings():Promise<{generation:number;settings:MisskeySettings}>{
+    const lifetime=this.lifetime;
+    if(!lifetime)throw new Error('サーバーとの接続を確認してください');
+    const value=await (await this.localFetch('/api/misskey/settings',{signal:lifetime.signal})).json();
+    if(lifetime!==this.lifetime||lifetime.signal.aborted)throw commandConnectionChanged();
+    return value;
+  }
+  async setMisskeySettings(settings:MisskeySettings,generation:number):Promise<{generation:number;settings:MisskeySettings}>{
+    return this.misskeyRequest('/api/misskey/settings',{settings,generation}) as Promise<{generation:number;settings:MisskeySettings}>;
+  }
+  async controlMisskey(action:'clear'|'pause',paused?:boolean):Promise<void>{
+    await this.misskeyRequest('/api/misskey/control',action==='pause'?{action,paused}:{action});
+  }
+  private async misskeyRequest(url:string,body:unknown):Promise<unknown>{
+    this.assertEditable();
+    if(!this.connected||!this.lifetime)throw new Error('サーバーとの接続を確認してください');
+    const lifetime=this.lifetime;
+    const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:lifetime.signal});
+    const result=await response.json();
+    if(lifetime!==this.lifetime||lifetime.signal.aborted)throw commandConnectionChanged();
+    if(!response.ok)throw new Error(result.error??'MISSKEY_REQUEST_FAILED');
+    return result;
+  }
+  private acceptNoteIntroduction(value:unknown):NoteIntroductionState|null {
+    const state=parseNoteIntroductionState(value);
+    if(!state){this.noteIntroduction=null;this.onNoteIntroduction(null);return null;}
+    if(this.noteIntroduction&&state.revision<this.noteIntroduction.revision)return state;
+    this.noteIntroduction=state;this.onNoteIntroduction(state);return state;
+  }
+  async noteIntroductionSettings():Promise<{generation:number;settings:NoteIntroductionSettings}>{
+    return this.noteIntroductionSettingsResponse(await this.noteIntroductionRequest('/api/note-introduction/settings'));
+  }
+  async setNoteIntroductionSettings(settings:NoteIntroductionSettings,generation:number):Promise<{generation:number;settings:NoteIntroductionSettings}>{
+    return this.noteIntroductionSettingsResponse(await this.noteIntroductionRequest('/api/note-introduction/settings',{settings,generation}));
+  }
+  private noteIntroductionSettingsResponse(value:unknown):{generation:number;settings:NoteIntroductionSettings}{
+    if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('NOTE_INTRODUCTION_SETTINGS_INVALID');
+    const result=value as {generation:number;settings:unknown};
+    if(!Number.isSafeInteger(result.generation)||result.generation<0)throw new Error('NOTE_INTRODUCTION_SETTINGS_INVALID');
+    return {generation:result.generation,settings:validateNoteIntroductionSettings(result.settings)};
+  }
+  async dismissNoteIntroduction(revision:number):Promise<void>{
+    const result=await this.noteIntroductionRequest('/api/note-introduction/control',{action:'dismiss',revision}) as {state?:unknown};
+    if(!this.acceptNoteIntroduction(result?.state))throw new Error('NOTE_INTRODUCTION_STATE_INVALID');
+  }
+  private async noteIntroductionRequest(url:string,body?:unknown):Promise<unknown>{
+    if(body!==undefined)this.assertEditable();
+    if(!this.connected||!this.state||!this.stream.ready||!this.lifetime)throw new Error('サーバーとの接続を確認してください');
+    const lifetime=this.lifetime;
+    const response=await fetch(url,{...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),signal:lifetime.signal});
+    const result=await response.json().catch(()=>({error:'NOTE_INTRODUCTION_REQUEST_FAILED'}));
+    if(lifetime!==this.lifetime||lifetime.signal.aborted)throw commandConnectionChanged();
+    if(!response.ok){
+      // A newer link may have arrived while the operator clicked dismiss. Keep
+      // it on air, then request its current state through the same subscription.
+      if(response.status===409&&url.endsWith('/control'))this.watchNoteIntroduction();
+      throw new Error(result?.error??'NOTE_INTRODUCTION_REQUEST_FAILED');
+    }
+    return result;
   }
   async localFetch(url:string,init:RequestInit={}):Promise<Response>{
     const response=await fetch(url,init);
     if(!response.ok){const result=await response.json().catch(()=>({}));throw new Error(result.error??'REQUEST_FAILED');}
     return response;
   }
+  async environmentStatus(signal?:AbortSignal):Promise<EnvironmentStatus>{
+    return this.environmentRequest('/api/environment',{signal},response=>response.json());
+  }
+  async exportEnvironment(request:EnvironmentExportRequest,signal?:AbortSignal):Promise<Blob>{
+    return this.environmentRequest('/api/environment/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request),signal},response=>response.blob());
+  }
+  async inspectEnvironment(file:File,signal?:AbortSignal):Promise<EnvironmentInspection>{
+    if(file.size>ENVIRONMENT_LIMITS.archiveBytes)throw new Error('ENVIRONMENT_ARCHIVE_TOO_LARGE');
+    const form=new FormData();form.set('archive',file,file.name);
+    return this.environmentRequest('/api/environment/inspect',{method:'POST',body:form,signal},response=>response.json());
+  }
+  async importEnvironment(file:File,request:EnvironmentImportRequest,signal?:AbortSignal):Promise<EnvironmentImportResult>{
+    if(file.size>ENVIRONMENT_LIMITS.archiveBytes)throw new Error('ENVIRONMENT_ARCHIVE_TOO_LARGE');
+    const form=new FormData();form.set('archive',file,file.name);
+    form.set('sha256',request.sha256);form.set('expectedRevision',String(request.expectedRevision));form.set('expectedGeneration',String(request.expectedGeneration));
+    return this.environmentRequest('/api/environment/import',{method:'POST',body:form,signal},response=>response.json());
+  }
+  private async environmentRequest<T>(url:string,init:RequestInit,read:(response:Response)=>Promise<T>):Promise<T>{
+    if(init.method&&init.method!=='GET')this.assertEditable();
+    if(!this.connected||!this.state||!this.stream.ready||!this.lifetime)throw new Error('サーバーとの接続を確認してください');
+    const lifetime=this.lifetime,signal=init.signal?AbortSignal.any([lifetime.signal,init.signal]):lifetime.signal;
+    const response=await fetch(url,{...init,signal});
+    const result=response.ok?await read(response):await response.json().catch(()=>({error:'ENVIRONMENT_REQUEST_FAILED'}));
+    if(lifetime!==this.lifetime||lifetime.signal.aborted)throw commandConnectionChanged();
+    signal.throwIfAborted();
+    if(!response.ok)throw new Error((result as {error?:string}).error??'ENVIRONMENT_REQUEST_FAILED');
+    return result as T;
+  }
   async importStudio(files:readonly File[],entry?:string):Promise<StudioBundle>{
+    this.assertEditable();
     const form=new FormData();
     if(entry)form.set('entry',entry);
     if(files.length===1&&/\.zip$/i.test(files[0]!.name))form.set('archive',files[0]!);
@@ -104,6 +279,7 @@ export class StudioClient {
     return (await this.localFetch('/api/studio/import',{method:'POST',body:form})).json();
   }
   async importImage(file: Blob): Promise<StoredImage> {
+    this.assertEditable();
     const response=await fetch('/api/assets',{method:'POST',headers:{'Content-Type':file.type},body:file});
     const value=await response.json();if(!response.ok)throw new Error(value.error??'ASSET_IMPORT_FAILED');return value as StoredImage;
   }
@@ -114,6 +290,7 @@ export class StudioClient {
     return (await this.localFetch(`/api/gaussian-assets/${encodeURIComponent(assetId)}`)).json();
   }
   async importGaussian(file:File,proxy?:File,preview?:File):Promise<StoredGaussianAsset> {
+    this.assertEditable();
     const form=new FormData();
     form.set(/\.zip$/i.test(file.name)?'archive':'splat',file,file.name);
     if(proxy)form.set('proxy',proxy,proxy.name);
@@ -125,13 +302,22 @@ export class StudioClient {
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({manifest}),
     })).blob();
   }
-  async customImage(assetId:string):Promise<ImageBitmap>{
-    const response=await fetch(`/api/assets/${encodeURIComponent(assetId)}`);
-    if(!response.ok)throw new Error('ASSET_NOT_FOUND');return createImageBitmap(await response.blob());
+  async customImage(assetId:string,signal?:AbortSignal):Promise<ImageBitmap>{
+    const response=await fetch(`/api/assets/${encodeURIComponent(assetId)}`,{signal});
+    if(!response.ok)throw new Error('ASSET_NOT_FOUND');
+    return this.decodeImage(await response.blob(),signal);
   }
-  async avatar(userId: string): Promise<ImageBitmap> {
-    const response = await fetch(`/api/avatars/${encodeURIComponent(userId)}`);
+  async avatar(userId: string,signal?:AbortSignal,iconAssetId?:string): Promise<ImageBitmap> {
+    const url=iconAssetId?`/api/assets/${encodeURIComponent(iconAssetId)}`:`/api/avatars/${encodeURIComponent(userId)}`;
+    const response = await fetch(url,{signal});
     if (!response.ok) throw new Error('AVATAR_UNAVAILABLE');
-    return createImageBitmap(await response.blob(), { imageOrientation: 'flipY' });
+    return this.decodeImage(await response.blob(),signal,{imageOrientation:'flipY'});
   }
+  private async decodeImage(blob:Blob,signal?:AbortSignal,options?:ImageBitmapOptions):Promise<ImageBitmap>{
+    signal?.throwIfAborted();
+    const bitmap=await createImageBitmap(blob,options);
+    if(signal?.aborted){bitmap.close();signal.throwIfAborted();}
+    return bitmap;
+  }
+  private assertEditable():void {if(this.environmentPreview)throw new Error('ENVIRONMENT_PREVIEW_READ_ONLY');}
 }

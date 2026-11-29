@@ -1,0 +1,97 @@
+# アーキテクチャの現状
+
+対象はブランチ`feat/vc-note-introduction`。環境パッケージを含むコミット`64a91a6`から分岐し、VCチャットのURLからノートを紹介するカードを追加した。この文書と同じコミットの実装を説明する。mainと配布済みの実行ファイルへの反映は、PRとリリースの状態で確認する。
+
+最新HEADの検証結果は[対象ブランチのCI](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/actions?query=branch%3Afeat%2Fvc-note-introduction)を参照する。過去の合格を新しいHEADへ流用しない。[2026-11-27の引き継ぎ](handoff-2026-11-27.md)はa160eac／67bac9e時点の記録として保持する。
+
+## 構成
+
+| 層 | 主な所有者 | 役割 |
+|---|---|---|
+| 通話入力とドメイン | Discord provider、AppEngine | 参加者、発話、席、カメラ計画を更新する。席のない退出者の履歴を解放する |
+| 公開ノート | MisskeyStream、MisskeyFeed | 匿名hashtag購読、有限の補完、審査、表示30件＋待機60件、削除と期限を扱う。通話状態や録画へ本文を入れない |
+| ノート紹介 | VcChatFeed、NoteIntroductionFeed | チャットの新しいURLから公開ノートを取得し、表示1件と最新の取得待ち1件を管理する。Dockで終了する |
+| 設定操作 | WorkQueue、SettingsService | 受付数と要求の寿命を管理し、素材検証後に状態変更と保存を実行する |
+| 環境の共有 | EnvironmentService、environment/package | 現在の設定と素材をZIPで移す。確認後の競合を検査し、保存時の出演者は独立したプレビューへ渡す |
+| 保存 | SettingsStore、SessionWriter | SQLiteへ設定と現在の座席を同時に保存する。通常の座席保存はチャンネルごとの最新変更へまとめる |
+| 素材 | AvatarStore、StudioStore、PresetStore | 内容で識別する素材、named preset、インポート検査を扱う |
+| 状態通信 | StatePublisher、StateReceiver、StudioClient | 全状態と差分を検証し、欠落時に再同期する。古い接続からの応答を反映しない |
+| 表示状態 | OverlayScene、ScenePresentation、StudioVisual | 完成済みのスタジオとカメラを組み合わせ、参加者・発話を継続更新する |
+| 資源 | ResourceCache、StudioModelRegistry、AlphaFieldQueue | 共有参照、所有者による取り消し、遅れて完了した資源の破棄を扱う |
+| 描画 | ProgramRenderer、GaussianRuntime | 世界座標の影・反射対象を共有し、視点ごとのLoD・ソート・描画先を管理する |
+
+ライブラリはThree.js 0.187.0、Spark 2.4.0、fflate 0.8.3に加え、MFMを静的テキストへ変換するため`mfm-js 0.28.0`を使用する。保存はBun 1.4.4標準の`bun:sqlite`を使う。[ADR 0026](adr/0026-state-stream-and-resource-ownership.md)、[ADR 0027](adr/0027-durable-settings-and-command-transactions.md)、[ADR 0028](adr/0028-render-generation-and-screen-halo.md)、[ADR 0029](adr/0029-public-hashtag-cards.md)、[ADR 0030](adr/0030-tilted-cards-and-phrase-moderation.md)、[ADR 0031](adr/0031-screen-parallel-cards.md)に判断と代替案を記録した。
+
+## 障害時の動作
+
+差分の連番が途切れた場合は最後の確定状態を残し、全状態を要求する。同期が戻るまで編集コマンドは送らない。接続の置換で古いHTTP要求とハンドラーを終了し、成功したか不明な変更操作を自動再送しない。最初の状態を待つ間はSTATE_WAITING、同期を失った場合はSTATE_STALEを報告する。
+
+変更操作の受付上限は実行中を含め8件。待機中の要求が取り消されたら受付枠を解放する。すでに始まった保存操作はcommitまたはrollbackまで完了させる。競合はHTTP 409、書込み失敗は500、入力や素材の検証失敗は422で返す。停止時も実行中の変更と最後の座席保存を待つ。
+
+スタジオの候補が失敗しても、完成済みの表示とカメラ計画を保持する。同じ設定のスタジオ読み込みと画質処理は500ms、2,000ms後に最大2回再試行する。画像workerは64件の受付上限と15秒のタイムアウトを持ち、実行中の処理を取り消した場合はworkerを終了する。GLBなどの取り消せないデコーダー処理は、遅れて完了した資源を破棄する。
+
+3DGSは元の大きさのSplatから発話マスクを作り、画面上の距離計算で外側グローを生成する。新しい視点はLoDとソートの準備を進め、初回から描画予算内の選択を使う。分割画面では各描画先の実画素viewportを復元する。[描画パイプライン](render-pipeline.md)と[発話グロー](gaussian-speech-glow.md)に詳細を記載する。
+
+Misskeyはsocketのopenと購読ACKを区別し、切断時に表示と待機を消してから再接続する。補完は最近2分、最大100件×3要求に限定し、埋まらない欠落をUIへ表示する。HTTP 429の`Retry-After`は1時間を超えても期限を保持し、再接続後も早く再試行しない。待機中に停止した場合はタイマーを取り消す。表示対象の削除・編集通知でも即時取り下げる。既存の通信と別の購読を使い、古い接続のHTTP応答・イベントは無効にする。[利用・調査記録](misskey-hashtag-cards.md)に実接続で確認できた範囲を記載した。
+
+Misskeyカードは共有PlaneGeometryを使い、各ビューの画面と平行に表示する。XYZの装飾回転とカードごとの位置へのlookAtを除き、画面端でも文字と辺を水平・垂直に揃える。SPLITの左右やカメラアニメーションで前のビューの姿勢を流用しない。反復判定は長い歓声・笑いを許可し、長さ・文字の種類・回数・全文に占める割合が条件を満たすフレーズの連続反復を除外する。
+
+VCチャットのURLによる紹介は独立したDOMカードで、画面幅80%・高さ最大50%へ全文を収める。カメラやSPLITの描画先に依存せず、文字サイズの計測後に画面下端から入場する。古い計測の完了で新しいカードを露出させない。設定JSONの許可先と公開範囲を確認し、遅い旧応答で表示を上書きしない。
+
+紹介元の削除ではその投稿に対応するカードと取得待ちを取り下げる。同じ投稿のURLを編集し、取得中に表示中のURLへ戻した場合は、途中の取得を取り消す。切断や手動の取り下げでも待機処理を取り消す。複数のDockを開いた場合は設定保存を他のDockの許可先表示へ反映する。[利用手順](note-introduction.md)と[ADR 0033](adr/0033-vc-note-introduction.md)を参照する。
+
+## データの移行
+
+現在の環境を他のPCへ渡す場合は[環境パッケージ](environment-package.md)を使う。設定に加え、参照中の画像・StudioBundle・GaussianAssetと保存時の人物情報をZIPにまとめる。Discordの保存アイコンは独立したプレビューにだけ使用し、ライブ側は現在のDiscord画像を使う。素材を検査・公開してから設定を確定するため、失敗や確認後の競合で現設定を部分的に置き換えない。[ADR 0032](adr/0032-portable-environment-packages.md)に詳細を記録した。
+
+可変設定と座席セッションの保存先は`data/settings.sqlite`。初回だけ`scene.json`、`avatars.json`、`preset-state.json`、`sessions/demo`、`sessions/ipc`を検証して取り込み、元ファイルは保持する。素材とnamed presetはそれぞれの既存フォルダに残る。バックアップするときはアプリを終了し、素材を含む`data/`全体を保存する。
+
+設定世代と座席行のversionで別プロセスの上書きを検出する。設定変更で現在の座席も変わる場合は、同じSQLiteトランザクションで保存する。保存失敗時はカメラ計画やrevisionを含むAppEngineの状態も戻す。通常の座席保存は変更内容と設定世代の確認を分け、設定だけの変更で保存済みの全チャンネルを書き直さない。
+
+初回DBは完全に作成・closeした一時ファイルをhardlinkで公開する。hardlinkを使えないファイルシステムではSETTINGS_PUBLISH_FAILEDで停止し、移行候補と旧データを残す。公開済みDBの破損や未知のschemaを検出した場合は起動を失敗させ、旧JSONへ暗黙に戻さない。初回公開後のdirectory fsyncは実装していないため、初回の電源断耐性を検証済みとは扱わない。
+
+## 検証
+
+| 対象 | 自動試験の範囲 |
+|---|---|
+| 保存・再起動 | 一度だけの移行、元JSONの保持、別プロセスとの競合、設定と座席の同時保存、SQL途中失敗、強制終了からの復旧 |
+| 環境パッケージ | 空環境への素材と設定の復元、元ID・相対参照、ZIP破損・展開量・欠損、SQL失敗と確認後の競合、再起動後の再配布、ライブと保存プレビューの分離、Discordアイコン更新・削除 |
+| 通信 | 不正な全状態・差分、連番の欠落、旧接続の遅延イベント、編集要求の取り消し、受付上限、停止処理 |
+| Misskey | 範囲・MFM・重複・歓声とフレーズ反復・投稿者上限・期限、再接続と429、長いRetry-After、型不正なvisibility、補完cursor、遅延応答、削除と反復過負荷、実Overlayの30枚とSPLIT、画面端の辺の水平・垂直、カメラ移動・roll・左右描画順・非一様scale、3DGS人物との描画順序 |
+| ノート紹介 | URL許可先、匿名公開範囲、全文と寸法、遅延応答、紹介元URLを戻したときの取り消し、取り下げと古いrevision、独立購読、JSON設定、複数Dock間の設定更新、計測が完了する前の表示防止、保存失敗、再起動、環境パッケージとの往復 |
+| 資源と非同期処理 | 最後の参照解放、古い候補の取り消し、遅れた成功・失敗、worker異常・タイムアウト、描画状態の復元 |
+| 長時間のドメイン更新 | 16話者、仮想2時間の更新。有限のカメラ値、席予約、診断履歴の上限 |
+| ブラウザ描画 | 初期状態待機、GLB発話停止、Gaussianの発話・遮蔽・複数話者、分割の逆向き視点、CUT、リサイズ、描画予算、ポストエフェクト |
+| 配布 | Linux／Windowsで型検査・単体結合・実行ファイルビルド・起動確認。WindowsでZIP作成と内容検証 |
+
+保存までを反映したae208c2の[CI](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/actions/runs/46028554489)はLinux／Windowsそれぞれ393テスト、実行ファイルのビルド、SQLite保存・再起動のsmokeに成功した。Windowsの配布ZIP検証も成功した。この記録より後のGaussian変更を含む結果は、同じHEADのChecksで確認する。
+
+修正前の`63ecf04`に対する[CI 46110114682](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/actions/runs/46110114682)は終了している。Linux／Windowsの各553テスト、実行ファイルのビルドとsmoke、Windowsの配布ZIP検証、browser (1)は成功した。browser (2)は43件成功・1件失敗で、ノート紹介の試験が90秒でタイムアウトした。CI全体の成功とは扱わない。
+
+2026-11-29の監査で再現した不具合と修正後の検査は[安定性監査](stability-audit-2026-11-29.md)に記録する。ローカル`bun run check`では既存のIPC模擬試験12件がAF_UNIXのlistenで停止しており、全体検査の成功とは扱わない。環境制約のためのskipやテスト上限の緩和は追加していない。修正後の全体判定は修正を含むコミットの[Checks](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/pull/9/checks)で確認する。
+
+実GPU、実際のDiscordデスクトップアプリ、WindowsのOBS/CEF、長時間の実配信は未検証。仮想時間の試験は実時間でのGPU資源やOBSの出力fpsの測定ではない。
+
+## 性能の確認
+
+状態同期は`bun run bench:state`で全状態との一致とJSONの転送量を比較できる。3DGSの発話グローは同じ合成人物・視点・選択Splat数で、描画後のreadPixels完了までを含めて比較した。条件と生の値は[比較記録](measurements/architecture-refactor.json)に保存する。フレーム送信だけの時間をGPU完了時間として扱わない。
+
+発話グローの同じ条件は`bun run bench:gaussian-speech --software`で再実行できる。比較対象のcheckoutを使う場合は`--repository`、出力先は`--output`で指定する。実GPUを測る場合は`--software`を外す。ソフトウェア描画を検出した場合は、その実行を実GPUの測定として保存せず停止する。
+
+SwiftShaderによる単一条件の比較は、そのソフトウェア描画環境での結果である。実GPUのfps、ネットワーク圧縮後の転送量、実配信全体の改善率へは置き換えない。
+
+## 再実行
+
+```sh
+bun install --frozen-lockfile
+bun run check
+bun run build:exe
+bun run smoke:exe
+bunx playwright install chromium
+bun run test:e2e
+bun run bench:state
+```
+
+Windowsでは続けて`bun run package:windows`と`bun run verify:package`を実行する。Linux上のPlaywrightにOS依存ライブラリが不足する場合は、CIと同じ`bunx playwright install --with-deps chromium`を使う。
+
+変更を反映するときは最新のリモートHEADを確認し、GitHub Pluginでコミットを作成してexpected_sha付きでブランチを更新する。実装、試験、設計文書を同じHEADで照合する。
