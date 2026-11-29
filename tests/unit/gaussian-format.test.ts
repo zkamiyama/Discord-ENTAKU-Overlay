@@ -48,3 +48,30 @@ test('SPZ and PLY share an inclusive 512 MiB file-size limit; decoded and ordina
  expect(GAUSSIAN_LIMITS.archiveBytes).toBeGreaterThan(limit);
  expect(GAUSSIAN_LIMITS.unpackedBytes).toBeGreaterThan(limit);
 });
+
+test('standard PLY accepts unused normals, endpoint opacity logits, narrow and flat Gaussians without rewriting bytes',()=>{
+ const bytes=Buffer.from(gaussianPly(0,3)),start=bytes.indexOf('end_header\n')+11;
+ bytes.writeFloatLE(NaN,start+3*4);bytes.writeFloatLE(Infinity,start+4*4);
+ bytes.writeFloatLE(Infinity,start+9*4);bytes.writeFloatLE(-40,start+10*4);
+ bytes.writeFloatLE(-Infinity,start+68+9*4);
+ bytes.writeFloatLE(-Infinity,start+2*68+10*4);
+ expect(inspectGaussianSource(bytes,'avatar.ply')).toMatchObject({format:'ply',splatCount:3});
+ expect(inspectGaussianSource(Buffer.concat([bytes,Buffer.from([0,10,32])]),'avatar.ply').splatCount).toBe(3);
+ const header=bytes.subarray(0,start).toString().replace('format binary_little_endian 1.0','format binary_little_endian 1.0\ncomment this is not end_header').replaceAll('\n','\r\n');
+ expect(inspectGaussianSource(Buffer.concat([Buffer.from(header),bytes.subarray(start)]),'avatar.ply').splatCount).toBe(3);
+});
+test('PLY still rejects broken consumed attributes and reports exact location or length',()=>{
+ const good=Buffer.from(gaussianPly(0,3)),start=good.indexOf('end_header\n')+11;
+ for(const [attribute,value] of [[0,NaN],[6,Infinity],[9,NaN],[10,31],[13,NaN]] as const){
+  const bytes=Buffer.from(good);bytes.writeFloatLE(value,start+68+attribute*4);
+  try{inspectGaussianSource(bytes,'avatar.ply');throw Error('accepted bad data');}
+  catch(error){expect((error as {message:string}).message).toBe('GAUSSIAN_PLY_DATA_INVALID');expect((error as {detail:string}).detail).toContain('頂点 2');}
+ }
+ const collapsed=Buffer.from(good);collapsed.writeFloatLE(-Infinity,start+10*4);collapsed.writeFloatLE(-Infinity,start+11*4);
+ expect(()=>inspectGaussianSource(collapsed,'avatar.ply')).toThrow('GAUSSIAN_PLY_DATA_INVALID');
+ const hugeRotation=Buffer.from(good);hugeRotation.writeFloatLE(1e30,start+13*4);
+ expect(()=>inspectGaussianSource(hugeRotation,'avatar.ply')).toThrow('GAUSSIAN_PLY_DATA_INVALID');
+ try{inspectGaussianSource(good.subarray(0,good.length-1),'avatar.ply');throw Error('accepted truncated data');}
+ catch(error){expect((error as {detail:string}).detail).toContain('バイナリ長');}
+ expect(()=>inspectGaussianSource(Buffer.concat([good,Buffer.from([1])]),'avatar.ply')).toThrow('GAUSSIAN_PLY_DATA_INVALID');
+});

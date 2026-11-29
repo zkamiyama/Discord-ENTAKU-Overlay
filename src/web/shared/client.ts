@@ -1,3 +1,4 @@
+import {GaussianPlyDataError} from '../../contracts/gaussian-errors.ts';
 import type {FramePerformance} from '../../contracts/diagnostics.ts';
 import {StateReceiver} from '../../contracts/state-stream.ts';
 import type {Command} from '../../contracts/commands.ts';
@@ -333,7 +334,10 @@ export class StudioClient {
     if(proxy)form.set('proxy',proxy,proxy.name);
     if(preview)form.set('preview',preview,preview.name);
     return this.request('/api/gaussian-assets/import',{method:'POST',body:form},async response=>{
-      const value=await response.json();if(!response.ok)throw new Error(value.error??'REQUEST_FAILED');return value;
+      const value=await response.json();if(!response.ok){
+        if(value.error==='GAUSSIAN_PLY_DATA_INVALID'&&typeof value.detail==='string'&&value.detail.length<=256)throw new GaussianPlyDataError(value.detail);
+        throw new Error(value.error??'REQUEST_FAILED');
+      }return value;
     },true,this.transferTimeoutMs);
   }
   async exportGaussian(assetId:string,manifest:GaussianAvatarManifest):Promise<Blob> {

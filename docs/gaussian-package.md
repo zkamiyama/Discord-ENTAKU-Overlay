@@ -180,9 +180,9 @@ scale_0 scale_1 scale_2
 rot_0 rot_1 rot_2 rot_3
 ```
 
-ヘッダーは64KiB以内、vertex属性は128個以内です。属性にはスカラー数値型を使います。vertexのlist型、big endian形式、複数のvertex要素、件数がゼロでない他の要素は受け付けません。頂点の行数・列数またはバイナリ長はヘッダーと一致させます。
+ヘッダーは64KiB以内、vertex属性は128個以内です。属性にはスカラー数値型を使います。vertexのlist型、big endian形式、複数のvertex要素、件数がゼロでない他の要素は受け付けません。頂点の行数・列数またはバイナリ長はヘッダーと一致させます。バイナリ末尾のNUL・空白による64KiB以下のパディングは許可します。ASCIIの1行は64KiB以下です。
 
-全属性は有限値で、`x`、`y`、`z` の絶対値は `1000000` 以下、`scale_0`〜`scale_2` の絶対値は `30` 以下です。回転の4成分のノルムは `1e-12` 以上が必要です。ここでのscale属性は3DGS素材内の値で、manifestの `normalization.scale` とは別です。
+Spark 2.4.0が描画に使用する属性を検査します。法線など未使用の属性にNaNやInfinityがあっても拒否しません。不透明度の±Infinityは完全な透明・不透明を表すため許可し、NaNは拒否します。`x`、`y`、`z` は有限値かつ絶対値 `1000000` 以下です。`scale_0`〜`scale_2` は対数値で、30以下とし、負の大きな値や平面状Gaussianのゼロ幅（-Infinity）は許可します。透明度のlogitが-Infinityでない場合はfloat32への変換・指数変換後に2軸以上の正の縮尺が必要です。回転はfloat32で正規化できる必要があります。使用する色係数はfloat32で有限、連続する `f_rest_` の個数は0・9・24・45に限ります。元ファイルを書き換えたり頂点を間引いたりしません。拒否時はDockに最初の不正属性・頂点番号、またはデータ長の不一致を表示します。ここでのscale属性は3DGS素材内の値で、manifestの `normalization.scale` とは別です。
 
 形式検査は [gaussian-format.ts](../src/assets/gaussian-format.ts) にあります。
 

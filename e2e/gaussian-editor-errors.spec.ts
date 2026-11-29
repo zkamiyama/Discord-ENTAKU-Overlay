@@ -1,6 +1,6 @@
 import {expect,test,type Page} from './fixtures.ts';
 import {personAction} from './controls.ts';
-import {gaussianFixture} from '../tests/helpers/gaussian.ts';
+import {gaussianFixture,gaussianPly} from '../tests/helpers/gaussian.ts';
 import type {AppSnapshot} from '../src/contracts/domain.ts';
 import type {GaussianAvatarProfile} from '../src/assets/gaussian-profile.ts';
 import type {StoredGaussianAsset} from '../src/assets/gaussian-store.ts';
@@ -109,4 +109,23 @@ test('a delayed initial list cannot remove a newly imported character from the s
   }finally{
     releaseInitial.resolve();await page.unrouteAll({behavior:'wait'});
   }
+});
+
+test('PLY import shows a precise error and compatible endpoint logits and unused normals reach the actual Spark preview',async({page})=>{
+ test.setTimeout(180000);
+ await page.goto('/dock');await expect(page.locator('#transport')).toHaveText('接続済み');
+ await personAction(page,page.locator('.person[data-user-id="100"]'),'アバターを調整');
+ await page.locator('#avatar-kind').selectOption('gaussian');
+ const good=Buffer.from(gaussianPly(0,64)),start=good.indexOf('end_header\n')+11;
+ good.writeFloatLE(NaN,start+3*4);good.writeFloatLE(Infinity,start+9*4);good.writeFloatLE(-40,start+10*4);
+ good.writeFloatLE(-Infinity,start+68+9*4);good.writeFloatLE(-Infinity,start+2*68+10*4);
+ const bad=Buffer.from(good);bad.writeFloatLE(NaN,start+68+9*4);
+ await page.locator('#gaussian-file').setInputFiles({name:'bad.ply',mimeType:'application/octet-stream',buffer:bad});
+ await page.locator('#gaussian-import').click();
+ await expect(page.locator('#gaussian-status')).toContainText('頂点 2 / opacity');
+ await page.locator('#gaussian-file').setInputFiles({name:'compatible.ply',mimeType:'application/octet-stream',buffer:good});
+ await page.locator('#gaussian-import').click();
+ await expect(page.locator('#gaussian-status')).toHaveAttribute('data-phase','ready',{timeout:90000});
+ await expect(page.locator('#gaussian-name')).toHaveValue('compatible');
+ await page.locator('#avatar-cancel').click();
 });
