@@ -43,7 +43,7 @@ export class PresetPanel {
  private async refresh():Promise<void>{
   if(this.listing)return;this.listing=true;
   try{
-   const {items}=await (await this.client.localFetch('/api/presets')).json() as {items:PresetEntry[]};const key=JSON.stringify(items);
+   const {items}=await this.client.localJson<{items:PresetEntry[]}>('/api/presets');const key=JSON.stringify(items);
    if(key===this.listKey)return;this.listKey=key;
    const placeholder=new Option('現在の設定', '');this.select.replaceChildren(placeholder);
    const group=document.createElement('optgroup');group.label='プリセット';

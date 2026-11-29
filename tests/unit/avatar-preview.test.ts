@@ -13,7 +13,7 @@ function fixture(){
  const deps:PreviewDependencies={stage:()=>stage,delayMs:0,copy:async()=>({close(){copiesClosed++;}} as ImageBitmap),build:async(_image,_profile,_back,signal)=>{signals.push(signal!);return new Promise(resolve=>jobs.push(resolve));}};
  const changes:unknown[]=[];const preview=new AvatarPreview({} as HTMLCanvasElement,e=>changes.push(e),()=>4,deps);
  const asset=()=>{let removed=0;const root=new THREE.Group();return {value:{root,update(){},dispose(){removed++;root.removeFromParent();}} as unknown as CustomAvatarVisual,releases:()=>removed};};
- return {preview,jobs,signals,scene,stage,asset,changes,disposed:()=>disposed,copiesClosed:()=>copiesClosed};
+ return {preview,deps,jobs,signals,scene,stage,asset,changes,disposed:()=>disposed,copiesClosed:()=>copiesClosed};
 }
 const settle=()=>new Promise<void>(r=>setTimeout(r,5));
 test('calibration uses a separate light renderer without changing program defaults',()=>{
@@ -31,4 +31,16 @@ test('only the latest completed draft publishes and every owned bitmap copy clos
 test('closing while worker builds discards late results and cannot notify a closed editor',async()=>{
  const f=fixture();f.preview.update({} as ImageBitmap,profile);await settle();const late=f.asset();f.preview.dispose();expect(f.signals[0]!.aborted).toBe(true);const before=f.changes.length;
  f.jobs[0]!(late.value);await settle();expect(late.releases()).toBe(1);expect(f.copiesClosed()).toBe(1);expect(f.changes).toHaveLength(before);expect(f.scene.children).toEqual([]);
+});
+
+test('closing during image copying aborts the pending companion and frees its completed pair',async()=>{
+ const f=fixture();let copies=0,closed=0;
+ f.deps.copy=(_image,signal)=>{
+  if(++copies===1)return Promise.resolve({close(){closed++;}} as ImageBitmap);
+  return new Promise<ImageBitmap>((_resolve,reject)=>signal?.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+ };
+ f.preview.update({} as ImageBitmap,profile,{} as ImageBitmap);await settle();
+ expect(copies).toBe(2);expect(f.jobs).toHaveLength(0);
+ f.preview.dispose();await settle();
+ expect(closed).toBe(1);expect(f.jobs).toHaveLength(0);expect(f.preview.pending).toBe(false);
 });

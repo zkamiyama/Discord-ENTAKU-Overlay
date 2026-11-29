@@ -2,6 +2,7 @@ import {expect,test} from 'bun:test';
 import {VcChatFeed} from '../../src/chat/vc-chat-feed.ts';
 import {CHAT_BYTE_LIMIT,type ChatChange} from '../../src/contracts/vc-chat.ts';
 import {DiscordError} from '../../src/discord/errors.ts';
+import {NoteIntroductionFeed} from '../../src/note-introduction/feed.ts';
 const selected={id:'200',name:'Test VC',type:2};
 const message=(id='1',content='synthetic',channel_id='200')=>({id,channel_id,author:{id:'42',username:'Synthetic author'},content,timestamp:new Date(1700000000000+Number(id)).toISOString()});
 function setup(fail?:string){
@@ -43,6 +44,27 @@ test('primary failure is visible; optional failure does not disable new messages
  expect(f.feed.snapshot()).toMatchObject({status:'error',errorCode:'RPC_REJECTED',rpcCode:5001});expect(f.listeners.size).toBe(0);
  const partial=setup('MESSAGE_UPDATE');await partial.feed.start(partial.rpc,selected);await settle();partial.send('MESSAGE_CREATE',message());
  expect(partial.feed.snapshot()).toMatchObject({status:'live',updates:false,deletions:true});expect(partial.feed.snapshot().messages).toHaveLength(1);
+});
+for(const phase of ['pending','showing'] as const)test(`a failed primary chat subscription withdraws ${phase} introductions and invalidates late events`,async()=>{
+ const f=setup();let reject!:(error:unknown)=>void,reply!:(response:Response)=>void,calls=0;
+ const introduction=new NoteIntroductionFeed({schemaVersion:1,enabled:true,instances:['https://otomad.site'],includeHome:false},{
+  fetch:(async()=>{calls++;return await new Promise<Response>(resolve=>{reply=resolve;});}) as unknown as typeof fetch,
+ });
+ f.feed.observeChanges(change=>introduction.accept(change));
+ const subscribed=f.feed.start({...f.rpc,request:()=>new Promise((_resolve,rejectRequest)=>{reject=rejectRequest;})},selected)!;
+ const failed=subscribed.catch(()=>{}),old=[...f.listeners][0]!;
+ const response=()=>Response.json({id:'note1',createdAt:new Date().toISOString(),visibility:'public',text:'Synthetic introduced note',user:{id:'u1',username:'synthetic'},files:[]});
+ try{
+  f.send('MESSAGE_CREATE',message('1','https://otomad.site/notes/note1'));
+  expect(calls).toBe(1);
+  if(phase==='showing'){reply(response());await settle();expect(introduction.snapshot().card?.id).toBe('note1');}
+  reject(new DiscordError('RPC_TIMEOUT'));await failed;await settle();
+  expect(f.feed.snapshot()).toMatchObject({status:'error',errorCode:'RPC_TIMEOUT'});expect(f.listeners.size).toBe(0);
+  expect(introduction.snapshot()).toMatchObject({status:'idle',card:null,pendingUrl:null});
+  old({cmd:'DISPATCH',evt:'MESSAGE_CREATE',data:{channel_id:'200',message:message('2','https://otomad.site/notes/note2')}});
+  if(phase==='pending')reply(response());await settle();
+  expect(introduction.snapshot()).toMatchObject({status:'idle',card:null,pendingUrl:null});expect(calls).toBe(1);
+ }finally{introduction.dispose();f.feed.disconnect();}
 });
 test('messages, text and byte count are bounded, including arbitrary history order',async()=>{
  const f=setup();await f.feed.start(f.rpc,selected,{...selected,messages:Array.from({length:150},(_,i)=>message(String(150-i)))});

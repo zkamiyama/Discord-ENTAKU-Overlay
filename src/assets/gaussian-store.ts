@@ -13,6 +13,7 @@ export interface StoredGaussianAsset {
   files:Array<{path:string;hash:string;byteLength:number;mime:string}>;
   byteLength:number;splatCount:number;format:'ply'|'spz';
 }
+interface PreparedGaussianAsset {asset:StoredGaussianAsset;files:Map<string,Uint8Array>}
 const hash=(bytes:Uint8Array|string)=>createHash('sha256').update(bytes).digest('hex');
 const validId=(id:string)=>/^[a-f0-9]{64}$/.test(id);
 const mime=(path:string)=>({json:'application/json',spz:'application/octet-stream',ply:'application/octet-stream',glb:'model/gltf-binary',bin:'application/octet-stream',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',avif:'image/avif',ktx2:'image/ktx2'}[path.split('.').at(-1)?.toLowerCase()??'']);
@@ -82,6 +83,23 @@ export class GaussianStore {
     return this.importFiles([{path:'manifest.json',bytes:new TextEncoder().encode(JSON.stringify(draft))},splat,...extras]);
   }
   async importFiles(input:readonly GaussianFile[]):Promise<StoredGaussianAsset>{
+    return (await this.importBatch([input]))[0]!;
+  }
+  /** A verified backup can replace several damaged indexes in one admission
+   * check. Keep every replacement's full logical size in the quota, and leave
+   * unrelated assets subject to their normal metadata validation. */
+  async importBatch(input:readonly (readonly GaussianFile[])[]):Promise<StoredGaussianAsset[]> {
+    if(!input.length)return [];
+    if(input.length>GAUSSIAN_LIMITS.storeAssets)throw new Error('GAUSSIAN_STORE_FULL');
+    const prepared:PreparedGaussianAsset[]=[];
+    for(const files of input)prepared.push(await this.prepareFiles(files));
+    const unique=new Map(prepared.map(item=>[item.asset.assetId,item]));
+    const existing=await this.stored(new Set(unique.keys()));
+    if(existing.length+unique.size>GAUSSIAN_LIMITS.storeAssets||existing.reduce((sum,asset)=>sum+asset.byteLength,0)+[...unique.values()].reduce((sum,item)=>sum+item.asset.byteLength,0)>GAUSSIAN_LIMITS.storeBytes)throw new Error('GAUSSIAN_STORE_FULL');
+    for(const item of unique.values())await this.publish(item);
+    return prepared.map(item=>structuredClone(item.asset));
+  }
+  private async prepareFiles(input:readonly GaussianFile[]):Promise<PreparedGaussianAsset>{
     if(!input.length||input.length>GAUSSIAN_LIMITS.files)throw new Error('GAUSSIAN_FILE_LIMIT');
     const files=new Map<string,Uint8Array>();let total=0;
     for(const item of input){const path=safeGaussianPath(item.path);if(files.has(path))throw new Error('GAUSSIAN_DUPLICATE_PATH');if(!mime(path))throw new Error('GAUSSIAN_FILE_FORMAT_REJECTED');
@@ -100,20 +118,20 @@ export class GaussianStore {
     const metadata=[...files].map(([path,bytes])=>({path,hash:hash(bytes),byteLength:bytes.length,mime:mime(path)!})).sort(compare);
     const assetId=hash(JSON.stringify({manifest,files:metadata}));total=metadata.reduce((s,f)=>s+f.byteLength,0);
     const asset:StoredGaussianAsset={schemaVersion:1,assetId,manifest,files:metadata,byteLength:total,splatCount:info.splatCount,format:info.format};
-    // Do not require the previous copy's metadata to be intact before repair.
-    // Validate every other asset and retain the same count/byte quotas.
-    const existing=await this.stored(assetId);
-    if(existing.length>=GAUSSIAN_LIMITS.storeAssets||existing.reduce((s,a)=>s+a.byteLength,0)+total>GAUSSIAN_LIMITS.storeBytes)throw new Error('GAUSSIAN_STORE_FULL');
+    return {asset,files};
+  }
+  private async publish({asset,files}:PreparedGaussianAsset):Promise<void>{
+    const {assetId,files:metadata}=asset;
     if(this.directory){const root=join(this.directory,'assets','gaussians'),pending=join(root,'.pending-'+randomUUID());await mkdir(root,{recursive:true,mode:0o700});
       const contents:Array<readonly [string,Uint8Array]>=metadata.map(f=>[f.hash,files.get(f.path)!]);contents.push(['asset.json',new TextEncoder().encode(JSON.stringify(asset))]);
       if(!await repairContentDirectory(join(root,assetId),contents,'GAUSSIAN_FILE_REJECTED')){try{await mkdir(pending,{mode:0o700});for(const f of metadata)await writeFile(join(pending,f.hash),files.get(f.path)!,{mode:0o600});await writeFile(join(pending,'asset.json'),JSON.stringify(asset),{mode:0o600});await rename(pending,join(root,assetId));}finally{await rm(pending,{recursive:true,force:true});}}}
     else for(const f of metadata)this.data.set(`${assetId}/${f.hash}`,files.get(f.path)!.slice());
-    this.assets.set(assetId,asset);return structuredClone(asset);
+    this.assets.set(assetId,asset);
   }
   async list():Promise<StoredGaussianAsset[]>{return this.stored();}
-  private async stored(except?:string):Promise<StoredGaussianAsset[]>{
-    if(this.directory){const root=join(this.directory,'assets','gaussians');await mkdir(root,{recursive:true,mode:0o700});const names=(await readdir(root)).filter(validId);if(names.length>GAUSSIAN_LIMITS.storeAssets)throw new Error('GAUSSIAN_STORE_FULL');for(const name of names)if(name!==except)await this.asset(name);}
-    return structuredClone([...this.assets.values()].filter(asset=>asset.assetId!==except));
+  private async stored(except?:ReadonlySet<string>):Promise<StoredGaussianAsset[]>{
+    if(this.directory){const root=join(this.directory,'assets','gaussians');await mkdir(root,{recursive:true,mode:0o700});const names=(await readdir(root)).filter(validId);if(names.length>GAUSSIAN_LIMITS.storeAssets)throw new Error('GAUSSIAN_STORE_FULL');for(const name of names)if(!except?.has(name))await this.asset(name);}
+    return structuredClone([...this.assets.values()].filter(asset=>!except?.has(asset.assetId)));
   }
   async asset(id:string):Promise<StoredGaussianAsset>{
     if(!validId(id))throw new Error('GAUSSIAN_ASSET_NOT_FOUND');const cached=this.assets.get(id);if(cached)return structuredClone(cached);if(!this.directory)throw new Error('GAUSSIAN_ASSET_NOT_FOUND');

@@ -1,5 +1,5 @@
 import {expect,test} from 'bun:test';
-import {mkdtemp,rm,writeFile,readFile,readdir} from 'node:fs/promises';
+import {mkdtemp,mkdir,rm,writeFile,readFile,readdir} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {zipSync} from 'fflate';
@@ -100,5 +100,35 @@ test('verified reimport repairs corrupt Gaussian blobs and missing metadata unde
   const restarted=new GaussianStore(dir);expect(await restarted.importFiles(fixture.files)).toEqual(asset);
   expect(await new GaussianStore(dir).asset(asset.assetId)).toEqual(asset);
   expect(await restarted.list()).toHaveLength(1);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('a Gaussian batch validates every entry and counts distinct IDs before publishing any new asset',async()=>{
+ const store=new GaussianStore(),base=gaussianFixture(0,{proxy:false,format:'spz',count:3});
+ const source=(index:number)=>base.files.map(file=>file.path==='manifest.json'?{...file,bytes:Buffer.from(JSON.stringify({...base.manifest,name:`batch-${index}`}))}:file);
+ await expect(store.importBatch([source(127),[]])).rejects.toThrow('GAUSSIAN_FILE_LIMIT');
+ expect(await store.list()).toEqual([]);
+ for(let index=0;index<127;index++)await store.importFiles(source(index));
+ const before=await store.list();
+ await expect(store.importBatch([source(127),source(128)])).rejects.toThrow('GAUSSIAN_STORE_FULL');
+ expect(await store.list()).toEqual(before);
+ const [first,duplicate]=await store.importBatch([source(127),source(127)]);
+ expect(first).toEqual(duplicate);expect(await store.list()).toHaveLength(128);
+});
+
+test('a Gaussian batch resumes after a later publication fails and leaves completed content reusable',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'entaku-gaussian-batch-retry-')),source=[gaussianFixture(0).files,gaussianFixture(1).files];
+ try{
+  const expected=await new GaussianStore().importBatch(source),root=join(dir,'assets','gaussians'),blocked=join(root,expected[1]!.assetId);
+  await mkdir(root,{recursive:true});await writeFile(blocked,'occupied');
+  const store=new GaussianStore(dir);
+  await expect(store.importBatch(source)).rejects.toThrow('GAUSSIAN_FILE_REJECTED');
+  expect((await store.file(expected[0]!.assetId,'avatar.ply')).bytes).toEqual(source[0]!.find(file=>file.path==='avatar.ply')!.bytes);
+  expect(await readFile(blocked,'utf8')).toBe('occupied');
+  expect((await readdir(root)).filter(name=>name.startsWith('.'))).toEqual([]);
+  await rm(blocked);
+  const restarted=new GaussianStore(dir);expect(await restarted.importBatch(source)).toEqual(expected);
+  expect(await new GaussianStore(dir).list()).toHaveLength(2);
+  for(const asset of expected)for(const file of asset.files)expect((await restarted.file(asset.assetId,file.path)).bytes.length).toBe(file.byteLength);
  }finally{await rm(dir,{recursive:true,force:true});}
 });

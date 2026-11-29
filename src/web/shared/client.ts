@@ -245,10 +245,17 @@ export class StudioClient {
       throw error;
     }
   }
-  async localFetch(url:string,init:RequestInit={}):Promise<Response>{
-    const response=await fetch(url,init);
-    if(!response.ok){const result=await response.json().catch(()=>({}));throw new Error(result.error??'REQUEST_FAILED');}
-    return response;
+  async localJson<T>(url:string,init:RequestInit={}):Promise<T>{
+    return this.localRead(url,init,response=>response.json(),this.requestTimeoutMs);
+  }
+  async localBlob(url:string,init:RequestInit={}):Promise<Blob>{
+    return this.localRead(url,init,response=>response.blob(),this.transferTimeoutMs);
+  }
+  private async localRead<T>(url:string,init:RequestInit,read:(response:Response)=>Promise<T>,timeoutMs:number):Promise<T>{
+    return this.request(url,init,async response=>{
+      if(!response.ok){const result=await response.json().catch(()=>({}));throw new Error(result.error??'REQUEST_FAILED');}
+      return read(response);
+    },false,timeoutMs);
   }
   async environmentStatus(signal?:AbortSignal):Promise<EnvironmentStatus>{
     return this.environmentRequest('/api/environment',{signal},response=>response.json());
@@ -321,21 +328,20 @@ export class StudioClient {
     },false,this.transferTimeoutMs);
   }
   async customImage(assetId:string,signal?:AbortSignal):Promise<ImageBitmap>{
-    const response=await fetch(`/api/assets/${encodeURIComponent(assetId)}`,{signal});
-    if(!response.ok)throw new Error('ASSET_NOT_FOUND');
-    return this.decodeImage(await response.blob(),signal);
+    return this.image(`/api/assets/${encodeURIComponent(assetId)}`,'ASSET_NOT_FOUND',signal);
   }
   async avatar(userId: string,signal?:AbortSignal,iconAssetId?:string): Promise<ImageBitmap> {
     const url=iconAssetId?`/api/assets/${encodeURIComponent(iconAssetId)}`:`/api/avatars/${encodeURIComponent(userId)}`;
-    const response = await fetch(url,{signal});
-    if (!response.ok) throw new Error('AVATAR_UNAVAILABLE');
-    return this.decodeImage(await response.blob(),signal,{imageOrientation:'flipY'});
+    return this.image(url,'AVATAR_UNAVAILABLE',signal,{imageOrientation:'flipY'});
   }
-  private async decodeImage(blob:Blob,signal?:AbortSignal,options?:ImageBitmapOptions):Promise<ImageBitmap>{
-    signal?.throwIfAborted();
-    const bitmap=await createImageBitmap(blob,options);
-    if(signal?.aborted){bitmap.close();signal.throwIfAborted();}
-    return bitmap;
+  private image(url:string,errorCode:string,signal?:AbortSignal,options?:ImageBitmapOptions):Promise<ImageBitmap>{
+    // Content-addressed image ownership belongs to the visual/editor, so a
+    // WebSocket reconnect alone need not cancel an otherwise healthy decode.
+    return readWithDeadline(url,{signal},async(response,owned)=>{
+      if(!response.ok)throw new Error(errorCode);
+      const blob=await response.blob();owned.throwIfAborted();
+      return createImageBitmap(blob,options);
+    },this.requestTimeoutMs,bitmap=>bitmap.close());
   }
   private assertEditable():void {if(this.environmentPreview)throw new Error('ENVIRONMENT_PREVIEW_READ_ONLY');}
 }

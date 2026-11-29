@@ -22,7 +22,7 @@ export class DiagnosticsPanel {
     try{await this.client.command(value);await this.refresh();}catch(e){$('diagnostics-message').textContent=e instanceof Error?e.message:'操作に失敗しました';}finally{this.busy=false;}
   }
   private async download(path:string,name:string):Promise<void>{
-    try{const response=await this.client.localFetch(path),url=URL.createObjectURL(await response.blob()),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
+    try{const blob=await this.client.localBlob(path),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
     catch(e){$('diagnostics-message').textContent=e instanceof Error?e.message:'書き出しに失敗しました';}
   }
   private async refresh():Promise<void>{

@@ -1,15 +1,16 @@
 import {PreviewStage} from '../studio/preview.ts';
 import {CustomAvatarVisual} from '../overlay/custom-avatar.ts';
 import {loadImagePair} from '../shared/image-pair.ts';
+import {decodeImage} from '../shared/image.ts';
 import type {ImageAvatarProfile} from '../../assets/avatar-profile.ts';
 
 export interface PreviewDependencies {
  stage:(canvas:HTMLCanvasElement)=>PreviewStage;
  build:typeof CustomAvatarVisual.create;
- copy:(image:ImageBitmap)=>Promise<ImageBitmap>;
+ copy:(image:ImageBitmap,signal?:AbortSignal)=>Promise<ImageBitmap>;
  delayMs:number;
 }
-const defaults:PreviewDependencies={stage:canvas=>new PreviewStage(canvas),build:CustomAvatarVisual.create,copy:image=>createImageBitmap(image),delayMs:150};
+const defaults:PreviewDependencies={stage:canvas=>new PreviewStage(canvas),build:CustomAvatarVisual.create,copy:(image,signal)=>decodeImage(image,signal),delayMs:150};
 /** One editor owns one preview. Drafts never mutate the program scene, and an
  * obsolete build cannot publish after a newer edit or after the dialog closes. */
 export class AvatarPreview {
@@ -51,7 +52,7 @@ export class AvatarPreview {
   let copies:[ImageBitmap,ImageBitmap|undefined]|undefined;
   try{
    // Own copies across the worker await. The editor may close or replace originals.
-   copies=await loadImagePair(this.deps.copy(image),back?this.deps.copy(back):undefined);
+   copies=await loadImagePair(this.deps.copy(image,signal),back?this.deps.copy(back,signal):undefined);
    if(version!==this.generation||this.closed)return;
    const visual=await this.deps.build(copies[0],profile,copies[1],signal);
    if(version!==this.generation||this.closed){visual.dispose();return;}

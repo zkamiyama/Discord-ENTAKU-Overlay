@@ -5,7 +5,7 @@
 | 目的 | 文書 |
 |---|---|
 | 作業を再開する | [アーキテクチャの現状](architecture-status.md)（PR、構成、検証範囲、再現手順） |
-| 今回の安定性修正を確認する | [2026-11-29 生放送向け堅牢性監査](broadcast-robustness-audit-2026-11-29.md)（最新実装から再現した故障、修正、回帰試験と未検証の範囲） |
+| 今回の安定性修正を確認する | [2026-11-29 追加エッジケース監査](edge-case-audit-2026-11-29.md)（緊急操作・購読失敗・複数素材破損・未完了処理の再現と修正） |
 | 現行の設計判断を理解する | [ADR 0026](adr/0026-state-stream-and-resource-ownership.md)（差分通信と資源所有権）、[ADR 0027](adr/0027-durable-settings-and-command-transactions.md)（保存と設定操作）、[ADR 0028](adr/0028-render-generation-and-screen-halo.md)（表示世代と発話グロー）、[描画パイプライン](render-pipeline.md) |
 | 利用・開発環境を準備する | [起動とOBSへの登録](getting-started.md)、[ルートREADME](../README.md)、[開発ルール](../AGENTS.md) |
 | 検証する | [診断と発話イベント再生](diagnostics.md)、[ブラウザCIの設計](ci-render-tests.md)、[受け入れ条件](acceptance.md)、[配布候補の確認](release-checklist.md) |
@@ -30,7 +30,8 @@
 
 | 文書 | 内容 |
 |---|---|
-| [2026-11-29 安定性監査](stability-audit-2026-11-29.md) | `21529a7`までの修正記録。今回の追加監査の起点 |
+| [2026-11-29 生放送向け堅牢性監査](broadcast-robustness-audit-2026-11-29.md) | `81a1ed0`までの接続・操作・保存・描画の修正。追加エッジケース監査の起点 |
+| [2026-11-29 安定性監査](stability-audit-2026-11-29.md) | `21529a7`までの修正記録。前回の堅牢性監査の起点 |
 | [2026-11-27 改修の引き継ぎ](handoff-2026-11-27.md) | PR #6の途中段階。実装a160eacと文書67bac9eの時点の失敗と調査 |
 | [開発・検証状況](implementation-status.md) | 2026-11-09までのRC別の検証 |
 | [3DGS検証記録](gaussian-validation.md) | 静的3DGS導入時の自動テストと測定 |

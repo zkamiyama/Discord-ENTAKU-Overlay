@@ -18,7 +18,7 @@ export class DiagnosticsFeed {
  }
  refresh():Promise<RuntimeDiagnostics>{
   if(this.pending)return this.pending;
-  this.pending=this.client.localFetch('/api/diagnostics').then(r=>r.json() as Promise<RuntimeDiagnostics>).then(data=>{
+  this.pending=this.client.localJson<RuntimeDiagnostics>('/api/diagnostics').then(data=>{
    for(const listener of this.listeners)listener(data);return data;
   }).finally(()=>{this.pending=null;});
   return this.pending;

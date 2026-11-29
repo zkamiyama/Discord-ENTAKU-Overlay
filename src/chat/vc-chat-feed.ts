@@ -70,7 +70,9 @@ export class VcChatFeed {
       if(generation!==this.generation)return;
       this.state.status='error';this.state.errorCode=error instanceof DiscordError&&/^[A-Z_0-9]{1,80}$/.test(error.code)?error.code:'CHAT_SUBSCRIBE_FAILED';
       this.state.rpcCode=error instanceof DiscordError&&Number.isSafeInteger(error.rpcCode)?error.rpcCode!:null;
-      this.off?.();this.off=null;this.publish();
+      // Without the primary subscription, source edits/deletions are no longer
+      // reliable. Withdraw dependent content and invalidate queued callbacks.
+      ++this.generation;this.off?.();this.off=null;this.change({type:'reset'});this.publish();
     });
     return subscribed;
   }

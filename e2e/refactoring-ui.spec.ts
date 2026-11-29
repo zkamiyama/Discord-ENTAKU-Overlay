@@ -25,7 +25,7 @@ test('ordinary glTF preflight uses the official loader without requesting a WebG
   const gltf=JSON.stringify({asset:{version:'2.0'},scene:0,scenes:[{nodes:[]}],nodes:[]});
   const bundle={bundleId:'test',entry:'empty.gltf',files:[{path:'empty.gltf'}]};
   try{
-   const group=await module.loadStudioBundle({localFetch:async(url:string)=>url.endsWith('/test')?Response.json(bundle):new Response(gltf)},undefined,'test');
+   const group=await module.loadStudioBundle({localJson:async()=>bundle,localBlob:async()=>new Blob([gltf])},undefined,'test');
    module.disposeObject(group);return requests;
   }finally{HTMLCanvasElement.prototype.getContext=original;}
  });

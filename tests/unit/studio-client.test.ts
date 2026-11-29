@@ -204,10 +204,47 @@ test('cancelling image decoding closes a late bitmap instead of publishing it',a
  try{
   const result=client.customImage('asset',abort.signal).catch(error=>error as Error);
   for(let i=0;i<10&&!resolve;i++)await Bun.sleep(1);
-  expect(fetchSignal).toBe(abort.signal);expect(resolve).toBeFunction();
-  abort.abort(Error('superseded'));resolve({close(){closed++;}} as ImageBitmap);
+  expect(fetchSignal?.aborted).toBe(false);expect(resolve).toBeFunction();
+  abort.abort(Error('superseded'));expect(fetchSignal?.aborted).toBe(true);resolve({close(){closed++;}} as ImageBitmap);
   expect(await result).toEqual(Error('superseded'));expect(closed).toBe(1);
  }finally{globalThis.fetch=originalFetch;globalThis.createImageBitmap=originalDecode;client.disconnect();}
+});
+
+test('stalled avatar image bodies time out and release the editor or overlay caller',async()=>{
+ const {client}=fixture(10000,true,10),original=globalThis.fetch;
+ try{
+  for(const load of [()=>client.customImage('asset'),()=>client.avatar('person')]){
+   let cancelled=false,outcome='pending';
+   const body=new ReadableStream<Uint8Array>({start(controller){controller.enqueue(new Uint8Array([1]));},cancel(){cancelled=true;}});
+   globalThis.fetch=(async()=>new Response(body)) as unknown as typeof fetch;
+   const done=load().then(()=>{outcome='success';},error=>{outcome=error.message;});
+   await Bun.sleep(40);expect(outcome).toBe('REQUEST_TIMEOUT');await done;
+   expect(cancelled).toBe(true);expect(body.locked).toBe(false);
+  }
+ }finally{globalThis.fetch=original;client.disconnect();}
+});
+
+test('image decode deadlines ignore late success and close the unpublished bitmap once',async()=>{
+ const {client}=fixture(10000,true,10),originalFetch=globalThis.fetch,originalDecode=globalThis.createImageBitmap;
+ let complete!:(image:ImageBitmap)=>void,closed=0,outcome='pending';
+ globalThis.fetch=(async()=>new Response(new Uint8Array([1]))) as unknown as typeof fetch;
+ globalThis.createImageBitmap=(()=>new Promise<ImageBitmap>(resolve=>{complete=resolve;})) as typeof createImageBitmap;
+ try{
+  const done=client.customImage('asset').then(()=>{outcome='published';},error=>{outcome=error.message;});
+  await Bun.sleep(40);expect(complete).toBeFunction();expect(outcome).toBe('REQUEST_TIMEOUT');await done;
+  complete({close(){closed++;}} as ImageBitmap);await Bun.sleep(0);
+  expect(outcome).toBe('REQUEST_TIMEOUT');expect(closed).toBe(1);
+ }finally{globalThis.fetch=originalFetch;globalThis.createImageBitmap=originalDecode;client.disconnect();}
+});
+
+test('an image HTTP error preserves its error code and cancels an unread response body',async()=>{
+ const {client}=fixture(10000,true,10),original=globalThis.fetch;let cancelled=false;
+ const body=new ReadableStream<Uint8Array>({start(controller){controller.enqueue(new Uint8Array([1]));},cancel(){cancelled=true;}});
+ globalThis.fetch=(async()=>new Response(body,{status:404})) as unknown as typeof fetch;
+ try{
+  await expect(client.customImage('missing')).rejects.toThrow('ASSET_NOT_FOUND');
+  await Bun.sleep(20);expect(cancelled).toBe(true);expect(body.locked).toBe(false);
+ }finally{globalThis.fetch=original;client.disconnect();}
 });
 
 test('saved environment preview connects to its own stream and never sends commands or chat subscriptions',async()=>{

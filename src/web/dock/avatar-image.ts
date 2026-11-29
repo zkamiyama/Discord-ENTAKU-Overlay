@@ -1,10 +1,11 @@
 import {MAX_IMAGE_BYTES} from '../../assets/image.ts';
 import type {StudioClient} from '../shared/client.ts';
+import {decodeImage} from '../shared/image.ts';
 /** Validate server limits before invoking the browser decoder. Ownership of a
  * successful bitmap transfers to the editor; every failure closes it here. */
 export async function loadAvatarImage(client:StudioClient,file:File,visibleContent:boolean){
  if(file.size>MAX_IMAGE_BYTES)throw new Error('IMAGE_TOO_LARGE');
- const image=await client.importImage(file),bitmap=await createImageBitmap(file);
+ const image=await client.importImage(file),bitmap=await decodeImage(file);
  try{
   if(bitmap.width!==image.width||bitmap.height!==image.height)throw new Error('INVALID_IMAGE');
   if(visibleContent){
