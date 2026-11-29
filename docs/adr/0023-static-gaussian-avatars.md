@@ -16,7 +16,7 @@
 
 キャラクターパッケージはアプリ固有のZIP形式とし、manifest.json、SPZまたは3DGS PLY、任意のproxy.glb・preview.pngを含む。ユーザーIDはパッケージに入れない。ローカル保存は内容ハッシュによる不変アセット、参加者との対応はavatars.jsonで管理する。旧プリセットと設定の読み込みは回帰試験へ残す。
 
-画像とは別に、1素材100万Splat、SPZファイル512MiB（gzip展開128MiB）、その他のファイル128MiB、ZIP641MiB、展開640MiB・64ファイル、保存128素材・1GiB、同時元データ800万Splatを上限とする。通常の点群PLYと非対応SPZ版を明示的に拒否する。GLBの解釈は公式GLTFLoaderと既存のローカル参照解決を使う。
+画像とは別に、1素材100万Splat、SPZ・3DGS PLYファイル各512MiB（SPZのgzip展開128MiB）、その他のファイル128MiB、ZIP641MiB、展開640MiB・64ファイル、保存128素材・1GiB、同時元データ800万Splatを上限とする。通常の点群PLYと非対応SPZ版を明示的に拒否する。GLBの解釈は公式GLTFLoaderと既存のローカル参照解決を使う。
 
 ## 描画経路
 

@@ -48,7 +48,9 @@ test('asynchronous inspection preserves format, length, numeric and decompressio
   const toc=Buffer.from(gaussianSpz(4));toc.writeBigUInt64LE(2n**62n,32);
   const header=Buffer.from(gaussianSpz(4)),oversized=zstdCompressSync(Buffer.alloc(1_000_000));header.writeBigUInt64LE(BigInt(oversized.length),32);
   const cases:Array<{bytes:Uint8Array;path:string;code:string}>=[
-    {bytes:new Uint8Array(GAUSSIAN_LIMITS.fileBytes+1),path:'source.ply',code:'GAUSSIAN_FILE_TOO_LARGE'},
+    // Synthetic byte length: the parser must reject before accessing the payload.
+    {bytes:Object.defineProperty(new Uint8Array(), 'byteLength', {value:GAUSSIAN_LIMITS.sourceFileBytes+1}),path:'source.ply',code:'GAUSSIAN_FILE_TOO_LARGE'},
+    {bytes:Object.defineProperty(new Uint8Array(), 'byteLength', {value:GAUSSIAN_LIMITS.sourceFileBytes+1}),path:'source.spz',code:'GAUSSIAN_FILE_TOO_LARGE'},
     {bytes:good,path:'source.splat',code:'GAUSSIAN_FORMAT_UNSUPPORTED'},
     {bytes:Buffer.from('ply\n'),path:'source.ply',code:'GAUSSIAN_PLY_HEADER_INVALID'},
     {bytes:Buffer.from('ply\nformat binary_big_endian 1.0\nelement vertex 1\nend_header\n'),path:'source.ply',code:'GAUSSIAN_PLY_FORMAT_UNSUPPORTED'},
