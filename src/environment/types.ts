@@ -5,7 +5,7 @@ import type {NoteIntroductionSettings} from '../contracts/note-introduction.ts';
 
 export const ENVIRONMENT_LIMITS=Object.freeze({
   archiveBytes:641*1024*1024,unpackedBytes:640*1024*1024,
-  fileBytes:GAUSSIAN_LIMITS.spzFileBytes,ordinaryFileBytes:128*1024*1024,manifestBytes:4*1024*1024,files:4096,
+  fileBytes:GAUSSIAN_LIMITS.sourceFileBytes,ordinaryFileBytes:128*1024*1024,manifestBytes:4*1024*1024,files:4096,
   identities:256,presentPeople:32,
 });
 export interface EnvironmentPerson {userId:string;username:string;displayName:string;iconAssetId?:string}

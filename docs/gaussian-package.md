@@ -224,7 +224,7 @@ ZIP内のファイル名は相対パスです。パス全体は256文字以内�
 | ZIP圧縮後 | 641MiB |
 | ZIP展開後の合計 | 640MiB |
 | ZIPのエントリー数 | 64。ディレクトリーも数える |
-| SPZファイル | 512MiB（536,870,912 byte） |
+| SPZ・3DGS PLYファイル | 各512MiB（536,870,912 byte） |
 | その他の1ファイル | 128MiB。manifest・GLB・previewには下記の個別制限も適用 |
 | `manifest.json` | 64KiB |
 | 代理GLB / そのJSON | 32MiB / JavaScriptの文字列長で `4 × 1024 × 1024` |

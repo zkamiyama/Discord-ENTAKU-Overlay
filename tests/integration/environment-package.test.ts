@@ -156,9 +156,25 @@ for(const kind of ['studios','gaussians'] as const)test(`one backup restores mul
   }finally{await rm(directory,{recursive:true,force:true});}
 });
 
-test('environment manifests keep larger blob admission specific to Gaussian SPZ references',async()=>{
+test('environment manifests keep larger blob admission specific to Gaussian SPZ and PLY references',async()=>{
  const f=await fixture(),content=await collectEnvironmentPackage(f.config,f.stores,f.extra);
  const image=content.manifest.blobs.find(blob=>blob.sha256===f.image.assetId)!;
  image.byteLength=128*1024*1024+1;
  await expect(exportEnvironmentPackage(content)).rejects.toThrow('ENVIRONMENT_FILE_TOO_LARGE');
+});
+
+test('environment manifests admit large PLY and SPZ declarations through 512 MiB before checking actual bytes',async()=>{
+ const f=await fixture(),original=await collectEnvironmentPackage(f.config,f.stores,f.extra);
+ // Use small fixtures and synthetic metadata to test admission without
+ // allocating 512 MiB. Actual blob validation must still reject the mismatch.
+ for(const extension of ['ply','spz']){
+  const content=structuredClone(original),gaussian=content.manifest.gaussians[0]!;
+  const source=gaussian.files.find(file=>/\.(?:ply|spz)$/i.test(file.path))!;
+  source.path='avatar.'+extension;
+  const blob=content.manifest.blobs.find(blob=>blob.sha256===source.blob)!;
+  blob.byteLength=512*1024*1024;
+  await expect(exportEnvironmentPackage(content)).rejects.toThrow('ENVIRONMENT_BLOB_CORRUPT');
+  blob.byteLength++;
+  await expect(exportEnvironmentPackage(content)).rejects.toThrow('ENVIRONMENT_FILE_TOO_LARGE');
+ }
 });

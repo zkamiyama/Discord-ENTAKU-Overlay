@@ -58,7 +58,7 @@ test('archive paths/count/decompression bounds and store quota reject abuse with
  expect(()=>unpackGaussianZip(zipSync({'../avatar.ply':new Uint8Array([1])}))).toThrow('GAUSSIAN_PATH_REJECTED');
  expect(()=>unpackGaussianZip(zipSync(Object.fromEntries(Array.from({length:65},(_,i)=>[`${i}.ply`,new Uint8Array([1])]))))).toThrow('GAUSSIAN_FILE_LIMIT');
  const huge=zipSync({'manifest.json':Buffer.alloc(65537,32)});expect(()=>unpackGaussianZip(huge)).toThrow(/GAUSSIAN_(FILE_TOO_LARGE|ARCHIVE_TOO_LARGE)/);
- const tiny=Buffer.from(zipSync({'a.ply':new Uint8Array([1])}));tiny.writeUInt32LE(GAUSSIAN_LIMITS.fileBytes+1,22);expect(()=>unpackGaussianZip(tiny)).toThrow('GAUSSIAN_FILE_TOO_LARGE');
+ const tiny=Buffer.from(zipSync({'a.ply':new Uint8Array([1])}));tiny.writeUInt32LE(GAUSSIAN_LIMITS.sourceFileBytes+1,22);expect(()=>unpackGaussianZip(tiny)).toThrow('GAUSSIAN_FILE_TOO_LARGE');
  await expect(store.importFiles([...fixture.files,fixture.files[1]!])).rejects.toThrow('GAUSSIAN_DUPLICATE_PATH');
  const raw=gaussianSpz(3);for(let i=1;i<128;i++)await store.importRaw({path:'avatar.spz',bytes:raw},[],{...fixture.manifest,name:`asset ${i}`,splat:'avatar.spz',proxy:undefined});
  await expect(store.importRaw({path:'avatar.spz',bytes:raw},[],{...fixture.manifest,name:'overflow',splat:'avatar.spz',proxy:undefined})).rejects.toThrow('GAUSSIAN_STORE_FULL');
@@ -133,15 +133,17 @@ test('a Gaussian batch resumes after a later publication fails and leaves comple
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-test('Gaussian ZIP central-directory admission distinguishes SPZ from ordinary files without allocating hundreds of MiB',()=>{
+test('Gaussian ZIP central-directory admission distinguishes SPZ and PLY from ordinary files without allocating hundreds of MiB',()=>{
  const declared=(name:string,size:number)=>{
   const bytes=Buffer.from(zipSync({[name]:new Uint8Array([1])}));
   const central=bytes.readUInt32LE(bytes.length-6);
   bytes.writeUInt32LE(size,22);bytes.writeUInt32LE(size,central+24);
   return bytes;
  };
- expect(()=>unpackGaussianZip(declared('avatar.spz',GAUSSIAN_LIMITS.spzFileBytes+1))).toThrow('GAUSSIAN_FILE_TOO_LARGE');
- expect(()=>unpackGaussianZip(declared('avatar.ply',GAUSSIAN_LIMITS.fileBytes+1))).toThrow('GAUSSIAN_FILE_TOO_LARGE');
- // Size admission succeeds but the forged ZIP's actual member length does not.
- expect(()=>unpackGaussianZip(declared('avatar.spz',GAUSSIAN_LIMITS.spzFileBytes))).toThrow('GAUSSIAN_ARCHIVE_INVALID');
+ for(const path of ['avatar.spz','avatar.ply','nested/AVATAR.PLY']){
+  expect(()=>unpackGaussianZip(declared(path,GAUSSIAN_LIMITS.sourceFileBytes+1))).toThrow('GAUSSIAN_FILE_TOO_LARGE');
+  // Size admission succeeds but the forged ZIP's actual member length does not.
+  expect(()=>unpackGaussianZip(declared(path,GAUSSIAN_LIMITS.sourceFileBytes))).toThrow('GAUSSIAN_ARCHIVE_INVALID');
+ }
+ expect(()=>unpackGaussianZip(declared('proxy.glb',GAUSSIAN_LIMITS.fileBytes+1))).toThrow('GAUSSIAN_FILE_TOO_LARGE');
 });

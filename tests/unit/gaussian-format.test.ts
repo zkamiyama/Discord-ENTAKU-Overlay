@@ -30,16 +30,16 @@ test('ascii GS remains supported while unknown formats and image-size assumption
   expect(GAUSSIAN_LIMITS.fileBytes).toBeGreaterThan(32*1024*1024);
 });
 
-test('SPZ alone has an inclusive 512 MiB file-size limit; decoded and ordinary limits remain independent',()=>{
+test('SPZ and PLY share an inclusive 512 MiB file-size limit; decoded and ordinary limits remain independent',()=>{
  const mib=1024*1024,limit=512*mib;
- expect(GAUSSIAN_LIMITS.spzFileBytes).toBe(limit);
- for(const path of ['avatar.spz','nested/AVATAR.SPZ']){
+ expect(GAUSSIAN_LIMITS.sourceFileBytes).toBe(limit);
+ for(const path of ['avatar.spz','nested/AVATAR.SPZ','avatar.ply','nested/AVATAR.PLY']){
   expect(gaussianFileByteLimit(path)).toBe(limit);
   expect(()=>validateGaussianFileSize(path,limit-1)).not.toThrow();
   expect(()=>validateGaussianFileSize(path,limit)).not.toThrow();
   expect(()=>validateGaussianFileSize(path,limit+1)).toThrow('GAUSSIAN_FILE_TOO_LARGE');
  }
- for(const path of ['avatar.ply','proxy.glb','texture.png','avatar.spz.ply']){
+ for(const path of ['proxy.glb','texture.png','avatar.spz.png','avatar.ply.glb','other.bin']){
   expect(gaussianFileByteLimit(path)).toBe(128*mib);
   expect(()=>validateGaussianFileSize(path,128*mib+1)).toThrow('GAUSSIAN_FILE_TOO_LARGE');
  }
