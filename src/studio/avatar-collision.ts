@@ -54,6 +54,8 @@ export function resolveAvatarAnchor(seat:SeatTransform,profile:AvatarProfile|und
  const desired=desiredAvatarAnchor(seat,profile);
  if(!colliders.length)return desired;
  const anchor=new Vector3(...desired),body=avatarCollisionBounds(seat,profile);
+ const envelope=body.clone().translate(anchor).expandByScalar(CLEARANCE);
+ if(!colliders.some(box=>box.intersectsBox(envelope)))return desired;
  const forbidden=colliders.map(box=>new Box3(box.min.clone().sub(body.max),box.max.clone().sub(body.min)).expandByScalar(CLEARANCE));
  if(!forbidden.some(box=>contains(box,anchor)))return desired;
  let best:Vector3|undefined,bestDistance=Infinity;
@@ -73,7 +75,7 @@ export function resolveAvatarAnchor(seat:SeatTransform,profile:AvatarProfile|und
   }
   intervals.sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
   let distance=0;
-  for(const [start,end] of intervals){if(end<=distance)continue;if(start>distance)break;distance=end;}
+  for(const [start,end] of intervals){if(end<=distance)continue;if(start>distance+1e-7)break;distance=end;}
   const point=anchor.clone().setComponent(axis,a+sign*(distance+1e-7));
   if(distance<bestDistance&&!forbidden.some(box=>contains(box,point))){best=point;bestDistance=distance;}
  }

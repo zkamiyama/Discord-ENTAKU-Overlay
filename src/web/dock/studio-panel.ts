@@ -117,6 +117,6 @@ export class StudioPanel {
  private async reset():Promise<void>{
   if(this.busy||!this.client.state)return;this.lock(true);
   try{const s=this.client.state;await this.client.command({type:'studio-set',scene:{...s.studio,objects:[],camera:{blockers:[]},broadcast:{enabled:true,title:'円卓討論',subtitle:'ENTAKU STUDIO'}}},s.revision);this.key='reset';this.update(this.client.state!);get('studio-feedback').textContent='標準セットへ戻しました';}
-  catch(e){this.report(e);}finally{this.lock(false);}
+  catch(e){this.report(e);}finally{this.lock(false);if(this.client.state)this.update(this.client.state);}
  }
 }

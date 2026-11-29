@@ -1,3 +1,5 @@
+import type {SeatTransform,Vec3} from '../../contracts/domain.ts';
+import type {AvatarProfile} from '../../assets/avatar-profile.ts';
 import {resolveAvatarAnchor,studioAvatarColliders} from '../../studio/avatar-collision.ts';
 import type {StudioScene} from '../../studio/manifest.ts';
 import * as THREE from 'three';
@@ -42,6 +44,7 @@ export class OverlayScene {
  private colliderScene?:StudioScene;
  private colliderOverflow?:boolean;
  private colliders:THREE.Box3[]=[];
+ private readonly resolved=new WeakMap<Avatar,{seat:SeatTransform;profile:AvatarProfile|undefined;colliders:THREE.Box3[];anchor:Vec3}>();
 
  constructor(client:StudioClient,renderer:THREE.WebGLRenderer){
   this.scene.add(this.stage);this.stage.add(this.table,this.misskey.root);
@@ -50,6 +53,12 @@ export class OverlayScene {
   this.roster=new AvatarRoster((person,profile)=>new Avatar({
    client,stage:this.stage,camera:this.camera,gaussian:this.gaussian,failures:this.failures,state:()=>this.presentedState,
   },person,profile));
+ }
+ private resolveAnchor(avatar:Avatar,seat:SeatTransform):Vec3{
+  const existing=this.resolved.get(avatar);
+  if(existing?.seat===seat&&existing.profile===avatar.profile&&existing.colliders===this.colliders)return existing.anchor;
+  const anchor=resolveAvatarAnchor(seat,avatar.profile,this.colliders);
+  this.resolved.set(avatar,{seat,profile:avatar.profile,colliders:this.colliders,anchor});return anchor;
  }
  setMisskey(state:MisskeyState|null):void{if(!this.stopped)this.misskey.setState(state);}
  apply(next:AppSnapshot):void{
@@ -73,7 +82,7 @@ export class OverlayScene {
    if(this.colliderScene!==state.studio||this.colliderOverflow!==overflow){this.colliderScene=state.studio;this.colliderOverflow=overflow;this.colliders=studioAvatarColliders(state.studio,length);}
    for(const reservation of state.session.reservations){
     const target=state.seats[reservation.slotIndex],avatar=this.roster.avatars.get(reservation.userId);
-    if(target&&avatar){const seat=sampleSeat(target,motion?.fromSeats[reservation.slotIndex],progress);avatar.render(seat,dt,time,connected&&state.connection==='ready',resolveAvatarAnchor(seat,avatar.profile,this.colliders));}
+    if(target&&avatar){const seat=sampleSeat(target,motion?.fromSeats[reservation.slotIndex],progress);avatar.render(seat,dt,time,connected&&state.connection==='ready',this.resolveAnchor(avatar,seat));}
    }
    this.roster.pruneFaded();
    this.stage.position.fromArray(state.studio.tableAnchor.position);

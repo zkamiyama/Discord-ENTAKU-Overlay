@@ -31,10 +31,10 @@ async function surfaceBands(mesh:THREE.Mesh,matrix:THREE.Matrix4,box:THREE.Box3)
  const count=Math.floor((index?.count??position.count)/3);
  if(!count||count>5_000_000)return [box];
  const triangle=new THREE.Triangle(),normal=new THREE.Vector3(),center=new THREE.Vector3(),size=box.getSize(new THREE.Vector3());
- const bands=new Map<number,THREE.Box3>();
+ const bands=new Map<number,THREE.Box3>(),vertices=[triangle.a,triangle.b,triangle.c];
  for(let i=0;i<count;i++){
-  for(const [offset,target] of [triangle.a,triangle.b,triangle.c].entries()){
-   const at=i*3+offset;mesh.getVertexPosition(index?index.getX(at):at,target).applyMatrix4(matrix);
+  for(let offset=0;offset<3;offset++){
+   const at=i*3+offset;mesh.getVertexPosition(index?index.getX(at):at,vertices[offset]!).applyMatrix4(matrix);
   }
   triangle.getNormal(normal);triangle.getMidpoint(center);
   const x=Math.abs(normal.x),y=Math.abs(normal.y),z=Math.abs(normal.z),axis=x>=y&&x>=z?0:y>=z?1:2;
