@@ -1,7 +1,7 @@
 import {gunzip,gunzipSync,zstdDecompress,zstdDecompressSync} from 'node:zlib';
 import {promisify} from 'node:util';
 import {setImmediate as yieldTurn} from 'node:timers/promises';
-import {GAUSSIAN_LIMITS,type GaussianBounds} from './gaussian-profile.ts';
+import {GAUSSIAN_LIMITS,validateGaussianFileSize,type GaussianBounds} from './gaussian-profile.ts';
 export interface GaussianSourceInfo { format: 'ply'|'spz'; splatCount: number; bounds?: GaussianBounds }
 const decoder = new TextDecoder('utf-8', {fatal:true});
 const sizes: Record<string,number> = {char:1,int8:1,uchar:1,uint8:1,short:2,int16:2,ushort:2,uint16:2,int:4,int32:4,uint:4,uint32:4,float:4,float32:4,double:8,float64:8};
@@ -94,7 +94,7 @@ function* spz(bytes:Uint8Array):Inspection {
   const rawMagic=bytes.length>=4?new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength).getUint32(0,true):0;
   let decoded:Uint8Array;
   if(rawMagic===0x5053474e)decoded=bytes;
-  else decoded=(yield {codec:'gzip',bytes,maximum:GAUSSIAN_LIMITS.fileBytes})!;
+  else decoded=(yield {codec:'gzip',bytes,maximum:GAUSSIAN_LIMITS.spzDecodedBytes})!;
   if(decoded.length<16)throw new Error('GAUSSIAN_SPZ_INVALID');
   const view=new DataView(decoded.buffer,decoded.byteOffset,decoded.byteLength);
   if(view.getUint32(0,true)!==0x5053474e)throw new Error('GAUSSIAN_SPZ_INVALID');
@@ -140,7 +140,7 @@ function* spz(bytes:Uint8Array):Inspection {
   return {format:'spz',splatCount:count,bounds:{min:min.map((v,i)=>v===max[i]?v-.01:v) as unknown as GaussianBounds['min'],max:max.map((v,i)=>v===min[i]?v+.01:v) as unknown as GaussianBounds['max']}};
 }
 function inspection(bytes:Uint8Array,path:string):Inspection {
-  if(bytes.byteLength>GAUSSIAN_LIMITS.fileBytes)throw new Error('GAUSSIAN_FILE_TOO_LARGE');
+  validateGaussianFileSize(path,bytes.byteLength);
   if(/\.ply$/i.test(path))return ply(bytes);
   if(/\.spz$/i.test(path))return spz(bytes);
   throw new Error('GAUSSIAN_FORMAT_UNSUPPORTED');

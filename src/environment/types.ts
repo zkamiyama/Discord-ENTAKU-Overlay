@@ -1,10 +1,11 @@
+import {GAUSSIAN_LIMITS} from '../assets/gaussian-profile.ts';
 import type {ParameterPreset,Theme} from '../presets/schema.ts';
 import type {MisskeySettings} from '../contracts/misskey.ts';
 import type {NoteIntroductionSettings} from '../contracts/note-introduction.ts';
 
 export const ENVIRONMENT_LIMITS=Object.freeze({
-  archiveBytes:512*1024*1024,unpackedBytes:512*1024*1024,
-  fileBytes:128*1024*1024,manifestBytes:4*1024*1024,files:4096,
+  archiveBytes:641*1024*1024,unpackedBytes:640*1024*1024,
+  fileBytes:GAUSSIAN_LIMITS.spzFileBytes,ordinaryFileBytes:128*1024*1024,manifestBytes:4*1024*1024,files:4096,
   identities:256,presentPeople:32,
 });
 export interface EnvironmentPerson {userId:string;username:string;displayName:string;iconAssetId?:string}

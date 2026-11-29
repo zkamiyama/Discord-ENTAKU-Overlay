@@ -155,3 +155,10 @@ for(const kind of ['studios','gaussians'] as const)test(`one backup restores mul
     expect((await collectEnvironmentPackage(f.config,recovered)).manifest).toEqual(content.manifest);
   }finally{await rm(directory,{recursive:true,force:true});}
 });
+
+test('environment manifests keep larger blob admission specific to Gaussian SPZ references',async()=>{
+ const f=await fixture(),content=await collectEnvironmentPackage(f.config,f.stores,f.extra);
+ const image=content.manifest.blobs.find(blob=>blob.sha256===f.image.assetId)!;
+ image.byteLength=128*1024*1024+1;
+ await expect(exportEnvironmentPackage(content)).rejects.toThrow('ENVIRONMENT_FILE_TOO_LARGE');
+});

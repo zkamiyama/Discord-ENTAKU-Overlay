@@ -9,7 +9,7 @@ const errors:Record<string,string>={
  REVISION_CONFLICT:'確認後に設定が変更されました。ZIPを選び直し、内容を確認してから適用してください。',
  ENVIRONMENT_CONTEXT_CHANGED:'確認後に環境が変わりました。ZIPを選び直し、内容を確認してから適用してください。',
  ENVIRONMENT_INSPECTION_REQUIRED:'ZIPを選び直し、内容を確認してから適用してください。',
- ENVIRONMENT_ARCHIVE_TOO_LARGE:'ZIPと展開後の合計容量は、それぞれ512 MiB以下にしてください。',
+ ENVIRONMENT_ARCHIVE_TOO_LARGE:`ZIPは${ENVIRONMENT_LIMITS.archiveBytes/1024**2} MiB以下、展開後の合計は${ENVIRONMENT_LIMITS.unpackedBytes/1024**2} MiB以下にしてください。`,
  ENVIRONMENT_ARCHIVE_INVALID:'ENTAKUの環境パッケージとして読み込めないZIPです。書き出し元で作り直してください。',
  ENVIRONMENT_ARCHIVE_CORRUPT:'ZIPが破損しています。ファイルをコピーし直してください。',
  ENVIRONMENT_BLOB_CORRUPT:'素材ファイルが破損しています。書き出し元でパッケージを作り直してください。',

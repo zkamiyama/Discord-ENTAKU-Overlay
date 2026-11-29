@@ -1,6 +1,6 @@
 import type {StudioClient} from '../shared/client.ts';
 import type {StoredGaussianAsset} from '../../assets/gaussian-store.ts';
-import {validateGaussianManifest,validateGaussianProfile,type GaussianAvatarManifest,type GaussianAvatarProfile,type GaussianVec3} from '../../assets/gaussian-profile.ts';
+import {GAUSSIAN_LIMITS,validateGaussianManifest,validateGaussianProfile,type GaussianAvatarManifest,type GaussianAvatarProfile,type GaussianVec3} from '../../assets/gaussian-profile.ts';
 import {GaussianPreview} from './gaussian-preview.ts';
 import {installNumericControls,syncNumericControls} from './numeric-controls.ts';
 
@@ -9,8 +9,8 @@ const input=(id:string)=>element<HTMLInputElement>('gaussian-'+id);
 export const GAUSSIAN_ERROR_MESSAGES:Record<string,string>={
   GAUSSIAN_ASSET_NOT_FOUND:'素材を読み込めません。保存済みの素材を選ぶか、取り込み直してください。',
   GAUSSIAN_PLY_NOT_3DGS:'通常の点群PLYには対応していません。回転・縮尺・不透明度を持つ3DGS形式のPLYを選んでください。',
-  GAUSSIAN_FILE_TOO_LARGE:'ファイルが大きすぎます。1ファイル128MiB以下にしてください。',
-  GAUSSIAN_ARCHIVE_TOO_LARGE:'ZIPは192MiB以下、展開後の合計は256MiB以下にしてください。',
+  GAUSSIAN_FILE_TOO_LARGE:`ファイルが大きすぎます。SPZは${GAUSSIAN_LIMITS.spzFileBytes/1024**2}MiB以下、その他は${GAUSSIAN_LIMITS.fileBytes/1024**2}MiB以下にしてください。`,
+  GAUSSIAN_ARCHIVE_TOO_LARGE:`ZIPは${GAUSSIAN_LIMITS.archiveBytes/1024**2}MiB以下、展開後の合計は${GAUSSIAN_LIMITS.unpackedBytes/1024**2}MiB以下にしてください。`,
   GAUSSIAN_SPLAT_LIMIT:'1素材の上限は100万Splatです。元の素材を軽量化して取り込み直してください。',
   GAUSSIAN_ACTIVE_SPLAT_LIMIT:'割り当てる素材の合計が800万Splatを超えています。素材を軽量化してください。',
   GAUSSIAN_FILE_LIMIT:'ZIP内のファイル数は64個以下にしてください。',

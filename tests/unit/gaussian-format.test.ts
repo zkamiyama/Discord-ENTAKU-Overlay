@@ -2,7 +2,7 @@ import {expect,test} from 'bun:test';
 import {gzipSync,gunzipSync,zstdCompressSync} from 'node:zlib';
 import {inspectGaussianSource} from '../../src/assets/gaussian-format.ts';
 import {gaussianPly,gaussianSpz} from '../helpers/gaussian.ts';
-import {GAUSSIAN_LIMITS} from '../../src/assets/gaussian-profile.ts';
+import {GAUSSIAN_LIMITS,gaussianFileByteLimit,validateGaussianFileSize} from '../../src/assets/gaussian-profile.ts';
 test('published SPZ v1-v4 layouts validate bounded counts and complete payloads',()=>{
   for(const v of [1,2,3,4] as const){const bytes=gaussianSpz(v,5);expect(inspectGaussianSource(bytes,'avatar.spz')).toMatchObject({format:'spz',splatCount:5});expect(()=>inspectGaussianSource(bytes.subarray(0,bytes.length-2),'avatar.spz')).toThrow('GAUSSIAN_SPZ_INVALID');}
   const header=Buffer.from(gunzipSync(gaussianSpz(3)));header.writeUInt32LE(5,4);expect(()=>inspectGaussianSource(gzipSync(header),'avatar.spz')).toThrow('GAUSSIAN_SPZ_VERSION_UNSUPPORTED');
@@ -28,4 +28,23 @@ test('ascii GS remains supported while unknown formats and image-size assumption
   const ascii=Buffer.from(`ply\nformat ascii 1.0\nelement vertex 1\n${names.map(n=>`property float ${n}`).join('\n')}\nend_header\n0 0 0 0 0 0 3 -3 -3 -3 1 0 0 0\n`);
   expect(inspectGaussianSource(ascii,'one.ply').splatCount).toBe(1);expect(()=>inspectGaussianSource(ascii,'one.splat')).toThrow('GAUSSIAN_FORMAT_UNSUPPORTED');
   expect(GAUSSIAN_LIMITS.fileBytes).toBeGreaterThan(32*1024*1024);
+});
+
+test('SPZ alone has an inclusive 512 MiB file-size limit; decoded and ordinary limits remain independent',()=>{
+ const mib=1024*1024,limit=512*mib;
+ expect(GAUSSIAN_LIMITS.spzFileBytes).toBe(limit);
+ for(const path of ['avatar.spz','nested/AVATAR.SPZ']){
+  expect(gaussianFileByteLimit(path)).toBe(limit);
+  expect(()=>validateGaussianFileSize(path,limit-1)).not.toThrow();
+  expect(()=>validateGaussianFileSize(path,limit)).not.toThrow();
+  expect(()=>validateGaussianFileSize(path,limit+1)).toThrow('GAUSSIAN_FILE_TOO_LARGE');
+ }
+ for(const path of ['avatar.ply','proxy.glb','texture.png','avatar.spz.ply']){
+  expect(gaussianFileByteLimit(path)).toBe(128*mib);
+  expect(()=>validateGaussianFileSize(path,128*mib+1)).toThrow('GAUSSIAN_FILE_TOO_LARGE');
+ }
+ expect(GAUSSIAN_LIMITS.spzDecodedBytes).toBe(128*mib);
+ expect(GAUSSIAN_LIMITS.splats).toBe(1_000_000);
+ expect(GAUSSIAN_LIMITS.archiveBytes).toBeGreaterThan(limit);
+ expect(GAUSSIAN_LIMITS.unpackedBytes).toBeGreaterThan(limit);
 });

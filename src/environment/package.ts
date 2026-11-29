@@ -3,7 +3,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {AvatarStore} from '../assets/store.ts';
 import {isGaussianProfile} from '../assets/avatar-profile.ts';
-import {safeGaussianPath} from '../assets/gaussian-profile.ts';
+import {safeGaussianPath,gaussianFileByteLimit} from '../assets/gaussian-profile.ts';
 import {StudioStore} from '../studio/store.ts';
 import {safeStudioPath} from '../studio/manifest.ts';
 import {validatePreset} from '../presets/schema.ts';
@@ -69,11 +69,18 @@ function manifest(value:unknown):EnvironmentPackageManifest {
     return {assetId:g.assetId,files:fileReferences(g.files,64,safeGaussianPath)};
   }).sort((a,b)=>a.assetId.localeCompare(b.assetId));
   sameSet(images,required.images);sameSet(studios.map(s=>s.bundleId),required.studios);sameSet(gaussians.map(g=>g.assetId),required.gaussians);
-  const used=new Set(images);for(const asset of [...studios,...gaussians])for(const file of asset.files)used.add(file.blob);
+  // Hash-named ZIP members have no extension. Derive each blob's limit from
+  // all logical references, using the strictest limit if a blob is shared.
+  const caps=new Map<string,number>();
+  const addCap=(id:string,cap:number)=>caps.set(id,Math.min(caps.get(id)??limits.fileBytes,cap));
+  for(const id of images)addCap(id,limits.ordinaryFileBytes);
+  for(const asset of studios)for(const file of asset.files)addCap(file.blob,limits.ordinaryFileBytes);
+  for(const asset of gaussians)for(const file of asset.files)addCap(file.blob,gaussianFileByteLimit(file.path));
+  const used=new Set(caps.keys());
   let total=0;
   const blobs=v.blobs.map(item=>{
     const b=shape(item,['sha256','byteLength']);
-    if(!validHash(b.sha256)||typeof b.byteLength!=='number'||!Number.isSafeInteger(b.byteLength)||b.byteLength<0||b.byteLength>limits.fileBytes)return fail('FILE_TOO_LARGE');
+    if(!validHash(b.sha256)||typeof b.byteLength!=='number'||!Number.isSafeInteger(b.byteLength)||b.byteLength<0||b.byteLength>(caps.get(b.sha256)??limits.ordinaryFileBytes))return fail('FILE_TOO_LARGE');
     total+=b.byteLength;if(total>limits.unpackedBytes)return fail('ARCHIVE_TOO_LARGE');
     return {sha256:b.sha256,byteLength:b.byteLength};
   }).sort((a,b)=>a.sha256.localeCompare(b.sha256));
