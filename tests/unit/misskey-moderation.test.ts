@@ -36,6 +36,12 @@ test('CW and marked sensitive files are rejected even if their preview would be 
   rejected(note({isSensitive:true}),'sensitive');rejected(note({files:[{isSensitive:true}]}),'sensitive');
 });
 
+test('sensitive channel notes cannot bypass the text-only broadcast filter',()=>{
+  rejected(note({channel:{id:'channel1',name:'Sensitive',isSensitive:true}}),'sensitive');
+  for(const channel of [[],true,'channel',{isSensitive:'true'},{isSensitive:null}])rejected(note({channel}),'invalid');
+  expect(moderateMisskeyNote(note({channel:{id:'channel1',name:'Public',isSensitive:false}}),settings,now).ok).toBe(true);
+});
+
 test('malformed privacy and sensitive flags cannot silently become false',()=>{
   for(const key of ['isHidden','hidden','isSensitive','sensitive'])rejected(note({[key]:'true'}),'invalid');
   rejected(note({files:[{isSensitive:'true'}]}),'invalid');rejected(note({files:[null]}),'invalid');

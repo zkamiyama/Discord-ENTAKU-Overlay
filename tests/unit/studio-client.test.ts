@@ -16,9 +16,9 @@ class FakeSocket {
   receive(value:unknown):void {this.onmessage?.call(this as unknown as WebSocket,{data:JSON.stringify(value)} as MessageEvent);}
   end(code=1006):void {this.onclose?.call(this as unknown as WebSocket,{code} as CloseEvent);}
 }
-function fixture(staleMs=10_000,closes=true){
+function fixture(staleMs=10_000,closes=true,requestTimeoutMs=15_000,transferTimeoutMs=120_000){
   const sockets:FakeSocket[]=[];
-  const client=new StudioClient(()=>{const s=new FakeSocket(closes);sockets.push(s);return s as unknown as WebSocket;},()=> 'ws://127.0.0.1/test',5,staleMs);
+  const client=new StudioClient(()=>{const s=new FakeSocket(closes);sockets.push(s);return s as unknown as WebSocket;},()=> 'ws://127.0.0.1/test',5,staleMs,requestTimeoutMs,transferTimeoutMs);
   return {client,sockets};
 }
 function synchronize(socket:FakeSocket):void{
@@ -44,6 +44,41 @@ test('late events from a replaced WebSocket cannot reset state or create reconne
     delayedMessage.call(first as unknown as WebSocket,{data:JSON.stringify({type:'snapshot',state:{protocolVersion:1,serverEpoch:'old'}})} as MessageEvent);
     await Bun.sleep(20);expect(client.connected).toBe(true);expect(client.state).toBe(expected);expect(sockets).toHaveLength(2);
   }finally{client.disconnect();}
+});
+
+test('a timed-out command releases its caller, requests resync, and never resends an uncertain mutation',async()=>{
+ const {client,sockets}=fixture(10_000,true,10),original=globalThis.fetch;
+ let signal:AbortSignal|undefined,complete!:(value:Response)=>void,calls=0,result='pending';
+ globalThis.fetch=((_url:unknown,init?:RequestInit)=>{calls++;signal=init?.signal??undefined;return new Promise<Response>(resolve=>{complete=resolve;});}) as unknown as typeof fetch;
+ try{
+  client.connect();synchronize(sockets[0]!);
+  const operation=client.command({type:'wide'}).then(()=>{result='success';},error=>{result=error.message;});
+  await Bun.sleep(40);
+  expect(result).toContain('タイムアウト');expect(signal?.aborted).toBe(true);
+  expect(client.connected).toBe(false);expect(sockets[0]!.sent.filter(value=>value.includes('"type":"resync"'))).toHaveLength(1);
+  complete(Response.json({ok:true}));await operation;await Promise.resolve();
+  expect(result).toContain('操作結果');expect(calls).toBe(1);
+  synchronize(sockets[0]!);globalThis.fetch=(async()=>{calls++;return Response.json({ok:true});}) as unknown as typeof fetch;
+  await expect(client.command({type:'wide'})).resolves.toBeUndefined();expect(calls).toBe(2);
+ }finally{globalThis.fetch=original;client.disconnect();}
+});
+
+test('request deadlines cover an incomplete response body and transfers use a separate budget',async()=>{
+ const {client,sockets}=fixture(10_000,true,10,80),original=globalThis.fetch;
+ let cancelled=false;
+ const body=new ReadableStream<Uint8Array>({start(controller){controller.enqueue(new TextEncoder().encode('{'));},cancel(){cancelled=true;}});
+ let result='pending';globalThis.fetch=(async()=>new Response(body,{headers:{'Content-Type':'application/json'}})) as unknown as typeof fetch;
+ try{
+  client.connect();synchronize(sockets[0]!);
+  const settings=client.misskeySettings().then(()=>{result='success';},error=>{result=error.message;});
+  await Bun.sleep(40);expect(result).toContain('タイムアウト');await settings;
+  expect(cancelled).toBe(true);expect(body.locked).toBe(false);
+  expect(client.connected).toBe(true);
+  let complete!:(response:Response)=>void;globalThis.fetch=(()=>new Promise<Response>(resolve=>{complete=resolve;})) as unknown as typeof fetch;
+  let transfer='pending';const imported=client.inspectEnvironment(new File(['zip'],'environment.zip')).then(()=>{transfer='done';});
+  await Bun.sleep(20);expect(transfer).toBe('pending');complete(Response.json({summary:{},revision:1,generation:1}));await imported;
+  expect(transfer).toBe('done');
+ }finally{globalThis.fetch=original;client.disconnect();}
 });
 test('disconnect cancels scheduled reconnect and fresh connection restores chat subscription',async()=>{
   const {client,sockets}=fixture();

@@ -83,3 +83,41 @@ test('render-only studio changes never reset an active manual camera',()=>{
  const person=e.participant('1')!;person.displayName='mutated';
  expect(e.participant('1')!.displayName).toBe('1');
 });
+
+for(const settings of ['studio','avatars'] as const){
+ const change=(e:AppEngine,at:number)=>settings==='avatars'
+  ?e.setAvatarProfiles([],e.currentRevision,at)
+  :e.setStudioScene({...e.snapshot().studio,tableAnchor:{position:[1,0,0],yawDeg:0}},e.currentRevision,at);
+ test(`${settings} changes retain the active manual camera deadline`,()=>{
+  const e=setup();e.apply(snapshot(['1','2']));e.tick(3000);
+  e.control({type:'shot',shot:{kind:'SINGLE',userIds:['1']}},0,3000);
+  const deadline=e.snapshot().autoResumeAtMs!;
+  change(e,3100);
+  expect(e.snapshot().autoResumeAtMs).toBe(deadline);
+  e.tick(deadline-1);expect(e.snapshot().mode).toBe('MANUAL');
+  e.tick(deadline);expect(e.snapshot().mode).toBe('AUTO');
+ });
+ test(`${settings} changes cannot strand a cancelled queued shot in MANUAL`,()=>{
+  const e=setup();e.apply(snapshot(['1','2','3','4','5']));
+  e.control({type:'shot',shot:{kind:'SINGLE',userIds:['1']}},0,100);
+  expect(e.snapshot().mode).toBe('MANUAL');expect(e.snapshot().autoResumeAtMs).toBeNull();
+  change(e,150);e.tick(3000);
+  expect(e.snapshot().mode).toBe('AUTO');
+  e.control({type:'mode',mode:'HOLD'},e.currentRevision,3100);
+  change(e,3200);e.tick(30000);expect(e.snapshot().mode).toBe('HOLD');
+ });
+}
+
+for(const interruption of ['departure','disconnect'] as const)test(`a queued manual shot cancelled by ${interruption} returns to AUTO`,()=>{
+ const e=setup();e.apply(snapshot(['1','2','3','4','5']));
+ e.control({type:'shot',shot:{kind:'SINGLE',userIds:['1']}},0,100);
+ expect(e.snapshot().mode).toBe('MANUAL');expect(e.snapshot().autoResumeAtMs).toBeNull();
+ if(interruption==='departure')e.apply({type:'participant-left',userId:'1',sourceGeneration:1,receivedAtMs:200});
+ else{
+  e.apply({type:'connection',status:'disconnected',sourceGeneration:1,receivedAtMs:200});
+  e.apply(snapshot(['1','2','3','4','5'],500));
+  e.apply({type:'connection',status:'ready',sourceGeneration:1,receivedAtMs:501});
+ }
+ e.tick(30000);expect(e.snapshot().mode).toBe('AUTO');
+ expect(e.snapshot().autoResumeAtMs).toBeNull();
+});

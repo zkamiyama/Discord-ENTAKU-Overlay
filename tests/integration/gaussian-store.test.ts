@@ -86,3 +86,19 @@ test('saved Gaussian instances share the eight-million source budget and failed 
   await saveProfiles(store,settings,atLimit.map((p,i)=>i===0?{...p,offsetX:.1}:p));expect(settings.snapshot().avatarProfiles[0]?.offsetX).toBe(.1);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('verified reimport repairs corrupt Gaussian blobs and missing metadata under the original ID',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'entaku-gaussian-repair-'));
+ try{
+  const store=new GaussianStore(dir),asset=await store.importFiles(fixture.files),root=join(dir,'assets','gaussians',asset.assetId);
+  const source=fixture.files.find(file=>file.path===asset.manifest.splat)!,blob=asset.files.find(file=>file.path===source.path)!;
+  await writeFile(join(root,blob.hash),new Uint8Array(blob.byteLength).fill(1));
+  await expect(store.file(asset.assetId,source.path)).rejects.toThrow('GAUSSIAN_FILE_CORRUPT');
+  expect(await store.importFiles(fixture.files)).toEqual(asset);
+  expect((await store.file(asset.assetId,source.path)).bytes).toEqual(source.bytes);
+  await rm(join(root,'asset.json'));
+  const restarted=new GaussianStore(dir);expect(await restarted.importFiles(fixture.files)).toEqual(asset);
+  expect(await new GaussianStore(dir).asset(asset.assetId)).toEqual(asset);
+  expect(await restarted.list()).toHaveLength(1);
+ }finally{await rm(dir,{recursive:true,force:true});}
+});

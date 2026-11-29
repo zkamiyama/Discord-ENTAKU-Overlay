@@ -1,7 +1,7 @@
 import {expect,test} from 'bun:test';
 import {Database} from 'bun:sqlite';
 import {createHash} from 'node:crypto';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,mkdir,readdir,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {AppEngine} from '../../src/domain/engine.ts';
@@ -219,6 +219,19 @@ test('a SQL failure after settings update rolls back scene, seats, preview roste
     const reopened=new SettingsStore(f.dir);expect(await reopened.initialize()).toEqual(saved);
     expect(reopened.loadSessions('demo')).toEqual(f.engine.sessions());
     expect(f.service.previewSnapshot()).toBeNull();
+  }finally{await f.close();}
+});
+
+test('a failed asset repair preserves live settings and seats and does not leave a temporary file',async()=>{
+  const bytes=await imagePackage(),f=await fixture(),before=f.engine.snapshot(),saved=f.settings.snapshot();
+  try{
+    const {content}=await inspectEnvironmentPackage(bytes),id=content.manifest.images[0]!,root=join(f.dir,'assets','avatars');
+    // An occupied directory cannot be atomically replaced with image bytes.
+    await mkdir(join(root,id));
+    await expect(f.service.import(bytes,await approved(f,bytes))).rejects.toThrow();
+    expect(f.engine.snapshot()).toEqual(before);expect(f.settings.snapshot()).toEqual(saved);
+    expect(await new SettingsStore(f.dir).initialize()).toEqual(saved);
+    expect((await readdir(root)).filter(name=>name.startsWith('.repair-'))).toEqual([]);
   }finally{await f.close();}
 });
 

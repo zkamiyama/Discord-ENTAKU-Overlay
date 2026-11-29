@@ -15,7 +15,7 @@ export function misskeyRoutes(context:RouteContext):HttpRoute {
     let input:Record<string,unknown>;
     try{input=JSON.parse(await boundedText(request,32768));if(!input||typeof input!=='object'||Array.isArray(input))throw new Error();}
     catch{return json({error:'MISSKEY_REQUEST_INVALID'},422);}
-    return serial(async()=>{
+    const apply=async()=>{
       try{
         if(url.pathname==='/api/misskey/settings'){
           if(Object.keys(input).some(key=>!['settings','generation'].includes(key))||!Number.isSafeInteger(input.generation)||Number(input.generation)<0)throw new Error('MISSKEY_REQUEST_INVALID');
@@ -32,6 +32,9 @@ export function misskeyRoutes(context:RouteContext):HttpRoute {
         const code=error instanceof Error&&/^(MISSKEY|SETTINGS)_[A-Z_]+$/.test(error.message)?error.message:'MISSKEY_REQUEST_INVALID';
         return json({error:code},code.endsWith('_CONFLICT')?409:code.endsWith('_WRITE_FAILED')?500:422);
       }
-    },request.signal);
+    };
+    // Operator takedowns must not wait for asset validation or a large upload.
+    // These in-memory controls are synchronous; only settings need the writer.
+    return url.pathname.endsWith('/control')?apply():serial(apply,request.signal);
   };
 }

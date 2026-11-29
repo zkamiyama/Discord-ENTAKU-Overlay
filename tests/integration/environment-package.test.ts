@@ -117,11 +117,22 @@ test('package validation enforces the shared source splat budget for all saved a
   expect(await stores.avatars.gaussian.list()).toHaveLength(1);
 });
 
-test('post-publish reads reject an already-corrupted content-addressed target instead of making its settings active',async()=>{
+test('a verified environment backup repairs damaged images, model dependencies and Gaussian metadata under their original IDs',async()=>{
   const f=await fixture(),content=await collectEnvironmentPackage(f.config,f.stores,f.extra),directory=await mkdtemp(join(tmpdir(),'entaku-environment-corrupt-'));
   try{
     const stores:EnvironmentStores={avatars:new AvatarStore(directory),studios:new StudioStore(directory)};await publishEnvironmentPackage(content,stores);
     await writeFile(join(directory,'assets','avatars',f.image.assetId),new Uint8Array([1]));
-    await expect(publishEnvironmentPackage(content,stores)).rejects.toThrow('ASSET_NOT_FOUND');
+    await rm(join(directory,'assets','studios',f.model.bundleId,f.model.files.find(file=>file.path==='shared/mesh.bin')!.hash));
+    await writeFile(join(directory,'assets','gaussians',f.gaussian.assetId,'asset.json'),'{incomplete');
+    // Invalid backup bytes are rejected before they can repair any target.
+    const corrupt=structuredClone(content);corrupt.blobs.get(f.image.assetId)![0]=0;
+    await expect(publishEnvironmentPackage(corrupt,stores)).rejects.toThrow('ENVIRONMENT_BLOB_CORRUPT');
+    await expect(stores.avatars.get(f.image.assetId)).rejects.toThrow('ASSET_NOT_FOUND');
+    await publishEnvironmentPackage(content,stores);
+    const restarted:EnvironmentStores={avatars:new AvatarStore(directory),studios:new StudioStore(directory)};
+    expect((await restarted.avatars.get(f.image.assetId)).bytes).toEqual(png());
+    expect((await restarted.studios.file(f.model.bundleId,'shared/mesh.bin')).bytes).toEqual(new Uint8Array(12));
+    expect(await restarted.avatars.gaussian.asset(f.gaussian.assetId)).toEqual(f.gaussian);
+    expect((await collectEnvironmentPackage(f.config,restarted)).manifest).toEqual(content.manifest);
   }finally{await rm(directory,{recursive:true,force:true});}
 });

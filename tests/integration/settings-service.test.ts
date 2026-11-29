@@ -1,6 +1,6 @@
 import {expect,test} from 'bun:test';
 import {Database} from 'bun:sqlite';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {AppEngine} from '../../src/domain/engine.ts';
@@ -96,5 +96,23 @@ test('an independent process generation conflict restores engine planning and pr
     await expect(f.service.scene({...before.studio,tableAnchor:{position:[1,0,0],yawDeg:0}},before.revision)).rejects.toThrow('SETTINGS_CONFLICT');
     expect(f.engine.snapshot()).toEqual(before);expect(f.settings.snapshot()).toEqual(saved);
     expect(await new SettingsStore(f.dir).initialize()).toEqual(other.snapshot());
+  }finally{await f.close();}
+});
+
+test('a scene with a missing or corrupt model dependency never replaces the live or durable scene',async()=>{
+  const f=await fixture(),before=f.engine.snapshot(),saved=f.settings.snapshot();
+  try{
+    const bytes=new Uint8Array(12),bundle=await f.studios.importFiles([
+      {path:'room.gltf',bytes:new TextEncoder().encode(JSON.stringify({asset:{version:'2.0'},buffers:[{uri:'mesh.bin',byteLength:12}]}))},
+      {path:'mesh.bin',bytes},
+    ]);
+    const file=join(f.dir,'assets','studios',bundle.bundleId,bundle.files.find(file=>file.path==='mesh.bin')!.hash);
+    const draft={...before.studio,objects:[...before.studio.objects,{id:'broken-room',kind:'model',bundleId:bundle.bundleId,transform:{position:[0,0,0],yawDeg:0,scale:[1,1,1]}}]};
+    for(const missing of [false,true]){
+      if(missing)await rm(file);else await writeFile(file,new Uint8Array(12).fill(1));
+      await expect(f.service.scene(draft,before.revision)).rejects.toThrow();
+      expect(f.engine.snapshot()).toEqual(before);expect(f.settings.snapshot()).toEqual(saved);
+      expect(await new SettingsStore(f.dir).initialize()).toEqual(saved);
+    }
   }finally{await f.close();}
 });

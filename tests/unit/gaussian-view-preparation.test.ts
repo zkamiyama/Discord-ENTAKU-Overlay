@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import {SplatMesh,type SparkRenderer} from '@sparkjsdev/spark';
 import {GaussianViewPreparation} from '../../src/web/gaussian/view-preparation.ts';
 
-function setup(addSource=true){
+function setup(addSource=true,clock?:()=>number){
  const scene=new THREE.Scene(),camera=new THREE.PerspectiveCamera(60,1,.1,30);camera.position.z=5;camera.updateMatrixWorld(true);
  const mesh=new THREE.Object3D() as SplatMesh;Object.setPrototypeOf(mesh,SplatMesh.prototype);
  Object.defineProperty(mesh,'isInitialized',{value:true});if(addSource)scene.add(mesh);
@@ -21,7 +21,7 @@ function setup(addSource=true){
   view.lodInstances.set(mesh,{lodId:1,numSplats:count,indices:new Uint32Array(),texture:new THREE.DataTexture()});
   view.display.mapping=[{node:mesh,base:0,count:displayed,version:0,mappingVersion:0} as SparkRenderer['display']['mapping'][number]];
  };
- return {preparation:new GaussianViewPreparation(),view,scene,camera,mesh,requests,complete,initialized};
+ return {preparation:new GaussianViewPreparation(clock),view,scene,camera,mesh,requests,complete,initialized};
 }
 
 test('new views advance one native update at a time and never admit a full-source fallback',async()=>{
@@ -65,6 +65,32 @@ test('completion after disposal never initializes retired GPU textures',async()=
  const p=setup();p.preparation.advance(p.view,p.scene,p.camera);p.complete();
  p.preparation.clear();p.requests[0]!.resolve();await Promise.resolve();
  expect(p.initialized.size).toBe(0);expect(p.preparation.isReady(p.view)).toBe(false);
+});
+
+test('the preparation deadline starts at source arrival and does not restart after native updates',async()=>{
+ let now=0;const p=setup(false,()=>now),advance=()=>p.preparation.advance(p.view,p.scene,p.camera);
+ expect(advance()).toBe(false);now=30000;
+ expect(advance()).toBe(false);expect(p.requests).toHaveLength(0);
+ p.scene.add(p.mesh);expect(advance()).toBe(false);
+ p.requests[0]!.resolve();await Promise.resolve();
+ now=44999;expect(advance()).toBe(false);expect(p.requests).toHaveLength(2);
+ p.requests[1]!.resolve();await Promise.resolve();
+ now=45000;expect(advance).toThrow('GAUSSIAN_VIEW_PREPARATION_TIMEOUT');
+ expect(p.preparation.isReady(p.view)).toBe(false);expect(p.requests).toHaveLength(2);
+});
+
+test('timeout revokes a pending update before clear and late results cannot initialize textures or recover it',async()=>{
+ for(const completion of ['resolve','reject']){
+  let now=0;const p=setup(true,()=>now),advance=()=>p.preparation.advance(p.view,p.scene,p.camera);
+  expect(advance()).toBe(false);now=15000;
+  expect(advance).toThrow('GAUSSIAN_VIEW_PREPARATION_TIMEOUT');
+  p.complete();
+  if(completion==='resolve')p.requests[0]!.resolve();else p.requests[0]!.reject(new Error('LATE_WORKER_FAILURE'));
+  await Promise.resolve();
+  expect(p.initialized.size).toBe(0);expect(p.preparation.isReady(p.view)).toBe(false);
+  expect(advance).toThrow('GAUSSIAN_VIEW_PREPARATION_FAILED');expect(p.requests).toHaveLength(1);
+  p.preparation.clear();expect(advance()).toBe(true);
+ }
 });
 
 for(const motion of ['position','rotation'] as const)test('native sub-threshold '+motion+' changes cannot leave a new view hidden',()=>{

@@ -40,12 +40,12 @@ function fixture(){
  });
  return {engine,settings,avatars,studios,app,origin,post,upload,inspect,apply};
 }
-async function savedPackage(){
+async function savedPackage(misskeyEnabled=false){
  const engine=new AppEngine({source:'demo',serverEpoch:'saved'});for(const event of demoEvents())engine.apply(event);
  const avatars=new AvatarStore(),studios=new StudioStore(),icon=await avatars.importImage(png(32,32));
  const preset=capturePreset(engine.snapshot(),'dark');preset.studio.tableAnchor.position=[.5,0,-.5];
  const bytes=await exportEnvironmentPackage(await collectEnvironmentPackage({appVersion:'0.1.0-test',createdAt:'2026-01-01T00:00:00Z',preset,
-  misskey:{...defaultSettings().misskey!,hashtag:'Portable'},people:{identities:[
+  misskey:{...defaultSettings().misskey!,hashtag:'Portable',enabled:misskeyEnabled},people:{identities:[
    {userId:'100',username:'saved-100',displayName:'保存した名前',iconAssetId:icon.assetId},
    {userId:'101',username:'saved-101',displayName:'保存した二人目'},
   ],presentUserIds:['100','101']}},{avatars,studios}));
@@ -137,6 +137,23 @@ test('a stale reviewed revision fails without changing settings and failed publi
   expect(await (await fetch(f.origin+'/api/environment')).json()).toMatchObject({previewAvailable:false});
   expect((await (await fetch(f.origin+'/api/misskey')).json()).hashtag).toBe(defaultSettings().misskey!.hashtag);
  }finally{await f.app.stop();}
+});
+
+test('an environment import completing after emergency pause cannot resume the feed',async()=>{
+ const f=fixture(),{bytes}=await savedPackage(true),review=await f.inspect(bytes);
+ let release!:()=>void,entered!:()=>void;
+ const gate=new Promise<void>(resolve=>{release=resolve;}),started=new Promise<void>(resolve=>{entered=resolve;});
+ const importImage=f.avatars.importImage.bind(f.avatars);
+ f.avatars.importImage=async input=>{entered();await gate;return importImage(input);};
+ const applying=f.apply(bytes,review);
+ try{
+  await started;
+  expect((await f.post('/api/misskey/control',{action:'pause',paused:true})).status).toBe(200);
+  release();expect((await applying).status).toBe(200);
+  expect(await (await fetch(f.origin+'/api/misskey')).json()).toMatchObject({hashtag:'Portable',paused:true,cards:[]});
+  expect((await f.post('/api/misskey/control',{action:'pause',paused:false})).status).toBe(200);
+  expect(await (await fetch(f.origin+'/api/misskey')).json()).toMatchObject({paused:false});
+ }finally{release();await applying;await f.app.stop();}
 });
 
 test('only one environment operation is admitted while ordinary reads remain responsive',async()=>{

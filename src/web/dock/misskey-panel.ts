@@ -60,14 +60,20 @@ export class MisskeyPanel {
   catch(error){this.feedback(error);}
  }
  private async blockUser(userId:string):Promise<void>{
-  if(this.busy)return;this.busy=true;get<HTMLButtonElement>('save').disabled=true;
+  if(this.busy||this.loading||!this.current)return;
+  const baseline=this.current;this.busy=true;get<HTMLButtonElement>('save').disabled=true;
   try{
    const current=await this.client.misskeySettings();
+   if(this.stopped||this.current!==baseline)return;
    const next=await this.client.setMisskeySettings({...current.settings,blockedUsers:[...new Set([...current.settings.blockedUsers,userId])]},current.generation);
-   this.current=next;
-   const draft=get<HTMLTextAreaElement>('users');draft.value=[...new Set([...draft.value.split(/\r?\n/).filter(Boolean),...next.settings.blockedUsers])].join('\n');
+   if(this.stopped||this.current!==baseline)return;
+   // Only this explicitly requested block becomes part of the form's baseline.
+   // Other settings read from another Dock were never shown in this form; using
+   // them as its baseline would silently approve overwriting them on Save.
+   this.current={generation:next.generation,settings:{...baseline.settings,blockedUsers:[...new Set([...baseline.settings.blockedUsers,userId])]}};
+   const draft=get<HTMLTextAreaElement>('users');draft.value=[...new Set([...draft.value.split(/\r?\n/).filter(Boolean),userId])].join('\n');
    get('feedback').textContent='この投稿者を除外しました。表示中・待機中のノートを消去し、以後の投稿も除外します。';get('feedback').dataset.error='false';
-  }catch(error){this.feedback(error);}
+  }catch(error){if(!this.stopped&&this.current===baseline)this.feedback(error);}
   finally{this.busy=false;get<HTMLButtonElement>('save').disabled=!this.current;}
  }
  private render(state:MisskeyState|null):void{

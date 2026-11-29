@@ -11,6 +11,7 @@ import type {StoredGaussianAsset} from '../../assets/gaussian-store.ts';
 import type {GaussianAvatarManifest} from '../../assets/gaussian-profile.ts';
 import type { AppSnapshot } from '../../contracts/domain.ts';
 import {ENVIRONMENT_LIMITS,type EnvironmentStatus,type EnvironmentInspection,type EnvironmentImportResult,type EnvironmentExportRequest,type EnvironmentImportRequest} from '../../environment/types.ts';
+import {readWithDeadline,RequestTimeoutError} from './request.ts';
 const commandConnectionChanged=()=>new Error('接続が切り替わりました。操作結果は再同期後の状態で確認してください');
 export class StudioClient {
   readonly environmentPreview=typeof location!=='undefined'&&new URLSearchParams(location.search).get('environment')==='preview';
@@ -53,6 +54,8 @@ export class StudioClient {
     },
     private readonly retryMs = 2000,
     private readonly staleMs = 10_000,
+    private readonly requestTimeoutMs = 15_000,
+    private readonly transferTimeoutMs = 120_000,
   ) {}
   private clearTimers(): void {
     clearTimeout(this.retry); clearInterval(this.pingTimer); clearInterval(this.watchdog);
@@ -164,25 +167,19 @@ export class StudioClient {
   async requestCommand(command: Command, expectedRevision = this.state?.revision): Promise<Record<string,unknown>> {
     this.assertEditable();
     if (!this.connected||!this.state||!this.stream.ready||!this.lifetime) throw new Error('サーバーとの接続を確認してください');
-    const lifetime=this.lifetime;
-    const response = await fetch('/api/commands', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      signal:lifetime.signal,body: JSON.stringify({ ...command, requestId: crypto.randomUUID(), expectedRevision }) });
-    const result = await response.json();
-    // Aborting transport cannot undo an already committed server operation.
-    // Never retry it automatically or treat a prior connection's reply as new.
-    if(lifetime!==this.lifetime||lifetime.signal.aborted)throw commandConnectionChanged();
-    if (!response.ok) throw new Error(result.error ?? 'COMMAND_FAILED');
-    return result;
+    return this.request('/api/commands', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...command, requestId: crypto.randomUUID(), expectedRevision }) },async response=>{
+      const result=await response.json();if(!response.ok)throw new Error(result.error??'COMMAND_FAILED');return result;
+    },true);
   }
   reportRender(status:string,frameMs:number,drawCalls:number,triangles:number,exposure?:{exposure:number;exposureStatus:string;authoredLights:number;fallbackLights:boolean;qualityStatus?:string;shadowLights?:number;msaaSamples?:number},metrics?:FramePerformance):void{
     if(this.greeted)this.send({type:'render-status',status,frameMs,drawCalls,triangles,...exposure,...metrics});
   }
   async misskeySettings():Promise<{generation:number;settings:MisskeySettings}>{
-    const lifetime=this.lifetime;
-    if(!lifetime)throw new Error('サーバーとの接続を確認してください');
-    const value=await (await this.localFetch('/api/misskey/settings',{signal:lifetime.signal})).json();
-    if(lifetime!==this.lifetime||lifetime.signal.aborted)throw commandConnectionChanged();
-    return value;
+    if(!this.lifetime)throw new Error('サーバーとの接続を確認してください');
+    return this.request('/api/misskey/settings',{},async response=>{
+      const value=await response.json();if(!response.ok)throw new Error(value.error??'REQUEST_FAILED');return value;
+    });
   }
   async setMisskeySettings(settings:MisskeySettings,generation:number):Promise<{generation:number;settings:MisskeySettings}>{
     return this.misskeyRequest('/api/misskey/settings',{settings,generation}) as Promise<{generation:number;settings:MisskeySettings}>;
@@ -193,12 +190,9 @@ export class StudioClient {
   private async misskeyRequest(url:string,body:unknown):Promise<unknown>{
     this.assertEditable();
     if(!this.connected||!this.lifetime)throw new Error('サーバーとの接続を確認してください');
-    const lifetime=this.lifetime;
-    const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:lifetime.signal});
-    const result=await response.json();
-    if(lifetime!==this.lifetime||lifetime.signal.aborted)throw commandConnectionChanged();
-    if(!response.ok)throw new Error(result.error??'MISSKEY_REQUEST_FAILED');
-    return result;
+    return this.request(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)},async response=>{
+      const result=await response.json();if(!response.ok)throw new Error(result.error??'MISSKEY_REQUEST_FAILED');return result;
+    },true);
   }
   private acceptNoteIntroduction(value:unknown):NoteIntroductionState|null {
     const state=parseNoteIntroductionState(value);
@@ -226,16 +220,30 @@ export class StudioClient {
     if(body!==undefined)this.assertEditable();
     if(!this.connected||!this.state||!this.stream.ready||!this.lifetime)throw new Error('サーバーとの接続を確認してください');
     const lifetime=this.lifetime;
-    const response=await fetch(url,{...(body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}),signal:lifetime.signal});
-    const result=await response.json().catch(()=>({error:'NOTE_INTRODUCTION_REQUEST_FAILED'}));
-    if(lifetime!==this.lifetime||lifetime.signal.aborted)throw commandConnectionChanged();
-    if(!response.ok){
-      // A newer link may have arrived while the operator clicked dismiss. Keep
-      // it on air, then request its current state through the same subscription.
-      if(response.status===409&&url.endsWith('/control'))this.watchNoteIntroduction();
-      throw new Error(result?.error??'NOTE_INTRODUCTION_REQUEST_FAILED');
+    return this.request(url,body===undefined?{}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)},async response=>{
+      const result=await response.json().catch(()=>({error:'NOTE_INTRODUCTION_REQUEST_FAILED'}));
+      if(!response.ok){
+        // A newer link may have arrived while the operator clicked dismiss.
+        if(response.status===409&&url.endsWith('/control')&&lifetime===this.lifetime&&!lifetime.signal.aborted)this.watchNoteIntroduction();
+        throw new Error(result?.error??'NOTE_INTRODUCTION_REQUEST_FAILED');
+      }
+      return result;
+    },body!==undefined);
+  }
+  private async request<T>(url:string,init:RequestInit,read:(response:Response)=>Promise<T>,mutation=false,timeoutMs=this.requestTimeoutMs):Promise<T>{
+    const lifetime=this.lifetime,signal=lifetime?(init.signal?AbortSignal.any([lifetime.signal,init.signal]):lifetime.signal):init.signal;
+    try{
+      const result=await readWithDeadline(url,{...init,signal},read,timeoutMs);
+      if(lifetime!==this.lifetime||lifetime?.signal.aborted)throw commandConnectionChanged();
+      return result;
+    }catch(error){
+      if(lifetime!==this.lifetime||lifetime?.signal.aborted)throw commandConnectionChanged();
+      if(error instanceof RequestTimeoutError){
+        if(mutation)this.resync();
+        throw new Error(mutation?'応答がタイムアウトしました。操作結果は再同期後の状態で確認してください。':'読み込みがタイムアウトしました。もう一度お試しください。');
+      }
+      throw error;
     }
-    return result;
   }
   async localFetch(url:string,init:RequestInit={}):Promise<Response>{
     const response=await fetch(url,init);
@@ -262,13 +270,11 @@ export class StudioClient {
   private async environmentRequest<T>(url:string,init:RequestInit,read:(response:Response)=>Promise<T>):Promise<T>{
     if(init.method&&init.method!=='GET')this.assertEditable();
     if(!this.connected||!this.state||!this.stream.ready||!this.lifetime)throw new Error('サーバーとの接続を確認してください');
-    const lifetime=this.lifetime,signal=init.signal?AbortSignal.any([lifetime.signal,init.signal]):lifetime.signal;
-    const response=await fetch(url,{...init,signal});
-    const result=response.ok?await read(response):await response.json().catch(()=>({error:'ENVIRONMENT_REQUEST_FAILED'}));
-    if(lifetime!==this.lifetime||lifetime.signal.aborted)throw commandConnectionChanged();
-    signal.throwIfAborted();
-    if(!response.ok)throw new Error((result as {error?:string}).error??'ENVIRONMENT_REQUEST_FAILED');
-    return result as T;
+    return this.request(url,init,async response=>{
+      const result=response.ok?await read(response):await response.json().catch(()=>({error:'ENVIRONMENT_REQUEST_FAILED'}));
+      if(!response.ok)throw new Error((result as {error?:string}).error??'ENVIRONMENT_REQUEST_FAILED');
+      return result as T;
+    },url.endsWith('/import'),init.method==='POST'?this.transferTimeoutMs:this.requestTimeoutMs);
   }
   async importStudio(files:readonly File[],entry?:string):Promise<StudioBundle>{
     this.assertEditable();
@@ -276,18 +282,25 @@ export class StudioClient {
     if(entry)form.set('entry',entry);
     if(files.length===1&&/\.zip$/i.test(files[0]!.name))form.set('archive',files[0]!);
     else for(const file of files)form.append('file:'+(file.webkitRelativePath||file.name),file,file.name);
-    return (await this.localFetch('/api/studio/import',{method:'POST',body:form})).json();
+    return this.request('/api/studio/import',{method:'POST',body:form},async response=>{
+      const value=await response.json();if(!response.ok)throw new Error(value.error??'REQUEST_FAILED');return value;
+    },true,this.transferTimeoutMs);
   }
   async importImage(file: Blob): Promise<StoredImage> {
     this.assertEditable();
-    const response=await fetch('/api/assets',{method:'POST',headers:{'Content-Type':file.type},body:file});
-    const value=await response.json();if(!response.ok)throw new Error(value.error??'ASSET_IMPORT_FAILED');return value as StoredImage;
+    return this.request('/api/assets',{method:'POST',headers:{'Content-Type':file.type},body:file},async response=>{
+      const value=await response.json();if(!response.ok)throw new Error(value.error??'ASSET_IMPORT_FAILED');return value as StoredImage;
+    },true,this.transferTimeoutMs);
   }
   async gaussianAssets():Promise<StoredGaussianAsset[]> {
-    return (await this.localFetch('/api/gaussian-assets')).json();
+    return this.request('/api/gaussian-assets',{},async response=>{
+      const value=await response.json();if(!response.ok)throw new Error(value.error??'REQUEST_FAILED');return value;
+    });
   }
   async gaussianAsset(assetId:string):Promise<StoredGaussianAsset> {
-    return (await this.localFetch(`/api/gaussian-assets/${encodeURIComponent(assetId)}`)).json();
+    return this.request(`/api/gaussian-assets/${encodeURIComponent(assetId)}`,{},async response=>{
+      const value=await response.json();if(!response.ok)throw new Error(value.error??'REQUEST_FAILED');return value;
+    });
   }
   async importGaussian(file:File,proxy?:File,preview?:File):Promise<StoredGaussianAsset> {
     this.assertEditable();
@@ -295,12 +308,17 @@ export class StudioClient {
     form.set(/\.zip$/i.test(file.name)?'archive':'splat',file,file.name);
     if(proxy)form.set('proxy',proxy,proxy.name);
     if(preview)form.set('preview',preview,preview.name);
-    return (await this.localFetch('/api/gaussian-assets/import',{method:'POST',body:form})).json();
+    return this.request('/api/gaussian-assets/import',{method:'POST',body:form},async response=>{
+      const value=await response.json();if(!response.ok)throw new Error(value.error??'REQUEST_FAILED');return value;
+    },true,this.transferTimeoutMs);
   }
   async exportGaussian(assetId:string,manifest:GaussianAvatarManifest):Promise<Blob> {
-    return (await this.localFetch(`/api/gaussian-assets/${encodeURIComponent(assetId)}/export`,{
+    return this.request(`/api/gaussian-assets/${encodeURIComponent(assetId)}/export`,{
       method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({manifest}),
-    })).blob();
+    },async response=>{
+      if(!response.ok){const result=await response.json().catch(()=>({}));throw new Error(result.error??'REQUEST_FAILED');}
+      return response.blob();
+    },false,this.transferTimeoutMs);
   }
   async customImage(assetId:string,signal?:AbortSignal):Promise<ImageBitmap>{
     const response=await fetch(`/api/assets/${encodeURIComponent(assetId)}`,{signal});

@@ -1,7 +1,7 @@
 import {ChannelRefresh} from './channel-refresh.ts';
 import {VcChatFeed} from '../chat/vc-chat-feed.ts';
 import {createVcChatProbe,type VcChatProbe,type VcChatProbeOptions,type VcChatProbeSummary} from './vc-chat-probe.ts';
-import type { ProviderEvent, ConnectionStatus } from '../contracts/domain.ts';
+import type { ProviderEvent, ConnectionStatus, Participant } from '../contracts/domain.ts';
 import type { AuthProvider } from './auth-provider.ts';
 import { discover } from './discovery.ts';
 import { DiscordError,errorCode } from './errors.ts';
@@ -58,6 +58,12 @@ export class IpcVoiceProvider {
   private async session(client:RpcClient,onReady:()=>void):Promise<void> {
     let channelId:string|null=null,syncing=true,queue:Packet[]=[];
     let refresher:ChannelRefresh|undefined,burst:ReturnType<typeof setTimeout>|undefined;
+    let refreshChanges:Map<string,Participant|null>|null=null;
+    const rememberRefresh=(userId:string,participant:Participant|null):void=>{
+      if(!refreshChanges)return;
+      if(!refreshChanges.has(userId)&&refreshChanges.size>=4096)throw new DiscordError('SYNC_BUFFER_OVERFLOW');
+      refreshChanges.set(userId,participant);
+    };
     const send=(event:Omit<Extract<ProviderEvent,{type:'snapshot'}>,'sourceGeneration'|'receivedAtMs'>|Omit<Extract<ProviderEvent,{type:'participant-upsert'}>,'sourceGeneration'|'receivedAtMs'>|Omit<Extract<ProviderEvent,{type:'participant-left'}>,'sourceGeneration'|'receivedAtMs'>|Omit<Extract<ProviderEvent,{type:'speaking'}>,'sourceGeneration'|'receivedAtMs'>):void=>{
       this.emit({...event,sourceGeneration:this.generation,receivedAtMs:this.now()} as ProviderEvent);
     };
@@ -71,8 +77,11 @@ export class IpcVoiceProvider {
       if(!channelId)return;
       if(typeof data.channel_id==='string'&&data.channel_id!==channelId)return;
       if(event==='SPEAKING_START'||event==='SPEAKING_STOP')send({type:'speaking',userId:id(data.user_id),state:event==='SPEAKING_START'?'active':'inactive'});
-      else if(event==='VOICE_STATE_DELETE')send({type:'participant-left',userId:id(object(data.user).id)});
-      else if(event==='VOICE_STATE_CREATE'||event==='VOICE_STATE_UPDATE')send({type:'participant-upsert',participant:normalizeParticipant(data,channelId)});
+      else if(event==='VOICE_STATE_DELETE'){
+        const userId=id(object(data.user).id);rememberRefresh(userId,null);send({type:'participant-left',userId});
+      }else if(event==='VOICE_STATE_CREATE'||event==='VOICE_STATE_UPDATE'){
+        const participant=normalizeParticipant(data,channelId);rememberRefresh(participant.userId,participant);send({type:'participant-upsert',participant});
+      }
       if(typeof event==='string'&&event.startsWith('VOICE_STATE_')) {clearTimeout(burst);burst=setTimeout(()=>{void refresher?.refresh();},1000);}
     };
     const off=client.onEvent(packet=>{if(packet.evt!=='VOICE_CHANNEL_SELECT'&&!CHANNEL_EVENTS.includes(String(packet.evt)))return;if(syncing){if(queue.length>=4096)throw new DiscordError('SYNC_BUFFER_OVERFLOW');queue.push(packet);}else handle(packet);},{fatal:true});
@@ -99,8 +108,15 @@ export class IpcVoiceProvider {
         refresher=new ChannelRefresh(client,channelId!,raw=>{
           const next=normalizeSnapshot(raw);
           if(next.channel?.channelId!==channelId)throw new DiscordError('SNAPSHOT_INCONSISTENT');
+          // Keep processing live events immediately. Their newest membership
+          // values win over a GET_CHANNEL result captured before those events.
+          if(refreshChanges){
+            const participants=new Map(next.participants.map(participant=>[participant.userId,participant]));
+            for(const [userId,participant] of refreshChanges){if(participant)participants.set(userId,participant);else participants.delete(userId);}
+            next.participants=[...participants.values()];refreshChanges=null;
+          }
           this.vcChat.mergeHistory(raw);send({type:'snapshot',...next});
-        },error=>client.close(error));
+        },error=>client.close(error),{onRequest:()=>{refreshChanges=new Map();}});
         await refresher.refresh(); // Reconcile after subscription; a timeout is not a broken IPC pipe.
         refresher.start();
       }

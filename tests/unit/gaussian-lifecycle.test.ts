@@ -177,11 +177,11 @@ test('proxy retirement frees instance buffers, skeletons and shadows once withou
 });
 
 test('participant speech, stale, leave, rejoin and seat movement reach the same live Gaussian without reloading', async () => {
-  let loads=0;const shared=asset();
+  let loads=0,renderFailed=false;const shared=asset();
   const geometry=new THREE.BoxGeometry(.3,1,.2),material=new THREE.MeshBasicMaterial();
   shared.proxy=new THREE.Group();shared.proxy.add(new THREE.Mesh(geometry,material));
   const cache=new ResourceCache<GaussianAsset,GaussianLoadStatus>({phase:'loading'},value=>value.owner.dispose());
-  const runtime={assets:{acquire:(p:GaussianAvatarProfile,observe:(s:GaussianLoadStatus)=>void)=>cache.acquire(gaussianAssetKey(p),async()=>{loads++;return shared;},observe)},retainVisual:()=>()=>{}} as unknown as GaussianRuntime;
+  const runtime={get renderFailed(){return renderFailed;},assets:{acquire:(p:GaussianAvatarProfile,observe:(s:GaussianLoadStatus)=>void)=>cache.acquire(gaussianAssetKey(p),async()=>{loads++;return shared;},observe)},retainVisual:()=>()=>{}} as unknown as GaussianRuntime;
   const visual=new GaussianAvatarVisual(runtime),p={...profile(),offsetX:.1,offsetY:.12,offsetZ:.2,yawRad:.4};await visual.setProfile(p);
   const mesh=visual.model.children.find(object=>object instanceof SplatMesh) as SplatMesh;
   // A 3DGS avatar uses the Gaussian silhouette glow, never a flat speech ring.
@@ -192,7 +192,7 @@ test('participant speech, stale, leave, rejoin and seat movement reach the same 
   const avatar=Object.assign(Object.create(Avatar.prototype),{
     root:new THREE.Group(),plate:new THREE.Group(),envelope:new AvatarEnvelope(),
     body:{material:{uniforms:{opacity:{value:0}}}},outline:{material:{uniforms:{strength:{value:0},glowScale:{value:4}}}},
-    nameplate:{setName:()=>{}},context:{camera:new THREE.PerspectiveCamera(),state:()=>null},
+    nameplate:{setName:()=>{}},context:{camera:new THREE.PerspectiveCamera(),state:()=>null,gaussian:runtime},
     profile:p,gaussian:visual,custom:null,
     user:{userId:'1',displayName:'fixture',presence:'present',speaking:'inactive'},
   }) as Avatar;
@@ -212,6 +212,12 @@ test('participant speech, stale, leave, rejoin and seat movement reach the same 
     const expected=new THREE.Vector3(p.offsetX,p.offsetY,p.offsetZ).applyAxisAngle(new THREE.Vector3(0,1,0),seat.baseYawRad).add(new THREE.Vector3().fromArray(seat.faceAnchor));
     expect(avatar.root.position.distanceTo(expected)).toBeLessThan(1e-10);expect(avatar.root.rotation.y).toBe(seat.baseYawRad);
     frames(seat,false);expect(fillGaussianSpeechRanges(mapping,ranges)).toBe(0);
+    renderFailed=true;frames(seat);
+    expect(avatar.body.visible).toBe(true);expect(visual.proxyRoot!.visible).toBe(false);
+    // Keep the source available for the runtime's delayed recovery attempt.
+    expect(visual.root.visible).toBe(true);
+    renderFailed=false;frames(seat);
+    expect(avatar.body.visible).toBe(false);expect(visual.proxyRoot!.visible).toBe(true);
     expect(visual.model.children).toContain(mesh);expect(mesh.packedSplats).toBe(shared.packed);expect(loads).toBe(1);
   }finally{visual.dispose();cache.dispose();geometry.dispose();material.dispose();}
 });

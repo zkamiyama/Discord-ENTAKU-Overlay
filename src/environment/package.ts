@@ -115,7 +115,6 @@ async function validateStored(content:EnvironmentContent,stores:EnvironmentStore
   for(const id of m.images)await stores.avatars.get(id);
   for(const s of m.studios){
     const actual=await stores.studios.bundle(s.bundleId);if(actual.entry!==s.entry)return fail('ASSET_ID_MISMATCH');verifyFileIds(actual.files,s.files);
-    for(const f of s.files)await stores.studios.file(s.bundleId,f.path);
   }
   for(const g of m.gaussians){verifyFileIds((await stores.avatars.gaussian.asset(g.assetId)).files,g.files);for(const f of g.files)await stores.avatars.gaussian.file(g.assetId,f.path);}
   await stores.studios.validateDraft(m.preset.studio);

@@ -6,6 +6,7 @@ import {inspectGltfEntry} from '../studio/gltf.ts';
 import {inspectImage} from './image.ts';
 import {GAUSSIAN_LIMITS,safeGaussianPath,validateGaussianManifest,type GaussianAvatarManifest,type GaussianAvatarProfile} from './gaussian-profile.ts';
 import {inspectGaussianSourceAsync,type GaussianSourceInfo} from './gaussian-format.ts';
+import {repairContentDirectory} from './content-files.ts';
 export interface GaussianFile {path:string;bytes:Uint8Array}
 export interface StoredGaussianAsset {
   schemaVersion:1;assetId:string;manifest:GaussianAvatarManifest;
@@ -99,16 +100,20 @@ export class GaussianStore {
     const metadata=[...files].map(([path,bytes])=>({path,hash:hash(bytes),byteLength:bytes.length,mime:mime(path)!})).sort(compare);
     const assetId=hash(JSON.stringify({manifest,files:metadata}));total=metadata.reduce((s,f)=>s+f.byteLength,0);
     const asset:StoredGaussianAsset={schemaVersion:1,assetId,manifest,files:metadata,byteLength:total,splatCount:info.splatCount,format:info.format};
-    const existing=await this.list();
-    if(!existing.some(a=>a.assetId===assetId)&&(existing.length>=GAUSSIAN_LIMITS.storeAssets||existing.reduce((s,a)=>s+a.byteLength,0)+total>GAUSSIAN_LIMITS.storeBytes))throw new Error('GAUSSIAN_STORE_FULL');
+    // Do not require the previous copy's metadata to be intact before repair.
+    // Validate every other asset and retain the same count/byte quotas.
+    const existing=await this.stored(assetId);
+    if(existing.length>=GAUSSIAN_LIMITS.storeAssets||existing.reduce((s,a)=>s+a.byteLength,0)+total>GAUSSIAN_LIMITS.storeBytes)throw new Error('GAUSSIAN_STORE_FULL');
     if(this.directory){const root=join(this.directory,'assets','gaussians'),pending=join(root,'.pending-'+randomUUID());await mkdir(root,{recursive:true,mode:0o700});
-      if(!existing.some(a=>a.assetId===assetId)){try{await mkdir(pending,{mode:0o700});for(const f of metadata)await writeFile(join(pending,f.hash),files.get(f.path)!,{mode:0o600});await writeFile(join(pending,'asset.json'),JSON.stringify(asset),{mode:0o600});await rename(pending,join(root,assetId));}finally{await rm(pending,{recursive:true,force:true});}}}
+      const contents:Array<readonly [string,Uint8Array]>=metadata.map(f=>[f.hash,files.get(f.path)!]);contents.push(['asset.json',new TextEncoder().encode(JSON.stringify(asset))]);
+      if(!await repairContentDirectory(join(root,assetId),contents,'GAUSSIAN_FILE_REJECTED')){try{await mkdir(pending,{mode:0o700});for(const f of metadata)await writeFile(join(pending,f.hash),files.get(f.path)!,{mode:0o600});await writeFile(join(pending,'asset.json'),JSON.stringify(asset),{mode:0o600});await rename(pending,join(root,assetId));}finally{await rm(pending,{recursive:true,force:true});}}}
     else for(const f of metadata)this.data.set(`${assetId}/${f.hash}`,files.get(f.path)!.slice());
     this.assets.set(assetId,asset);return structuredClone(asset);
   }
-  async list():Promise<StoredGaussianAsset[]>{
-    if(this.directory){const root=join(this.directory,'assets','gaussians');await mkdir(root,{recursive:true,mode:0o700});const names=(await readdir(root)).filter(validId);if(names.length>GAUSSIAN_LIMITS.storeAssets)throw new Error('GAUSSIAN_STORE_FULL');for(const name of names)await this.asset(name);}
-    return structuredClone([...this.assets.values()]);
+  async list():Promise<StoredGaussianAsset[]>{return this.stored();}
+  private async stored(except?:string):Promise<StoredGaussianAsset[]>{
+    if(this.directory){const root=join(this.directory,'assets','gaussians');await mkdir(root,{recursive:true,mode:0o700});const names=(await readdir(root)).filter(validId);if(names.length>GAUSSIAN_LIMITS.storeAssets)throw new Error('GAUSSIAN_STORE_FULL');for(const name of names)if(name!==except)await this.asset(name);}
+    return structuredClone([...this.assets.values()].filter(asset=>asset.assetId!==except));
   }
   async asset(id:string):Promise<StoredGaussianAsset>{
     if(!validId(id))throw new Error('GAUSSIAN_ASSET_NOT_FOUND');const cached=this.assets.get(id);if(cached)return structuredClone(cached);if(!this.directory)throw new Error('GAUSSIAN_ASSET_NOT_FOUND');

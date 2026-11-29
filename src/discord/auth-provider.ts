@@ -59,6 +59,11 @@ export class StreamKitCompatAuth implements AuthProvider {
       const user=data.user&&typeof data.user==='object'?data.user as Record<string,unknown>:{};
       this.identity={requestedScopes:SCOPES,grantedScopes:scopes,...(typeof user.id==='string'&&/^\d{1,20}$/.test(user.id)?{userId:user.id}:{})};
     }
-    catch(error) { this.clear();if(error instanceof DiscordError&&error.code!=='RPC_REJECTED')throw error;throw new DiscordError('AUTH_REQUIRED',error instanceof DiscordError?error.rpcCode:undefined); }
+    catch(error) {
+      // A lost IPC response does not revoke a previously issued token. Keeping
+      // it in memory lets the next connection retry without an interactive prompt.
+      if(error instanceof DiscordError&&error.code!=='RPC_REJECTED')throw error;
+      this.clear();throw new DiscordError('AUTH_REQUIRED',error instanceof DiscordError?error.rpcCode:undefined);
+    }
   }
 }

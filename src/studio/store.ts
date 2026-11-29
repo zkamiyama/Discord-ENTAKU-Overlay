@@ -5,6 +5,7 @@ import {selectStudioEntry} from './archive.ts';
 export {unpackStudioZip,selectStudioEntry} from './archive.ts';
 import { inspectGltfEntry } from './gltf.ts';
 import { MAX_GLB_BYTES, MAX_STUDIO_UNPACKED_BYTES, safeStudioPath, validateStudioScene, type StudioScene } from './manifest.ts';
+import {repairContentDirectory} from '../assets/content-files.ts';
 export interface StudioFile { path: string; bytes: Uint8Array }
 export interface BundleFile { path: string; hash: string; byteLength: number; mime: string }
 export interface StudioBundle { schemaVersion: 1; bundleId: string; entry: string; files: BundleFile[]; byteLength: number }
@@ -45,12 +46,16 @@ export class StudioStore {
     const metadata=[...files].map(([path,bytes])=>({path,hash:hash(bytes),byteLength:bytes.byteLength,mime:mime(path)})).sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
     const bundleId=hash(JSON.stringify({entry,files:metadata}));
     const bundle: StudioBundle={schemaVersion:1,bundleId,entry,files:metadata,byteLength:total};
-    const existing=await this.list();
-    if (!existing.some(b=>b.bundleId===bundleId) && (existing.length>=32 || existing.reduce((s,b)=>s+b.byteLength,0)+total>512*1024*1024)) throw new Error('STUDIO_STORE_FULL');
+    // The validated import can restore its own damaged index. Other bundles
+    // still have to pass index validation and count towards the store quota.
+    const existing=await this.stored(bundleId);
+    if (existing.length>=32 || existing.reduce((s,b)=>s+b.byteLength,0)+total>512*1024*1024) throw new Error('STUDIO_STORE_FULL');
     if (this.directory) {
       const root=join(this.directory,'assets','studios'),temporary=join(root,'.pending-'+randomUUID());
       const target=join(root,bundleId);
-      if (!existing.some(b=>b.bundleId===bundleId)) {
+      const contents: Array<readonly [string,Uint8Array]>=metadata.map(f=>[f.hash,files.get(f.path)!]);
+      contents.push(['bundle.json',new TextEncoder().encode(JSON.stringify(bundle))]);
+      if (!await repairContentDirectory(target,contents,'STUDIO_FILE_REJECTED')) {
         await mkdir(temporary,{recursive:true,mode:0o700});
         try {
           for (const f of metadata) await writeFile(join(temporary,f.hash),files.get(f.path)!,{mode:0o600});
@@ -61,14 +66,15 @@ export class StudioStore {
     } else for (const f of metadata) this.data.set(`${bundleId}/${f.hash}`,files.get(f.path)!.slice());
     this.bundles.set(bundleId,bundle); return structuredClone(bundle);
   }
-  async list(): Promise<StudioBundle[]> {
+  async list(): Promise<StudioBundle[]> {return this.stored();}
+  private async stored(except?:string): Promise<StudioBundle[]> {
     if (this.directory) {
       const root=join(this.directory,'assets','studios'); await mkdir(root,{recursive:true,mode:0o700});
       const names=(await readdir(root)).filter(validId);
       if(names.length>32)throw new Error('STUDIO_STORE_FULL');
-      for (const name of names) await this.bundle(name);
+      for (const name of names) if(name!==except)await this.bundle(name);
     }
-    return structuredClone([...this.bundles.values()]);
+    return structuredClone([...this.bundles.values()].filter(bundle=>bundle.bundleId!==except));
   }
   async bundle(id: string): Promise<StudioBundle> {
     if (!validId(id)) throw new Error('STUDIO_BUNDLE_NOT_FOUND');
@@ -92,7 +98,8 @@ export class StudioStore {
   }
   async validateDraft(input: unknown): Promise<StudioScene> {
     const scene=validateStudioScene(input);
-    for (const o of scene.objects) if(o.kind==='model')await this.bundle(o.bundleId);
+    const ids=new Set(scene.objects.filter(o=>o.kind==='model').map(o=>o.bundleId));
+    for(const id of ids)for(const file of (await this.bundle(id)).files)await this.file(id,file.path);
     return scene;
   }
 }

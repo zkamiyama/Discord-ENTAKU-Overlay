@@ -5,6 +5,8 @@ export interface ChannelRefreshOptions {
   intervalMs: number;
   retryMs: number;
   maxFailures: number;
+  /** Start a new reconciliation journal before the RPC can emit live events. */
+  onRequest?: () => void;
 }
 const DEFAULTS: ChannelRefreshOptions = {intervalMs: 15000, retryMs: 750, maxFailures: 3};
 
@@ -26,7 +28,7 @@ export class ChannelRefresh {
     options: Partial<ChannelRefreshOptions> = {},
   ) {
     this.options = {...DEFAULTS, ...options};
-    if (!Object.values(this.options).every(v => Number.isFinite(v) && v > 0)
+    if (![this.options.intervalMs, this.options.retryMs, this.options.maxFailures].every(v => Number.isFinite(v) && v > 0)
       || !Number.isInteger(this.options.maxFailures)) throw new Error('INVALID_REFRESH_OPTIONS');
   }
 
@@ -42,6 +44,7 @@ export class ChannelRefresh {
     this.retry = undefined;
     this.busy = true;
     try {
+      this.options.onRequest?.();
       const raw = await this.client.request('GET_CHANNEL', {channel_id: this.channelId});
       if (this.stopped || this.client.isClosed) return;
       this.accept(raw);

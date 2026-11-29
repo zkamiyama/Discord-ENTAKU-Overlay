@@ -35,7 +35,10 @@ export class MembershipState {
  speak(id:string,state:Extract<SpeakingState,'active'|'inactive'>,now:number):void {
   const p=this.participants.get(id);
   if(p?.presence==='present'){p.speaking=state;this.tracker.update(id,state,now);}
-  else if(!p&&this.pending.size<1024)this.pending.set(id,{state,expires:now+5000});
+  // Returning guests retain their seat metadata while absent/stale. They need
+  // the same event ordering protection as new guests, and a full buffer must
+  // still accept STOP replacing an already admitted START.
+  else if(this.pending.has(id)||this.pending.size<1024)this.pending.set(id,{state,expires:now+5000});
  }
  expire(now:number):void {for(const [id,item] of this.pending)if(item.expires<now)this.pending.delete(id);}
  /** Only a seat reservation needs an absent participant's display metadata.

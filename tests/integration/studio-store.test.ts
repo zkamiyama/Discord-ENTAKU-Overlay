@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zipSync } from 'fflate';
@@ -46,4 +46,18 @@ test('literal percent file names survive import and ZIP expansion is bounded eve
  const bomb=zipSync({'bomb.bin':new Uint8Array(33*1024*1024)},{level:6});
  new DataView(bomb.buffer,bomb.byteOffset,bomb.byteLength).setUint32(22,1,true);
  expect(()=>unpackStudioZip(bomb)).toThrow();
+});
+
+test('verified reimport repairs missing blobs and corrupt metadata without changing a bundle ID',async()=>{
+ const dir=await mkdtemp(join(tmpdir(),'entaku-studio-repair-'));
+ try{
+  const store=new StudioStore(dir),source=files(),bundle=await store.importFiles(source),root=join(dir,'assets','studios',bundle.bundleId);
+  await rm(join(root,bundle.files.find(file=>file.path==='shared/mesh.bin')!.hash));
+  expect(await store.importFiles(source)).toEqual(bundle);
+  expect((await store.file(bundle.bundleId,'shared/mesh.bin')).bytes).toEqual(source[1]!.bytes);
+  await writeFile(join(root,'bundle.json'),'{incomplete');
+  const restarted=new StudioStore(dir);expect(await restarted.importFiles(source)).toEqual(bundle);
+  expect(await new StudioStore(dir).bundle(bundle.bundleId)).toEqual(bundle);
+  expect(await restarted.list()).toHaveLength(1);
+ }finally{await rm(dir,{recursive:true,force:true});}
 });

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import {GaussianSurface,nativeSurfaceDiagnostics} from '../../src/web/gaussian/surface.ts';
-import {PackedSplats,SplatMesh} from '@sparkjsdev/spark';
+import {PackedSplats,SplatMesh,SparkRenderer} from '@sparkjsdev/spark';
 import {FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
 import {GaussianRuntime} from '../../src/web/gaussian/runtime.ts';
 import {packedCpuBytes} from '../../src/web/gaussian/assets.ts';
@@ -127,6 +127,19 @@ async function misskeyBehindGaussian(){
   return {baseline,withCard,cardEdge:[...pixel]};
  }finally{cards.dispose();configure();}
 }
+async function failAndRecover(){
+ await settle({proxy:false});const before=status();
+ const view=scene.children.find(object=>object instanceof SparkRenderer) as SparkRenderer;
+ if(!view)throw new Error('GAUSSIAN_VIEW_REQUIRED');
+ view.render=()=>{throw new Error('INJECTED_SPLAT_DRAW_FAILURE');};
+ draw();const failed=status();save('failed-world');
+ const color=floor.material.color.clone();floor.material.color.setRGB(.02,.6,.02);
+ draw();save('updated-world');const continued=compare('failed-world','updated-world','floor');
+ floor.material.color.copy(color);
+ await new Promise(resolve=>setTimeout(resolve,550));
+ await settleFrames(32);
+ return {before,failed,continued,recovered:status()};
+}
 function bounds(){const point=new THREE.Vector3(0,.04,front.position.z).project(camera);return {floorTop:Math.floor((point.y+1)*height/2)-6};}
 function stats(){
  const data=pixels(),b=bounds();let red=0,blue=0,transparent=0,redFloor=0,blueFloor=0,leftRed=0,leftBlue=0,rightRed=0,rightBlue=0;
@@ -182,5 +195,5 @@ function shadowMovement(beforeOff:string,beforeOn:string,afterOff:string,afterOn
 }
 function status(){const sorted=frames.slice(4).sort((a,b)=>a-b),source=denseMode?densePacked!:packed,r=runtime.diagnostics();return {quality:quality.status,memory:{...renderer.info.memory},runtime:r,activeViews:r.views.filter(v=>splitMode?v.camera!==camera.uuid:v.camera===camera.uuid),source:{inputSplats:source.numSplats,lodSplats:source.lodSplats?.numSplats??0,originalCpuBytes:packedCpuBytes(source),lodCpuBytes:packedCpuBytes(source.lodSplats)},native:nativeSurfaceDiagnostics(scene),sceneState:{revision:serial,avatarPosition:front.position.toArray(),lightPosition:light.position.toArray()},p50:sorted[Math.floor(sorted.length*.5)]??0,p95:sorted[Math.floor(sorted.length*.95)]??0,stats:stats(),sample:sample()};}
 function dispose(){native.dispose();nativeRear.dispose();quality.dispose();split.dispose();singleTarget.dispose();present.material.dispose();present.dispose();releaseVisual();runtime.dispose();for(const mesh of [front,rear,denseFront,denseRear])if(mesh){mesh.packedSplats=undefined;mesh.splats=undefined;mesh.dispose();}packed.dispose();densePacked?.dispose();for(const mesh of [proxy,floor,blocker]){mesh.geometry.dispose();mesh.material.dispose();}renderer.dispose();}
-(window as unknown as {gaussianRenderProbe:unknown}).gaussianRenderProbe={settle,settleLod,moveLight,moveCamera,draw,save,compare,reflectionAppearance,shadowMovement,stats,status,sample,misskeyBehindGaussian,dispose};
+(window as unknown as {gaussianRenderProbe:unknown}).gaussianRenderProbe={settle,settleLod,moveLight,moveCamera,draw,save,compare,reflectionAppearance,shadowMovement,stats,status,sample,misskeyBehindGaussian,failAndRecover,dispose};
 configure();draw();

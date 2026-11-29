@@ -1,8 +1,8 @@
 # アーキテクチャの現状
 
-対象はブランチ`feat/vc-note-introduction`。環境パッケージを含むコミット`64a91a6`から分岐し、VCチャットのURLからノートを紹介するカードを追加した。この文書と同じコミットの実装を説明する。mainと配布済みの実行ファイルへの反映は、PRとリリースの状態で確認する。
+対象はブランチ`fix/broadcast-robustness-audit`。VCチャットからのノート紹介までを含む`feat/vc-note-introduction`の`21529a7`から分岐し、接続・操作・保存・描画に関わる不具合を修正した。この文書と同じコミットの実装を説明する。mainと配布済みの実行ファイルへの反映は、PRとリリースの状態で確認する。
 
-最新HEADの検証結果は[対象ブランチのCI](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/actions?query=branch%3Afeat%2Fvc-note-introduction)を参照する。過去の合格を新しいHEADへ流用しない。[2026-11-27の引き継ぎ](handoff-2026-11-27.md)はa160eac／67bac9e時点の記録として保持する。
+最新HEADの検証結果は[対象ブランチのCI](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/actions?query=branch%3Afix%2Fbroadcast-robustness-audit)を参照する。再現条件と回帰試験は[生放送向け堅牢性監査](broadcast-robustness-audit-2026-11-29.md)に記録した。過去の合格を新しいHEADへ流用しない。[2026-11-27の引き継ぎ](handoff-2026-11-27.md)はa160eac／67bac9e時点の記録として保持する。
 
 ## 構成
 
@@ -28,9 +28,13 @@
 
 変更操作の受付上限は実行中を含め8件。待機中の要求が取り消されたら受付枠を解放する。すでに始まった保存操作はcommitまたはrollbackまで完了させる。競合はHTTP 409、書込み失敗は500、入力や素材の検証失敗は422で返す。停止時も実行中の変更と最後の座席保存を待つ。
 
+Dockの変更操作と設定取得はHTTP本文の読み取りも含め通常15秒、素材・環境パッケージの大きな転送は120秒で待機を打ち切る。変更結果が不明な場合は再同期を要求する。Misskeyのclear/pauseは永続設定のwriterを待たずに実行し、一時停止は設定変更後も明示的な再開まで保持する。
+
 スタジオの候補が失敗しても、完成済みの表示とカメラ計画を保持する。同じ設定のスタジオ読み込みと画質処理は500ms、2,000ms後に最大2回再試行する。画像workerは64件の受付上限と15秒のタイムアウトを持ち、実行中の処理を取り消した場合はworkerを終了する。GLBなどの取り消せないデコーダー処理は、遅れて完了した資源を破棄する。
 
 3DGSは元の大きさのSplatから発話マスクを作り、画面上の距離計算で外側グローを生成する。新しい視点はLoDとソートの準備を進め、初回から描画予算内の選択を使う。分割画面では各描画先の実画素viewportを復元する。[描画パイプライン](render-pipeline.md)と[発話グロー](gaussian-speech-glow.md)に詳細を記載する。
+
+Gaussianの準備・描画・非同期更新が失敗した場合は通常シーンの描画を継続し、人物をアイコンで表示する。ロード済みsourceを認識した後の準備は15秒で打ち切る。500ms、2,000ms後の最大2回を再試行し、全視点でreadyとなってから5秒間正常だった場合に予算を戻す。Spark 2.4.0の非同期エラーを回収するadapterの制約は[監査記録](broadcast-robustness-audit-2026-11-29.md#gaussianのエラー処理)を参照する。
 
 Misskeyはsocketのopenと購読ACKを区別し、切断時に表示と待機を消してから再接続する。補完は最近2分、最大100件×3要求に限定し、埋まらない欠落をUIへ表示する。HTTP 429の`Retry-After`は1時間を超えても期限を保持し、再接続後も早く再試行しない。待機中に停止した場合はタイマーを取り消す。表示対象の削除・編集通知でも即時取り下げる。既存の通信と別の購読を使い、古い接続のHTTP応答・イベントは無効にする。[利用・調査記録](misskey-hashtag-cards.md)に実接続で確認できた範囲を記載した。
 
@@ -45,6 +49,8 @@ VCチャットのURLによる紹介は独立したDOMカードで、画面幅80%
 現在の環境を他のPCへ渡す場合は[環境パッケージ](environment-package.md)を使う。設定に加え、参照中の画像・StudioBundle・GaussianAssetと保存時の人物情報をZIPにまとめる。Discordの保存アイコンは独立したプレビューにだけ使用し、ライブ側は現在のDiscord画像を使う。素材を検査・公開してから設定を確定するため、失敗や確認後の競合で現設定を部分的に置き換えない。[ADR 0032](adr/0032-portable-environment-packages.md)に詳細を記録した。
 
 可変設定と座席セッションの保存先は`data/settings.sqlite`。初回だけ`scene.json`、`avatars.json`、`preset-state.json`、`sessions/demo`、`sessions/ipc`を検証して取り込み、元ファイルは保持する。素材とnamed presetはそれぞれの既存フォルダに残る。バックアップするときはアプリを終了し、素材を含む`data/`全体を保存する。
+
+スタジオ設定は参照bundleの実ファイルの長さとハッシュも検証してから保存する。同じ内容IDの素材が破損している場合は、検証済みの同じ素材を再取り込みして復元できる。正常ファイルは再書き込みせず、復元後の容量にも保存上限を適用する。
 
 設定世代と座席行のversionで別プロセスの上書きを検出する。設定変更で現在の座席も変わる場合は、同じSQLiteトランザクションで保存する。保存失敗時はカメラ計画やrevisionを含むAppEngineの状態も戻す。通常の座席保存は変更内容と設定世代の確認を分け、設定だけの変更で保存済みの全チャンネルを書き直さない。
 
@@ -68,7 +74,7 @@ VCチャットのURLによる紹介は独立したDOMカードで、画面幅80%
 
 修正前の`63ecf04`に対する[CI 46110114682](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/actions/runs/46110114682)は終了している。Linux／Windowsの各553テスト、実行ファイルのビルドとsmoke、Windowsの配布ZIP検証、browser (1)は成功した。browser (2)は43件成功・1件失敗で、ノート紹介の試験が90秒でタイムアウトした。CI全体の成功とは扱わない。
 
-2026-11-29の監査で再現した不具合と修正後の検査は[安定性監査](stability-audit-2026-11-29.md)に記録する。ローカル`bun run check`では既存のIPC模擬試験12件がAF_UNIXのlistenで停止しており、全体検査の成功とは扱わない。環境制約のためのskipやテスト上限の緩和は追加していない。修正後の全体判定は修正を含むコミットの[Checks](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/pull/9/checks)で確認する。
+`21529a7`までの修正は[安定性監査](stability-audit-2026-11-29.md)、そこからの追加監査は[生放送向け堅牢性監査](broadcast-robustness-audit-2026-11-29.md)に記録する。ローカル`bun run check`では既存のIPC模擬試験12件がAF_UNIXのlistenで停止しており、全体検査の成功とは扱わない。環境制約のためのskipやテスト上限の緩和は追加していない。修正後の全体判定は修正を含むコミットのCIで確認する。
 
 実GPU、実際のDiscordデスクトップアプリ、WindowsのOBS/CEF、長時間の実配信は未検証。仮想時間の試験は実時間でのGPU資源やOBSの出力fpsの測定ではない。
 

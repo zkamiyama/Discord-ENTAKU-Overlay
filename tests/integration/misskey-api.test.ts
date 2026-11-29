@@ -10,15 +10,18 @@ import {SettingsStore} from '../../src/storage/settings-store.ts';
 import {defaultSettings} from '../../src/storage/settings-schema.ts';
 import {demoEvents} from '../../src/replay/demo.ts';
 import {capturePreset} from '../../src/presets/schema.ts';
+import {StudioStore} from '../../src/studio/store.ts';
+import {AvatarStore} from '../../src/assets/store.ts';
+import {png} from '../helpers/png.ts';
 
 const until=async(predicate:()=>boolean)=>{const limit=performance.now()+3000;while(!predicate()){if(performance.now()>limit)throw Error('MISSKEY_TEST_TIMEOUT');await Bun.sleep(5);}};
 const BunWS=WebSocket as unknown as {new(url:string,options:{headers:Record<string,string>}):WebSocket};
 function note(id='1'){return {id,user:{id:'u'+id,username:'user_'+id,name:'Synthetic author'},visibility:'public',text:'MISSKEY_PUBLIC_BODY '+id+' #NicoMiss',tags:['nicomiss'],createdAt:new Date().toISOString(),cw:null,files:[]};}
-function fixture(store?:SettingsStore){
+function fixture(store?:SettingsStore,studioStore?:StudioStore,avatarStore?:AvatarStore){
  const engine=new AppEngine({source:'demo',serverEpoch:'misskey-test'});for(const e of demoEvents())engine.apply(e);
  const settingsStore=store??new SettingsStore(null,{...defaultSettings(),misskey:{...DEFAULT_MISSKEY_SETTINGS,enabled:true}});
  const feed=new MisskeyFeed(settingsStore.snapshot().misskey);feed.setConnection('live');
- const app=startServer({engine,assets:{},misskey:feed,misskeyStream:null,settingsStore,port:0,now:()=>1000}),origin=`http://127.0.0.1:${app.server.port}`;
+ const app=startServer({engine,assets:{},misskey:feed,misskeyStream:null,settingsStore,studioStore,avatarStore,port:0,now:()=>1000}),origin=`http://127.0.0.1:${app.server.port}`;
  const post=(path:string,data:unknown,from=origin)=>fetch(origin+path,{method:'POST',headers:{Origin:from,'Content-Type':'application/json'},body:JSON.stringify(data)});
  return {engine,settingsStore,feed,app,origin,post};
 }
@@ -65,4 +68,42 @@ test('Misskey configuration survives restart and an unrelated studio setting tra
   const result=await f.post('/api/commands',{type:'studio-set',scene:state.studio,requestId:crypto.randomUUID(),expectedRevision:state.revision});expect(result.status).toBe(200);
   expect((await new SettingsStore(directory).initialize()).misskey).toEqual(settings);
  }finally{await f.app.stop();await rm(directory,{recursive:true,force:true});}
+});
+
+for(const action of ['clear','pause'] as const)test(`on-air Misskey ${action} remains available while a settings transaction is pending`,async()=>{
+ const studios=new StudioStore();let release!:()=>void,entered!:()=>void;
+ const gate=new Promise<void>(resolve=>{release=resolve;}),started=new Promise<void>(resolve=>{entered=resolve;});
+ const validate=studios.validateDraft.bind(studios);
+ studios.validateDraft=async input=>{entered();await gate;return validate(input);};
+ const f=fixture(undefined,studios);
+ const pending=f.post('/api/commands',{type:'studio-reset',requestId:'slow-studio',expectedRevision:0});
+ try{
+  await started;
+  f.feed.ingest(note(action));expect(f.feed.snapshot().cards).toHaveLength(1);
+  const response=await fetch(f.origin+'/api/misskey/control',{method:'POST',
+   headers:{Origin:f.origin,'Content-Type':'application/json'},body:JSON.stringify(action==='pause'?{action,paused:true}:{action}),
+   signal:AbortSignal.timeout(1000)});
+  expect(response.status).toBe(200);expect(f.feed.snapshot().cards).toHaveLength(0);
+  expect(f.engine.currentRevision).toBe(0);expect(f.feed.snapshot().paused).toBe(action==='pause');
+ }finally{release();await pending;await f.app.stop();}
+});
+
+test('an earlier queued scope change cannot release a later emergency pause',async()=>{
+ const avatars=new AvatarStore();let release!:()=>void,entered!:()=>void;
+ const gate=new Promise<void>(resolve=>{release=resolve;}),started=new Promise<void>(resolve=>{entered=resolve;});
+ const importImage=avatars.importImage.bind(avatars);
+ avatars.importImage=async bytes=>{entered();await gate;return importImage(bytes);};
+ const f=fixture(undefined,undefined,avatars);
+ const upload=fetch(f.origin+'/api/assets',{method:'POST',headers:{Origin:f.origin,'Content-Type':'image/png'},body:new Uint8Array(png())});
+ let change:Promise<Response>|undefined;
+ try{
+  await started;
+  change=f.post('/api/misskey/settings',{generation:f.settingsStore.generation,settings:{...f.feed.settings,hashtag:'AfterUpload'}});
+  const paused=await f.post('/api/misskey/control',{action:'pause',paused:true});
+  expect(paused.status).toBe(200);expect(f.feed.snapshot().paused).toBe(true);
+  release();expect((await upload).status).toBe(201);expect((await change).status).toBe(200);
+  expect(f.feed.snapshot()).toMatchObject({hashtag:'AfterUpload',paused:true,cards:[]});
+  expect((await f.post('/api/misskey/control',{action:'pause',paused:false})).status).toBe(200);
+  expect(f.feed.snapshot().paused).toBe(false);
+ }finally{release();await upload;await change;await f.app.stop();}
 });

@@ -81,6 +81,20 @@ test('a late recovery response cannot restore notes from before resume and polic
   expect(f.feed.ingest({...old,text:'別のタグ #AnotherTag'},'recovery')).toBe(true);
 });
 
+for(const change of ['hashtag','instance','disable-enable'] as const)test(`operator pause survives ${change} configuration until explicitly resumed`,()=>{
+  const f=fixture();f.feed.setPaused(true);
+  const published:boolean[]=[];f.feed.observe(state=>published.push(state.paused));
+  if(change==='hashtag')f.feed.configure({...f.settings,hashtag:'AnotherTag'});
+  else if(change==='instance')f.feed.configure({...f.settings,instanceUrl:'https://misskey.example.com'});
+  else{f.feed.configure({...f.settings,enabled:false});f.feed.configure(f.settings);}
+  expect(f.feed.snapshot()).toMatchObject({paused:true,cards:[],queued:0});
+  expect(published.every(paused=>paused)).toBe(true);
+  const note=f.note('new','new-user','新着の投稿 #'+f.feed.settings.hashtag);
+  expect(f.feed.ingest(note)).toBe(false);
+  f.feed.setPaused(false);
+  expect(f.feed.snapshot().paused).toBe(false);expect(f.feed.ingest(note)).toBe(true);
+});
+
 test('runtime reconfiguration rechecks policy by clearing active notes and keeps same-instance dedupe',()=>{
   const f=fixture();f.feed.ingest(f.note('1'));f.feed.configure({...f.settings,blockedWords:['場面']});
   expect(f.feed.trackedNoteIds).toEqual([]);expect(f.feed.ingest(f.note('2'))).toBe(false);

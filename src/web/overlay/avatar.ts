@@ -37,6 +37,7 @@ export class Avatar {
   outline:THREE.Mesh<THREE.RingGeometry,THREE.ShaderMaterial>; nameplate:NameplateVisual;
   private baseYaw=0;
   private externalMeshActive=false;
+  private gaussianFallback=false;
   private customLoad?:AbortController;
   private iconLoad?:AbortController;
   readonly envelope=new AvatarEnvelope();
@@ -111,6 +112,8 @@ export class Avatar {
     if(typeof ImageBitmap!=='undefined'&&previous.image instanceof ImageBitmap)previous.image.close();
   }
   render(seat:SeatTransform,dt:number,time:number,connected:boolean):void {
+    const fallback=!!this.gaussian&&this.context.gaussian.renderFailed;
+    if(fallback!==this.gaussianFallback){this.gaussianFallback=fallback;this.refreshBodyVisibility();}
     this.envelope.update(this.user,dt,time,connected);
     this.root.visible=this.plate.visible=this.opacity>.005;
     this.root.position.fromArray(seat.faceAnchor);
@@ -133,7 +136,7 @@ export class Avatar {
   }
   private refreshBodyVisibility():void{
     const show=!this.externalMeshActive;
-    this.body.visible=show&&!this.custom&&this.gaussian?.status.phase!=='ready';
+    this.body.visible=show&&!this.custom&&(this.gaussian?.status.phase!=='ready'||this.gaussianFallback);
     this.outline.visible=this.body.visible&&this.glow>.001;
     if(this.custom)this.custom.root.visible=show;
     if(this.gaussian)this.gaussian.root.visible=show;
