@@ -28,13 +28,13 @@ async function importAsset(page:Page,index:number,proxy=true):Promise<StoredGaus
 const profile=(asset:StoredGaussianAsset,userId:string)=>({kind:'gaussian',userId,assetId:asset.assetId,manifest:asset.manifest,scale:1,offsetX:0,offsetY:0,offsetZ:0,yawRad:0});
 const diagnostics=(page:Page)=>page.evaluate(()=>(window as any).entakuGaussianDiagnostics());
 const resources=(page:Page)=>page.evaluate(()=>(window as any).entakuResourceProbe());
-async function ready(page:Page,instances:number,splatCount?:number){
+async function ready(page:Page,instances:number,splatCount?:number,viewCount=1,timeout=60000){
  await page.bringToFront();
  await expect.poll(async()=>{
-  const d=await diagnostics(page);
+  const d=await diagnostics(page),active=d.views.filter((v:any)=>v.active);
   return d.instances===instances&&d.assets.length===(instances?1:0)&&d.assets.every((a:any)=>a.phase==='ready'&&(splatCount===undefined||a.inputSplats===splatCount))&&
-   (instances?d.views.some((v:any)=>v.active&&v.selectedSplats>0):d.views.length===0);
- },{timeout:60000,intervals:[100,250,500]}).toBe(true);
+   !d.renderFailed&&(instances?d.activeViewCount===viewCount&&active.length===viewCount&&active.every((v:any)=>v.ready&&v.selectedSplats>0):d.views.length===0);
+ },{timeout,intervals:[100,250,500]}).toBe(true);
  // Sample after several completed frames, rather than while a retired sorter
  // or a WebGL context-loss event is still being cleaned up.
  await page.evaluate(async()=>{for(let i=0;i<6;i++)await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));});
@@ -94,10 +94,10 @@ for(const withProxy of [true,false])test(`repeated ${withProxy?'proxy':'native'}
   for(const userId of ['101','102'])await command(page,{type:'demo-speaking',userId,active:true});
   await command(page,{type:'mode',mode:'AUTO'});
   await expect(overlay.locator('#scene')).toHaveAttribute('data-split-count','2',{timeout:30000});
-  await expect.poll(async()=>{
-   const d=await diagnostics(overlay),active=d.views.filter((v:any)=>v.active);
-   return d.activeViewCount===2&&active.length===2&&active.every((v:any)=>v.selectedSplats>0);
-  },{timeout:30000}).toBe(true);
+  // A native selection can exist while preparation still hides the draw node.
+  // Warm both completed views and their first color/halo draws before comparing
+  // resource counts; a cold selection omits lazily allocated render targets.
+  await ready(overlay,2,a.splatCount,2,30000);
   const splitDiagnostics=await diagnostics(overlay),splitResources=await resources(overlay);
   expect(splitDiagnostics.views.length).toBeLessThanOrEqual(3);
   await command(page,{type:'single',userId:'101'});
