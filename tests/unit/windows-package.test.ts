@@ -3,14 +3,14 @@ import {createHash} from 'node:crypto';
 import {zipSync,strToU8} from 'fflate';
 import layout from '../../scripts/windows-package-layout.json';
 import {verifyWindowsArchive} from '../../scripts/verify-package.ts';
-import {VERSION,BUN_VERSION} from '../../src/version.ts';
+import {VERSION,BUN_VERSION,RELEASE_STAGE} from '../../src/version.ts';
 
 const sha='a'.repeat(40);
 function packageFiles():Record<string,Uint8Array>{
   const files:Record<string,Uint8Array>={};
   for(const name of Object.keys(layout.copied))files[name]=strToU8('test file');
   files['ENTAKU-Overlay.exe']=strToU8('MZexample');
-  files['BUILD-INFO.json']=strToU8(JSON.stringify({sourceCommit:sha,version:VERSION,bun:BUN_VERSION,target:'windows-x64-baseline',signed:false,releaseStage:'candidate'}));
+  files['BUILD-INFO.json']=strToU8(JSON.stringify({sourceCommit:sha,version:VERSION,bun:BUN_VERSION,target:'windows-x64-baseline',signed:false,releaseStage:RELEASE_STAGE}));
   return files;
 }
 function archive(files=packageFiles(),manifest?:string):Uint8Array{
@@ -45,4 +45,11 @@ test('package integrity rejects incomplete hashes and a wrong commit',()=>{
   const files=packageFiles();
   const sum=createHash('sha256').update(files.LICENSE!).digest('hex')+'  LICENSE\n';
   expect(()=>verifyWindowsArchive(archive(files,sum),sha)).toThrow('PACKAGE_MANIFEST_INCOMPLETE');
+});
+test('package integrity rejects a mismatched release stage even with valid hashes',()=>{
+  const files=packageFiles();
+  const info=JSON.parse(new TextDecoder().decode(files['BUILD-INFO.json']!));
+  info.releaseStage=RELEASE_STAGE==='stable'?'candidate':'stable';
+  files['BUILD-INFO.json']=strToU8(JSON.stringify(info));
+  expect(()=>verifyWindowsArchive(archive(files),sha)).toThrow('PACKAGE_BUILD_INFO_INVALID');
 });

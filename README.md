@@ -4,7 +4,7 @@ Discordのボイスチャット（VC）参加者を、討論番組のような3D
 
 **まずはDiscordに接続せず、デモで試せます。** Windows版はBunやNode.jsのインストール不要です。
 
-> **開発中（v0.1.0-rc.15）**：リリース候補です。Discordの認可やOBS本体との組み合わせは環境によって動作が異なり、長時間運転も十分に検証できていません。最初は配信せずプレビューで確認してください。
+> **v0.1.0（正式版）**：Discordの認可やOBS本体との組み合わせは環境によって動作が異なり、実通話・OBS本体での受け入れ試験と長時間運転の検証は未完了です。最初は配信せずプレビューで確認してください。
 
 ## どんなことができる？
 
@@ -22,9 +22,11 @@ Discordのボイスチャット（VC）参加者を、討論番組のような3D
 
 必要なのはWindows x64のPCです。実際のDiscord通話と連携するときは、同じPCでDiscordデスクトップアプリを起動してください。OBSは配信画面を使う段階で必要です。
 
+v0.1.0の正式版は[最新の正式版](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases/latest)から入手できます。
+
 [GitHub Releases](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases)では、mainへのpushに対する全CIが成功したコミットの開発版をプレリリースとして自動公開します。正式なインストーラーではなく、Bunを内包するZIPです。
 
-1. Releasesから対象のプレリリースを選び、Assetsの `Discord-ENTAKU-Overlay-...-windows-x64.zip` をダウンロードします。付属の `.sha256` でZIPのハッシュを確認できます。
+1. 最新の正式版を開き、Assetsの `Discord-ENTAKU-Overlay-...-windows-x64.zip` をダウンロードします。付属の `.sha256` でZIPのハッシュを確認できます。
 2. ZIPをすべて展開します。
 3. 展開先に `ENTAKU-Overlay.exe`、`Start-Demo.cmd`、`Start-Live.cmd` があれば準備完了です。
 
@@ -127,6 +129,6 @@ bun run start --live --compat-auth --accept-streamkit-compat
 
 ## 取り扱いとライセンス
 
-ENTAKUは`127.0.0.1`で動作するローカルアプリです。ローカルの別プロセス向け認証は設けていません。保存した`data/`にはDiscord IDなどが含まれるため、共有・公開前に内容を確認してください。現状は未署名のリリース候補で、実Discord・OBSでの長時間受け入れ試験は完了していません。
+ENTAKUは`127.0.0.1`で動作するローカルアプリです。ローカルの別プロセス向け認証は設けていません。保存した`data/`にはDiscord IDなどが含まれるため、共有・公開前に内容を確認してください。実行ファイルは未署名で、実Discord・OBSでの長時間受け入れ試験は完了していません。
 
 ライセンスは[MIT](LICENSE)です。依存ライブラリの情報は[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)に記載しています。

@@ -2,9 +2,11 @@
 
 # 起動とOBSへの登録
 
-対象は0.1.0-rc.15、Windows x64のリリース候補です。実通話とOBS本体での受け入れ試験は未完了です。最初は配信せずにプレビューで確認してください。
+対象はv0.1.0の正式版（Windows x64）です。実通話とOBS本体での受け入れ試験は未完了です。最初は配信せずにプレビューで確認してください。
 
 ## 1. ZIPを展開する
+
+[最新の正式版](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases/latest)からWindows x64用ZIPをダウンロードしてください。
 
 配布ZIPを、書き込み可能なフォルダーへすべて展開します。Bun、Node.js、Pythonの導入は不要です。配布ZIPにソースコードやサンプル素材は含めません。ソースは同じReleaseのSource codeから取得できます。フォントはOSのものを使います。exeは未署名です。OSの保護機能を無効にする操作は案内していません。
 

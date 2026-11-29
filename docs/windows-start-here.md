@@ -1,5 +1,7 @@
 # ENTAKU Overlay — Windows x64
 
+v0.1.0の正式版です。更新版は[最新の正式版](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases/latest)から取得できます。
+
 ## 起動する
 
 ZIPをすべて展開し、書き込み可能なフォルダーへ置いてください。Bun、Node.js、Pythonのインストールは不要です。
@@ -17,6 +19,6 @@ OBSのブラウザソースに `http://127.0.0.1:31337/overlay`、カスタム�
 
 [GitHub Releases](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases) の該当リリースにある Source code から、この配布物のソースを取得できます。コミットは `BUILD-INFO.json` に記録されています。ビルド手順と詳しい使い方はソースの `README.md` と `docs/getting-started.md` を参照してください。
 
-実行ファイルは未署名のリリース候補です。DiscordとOBSの実機受け入れ試験、長時間配信、互換認証の配布条件は未確認です。配信前にデモやプレビューで動作を確認してください。OSの保護機能を無効にしないでください。
+実行ファイルは未署名です。DiscordとOBSの実機受け入れ試験、長時間配信、互換認証の配布条件は未確認です。配信前にデモやプレビューで動作を確認してください。OSの保護機能を無効にしないでください。
 
 ライセンスは `LICENSE`、依存ライブラリの通知は `THIRD_PARTY_NOTICES.md` と `licenses/` にあります。

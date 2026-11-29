@@ -1,7 +1,7 @@
 import { readFile, writeFile, mkdir } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { zipSync, strToU8 } from 'fflate';
-import { VERSION, BUN_VERSION } from '../src/version.ts';
+import { VERSION, BUN_VERSION, RELEASE_STAGE } from '../src/version.ts';
 import { buildExecutable } from './build-executable.ts';
 import layout from './windows-package-layout.json';
 
@@ -29,7 +29,7 @@ for(const [target,source] of Object.entries(layout.copied)){
   const bytes=await readFile(source);
   add(target,target.endsWith('.cmd')?strToU8(bytes.toString('utf8').replace(/\r?\n/g,'\r\n')):bytes);
 }
-add('BUILD-INFO.json',strToU8(JSON.stringify({application:'Discord ENTAKU Overlay',version:VERSION,sourceCommit,bun:Bun.version,target:'windows-x64-baseline',signed:false,releaseStage:'candidate'},null,2)+'\n'));
+add('BUILD-INFO.json',strToU8(JSON.stringify({application:'Discord ENTAKU Overlay',version:VERSION,sourceCommit,bun:Bun.version,target:'windows-x64-baseline',signed:false,releaseStage:RELEASE_STAGE},null,2)+'\n'));
 const sums=Object.entries(files).sort(([a],[b])=>a<b?-1:a>b?1:0).map(([path,bytes])=>`${createHash('sha256').update(bytes).digest('hex')}  ${path.slice(root.length)}`).join('\n')+'\n';
 add('SHA256SUMS.txt',strToU8(sums));
 await mkdir('dist',{recursive:true});

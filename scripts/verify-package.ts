@@ -1,7 +1,7 @@
 import { readFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { unzipSync, strFromU8 } from 'fflate';
-import { VERSION, BUN_VERSION } from '../src/version.ts';
+import { VERSION, BUN_VERSION, RELEASE_STAGE } from '../src/version.ts';
 import layout from './windows-package-layout.json';
 
 export function verifyWindowsArchive(bytes:Uint8Array,sourceCommit:string):number {
@@ -27,7 +27,7 @@ export function verifyWindowsArchive(bytes:Uint8Array,sourceCommit:string):numbe
   if(exe[0]!==77||exe[1]!==90)throw new Error('PACKAGE_EXE_INVALID');
   const info=JSON.parse(strFromU8(requireFile('BUILD-INFO.json')));
   if(info.sourceCommit!==sourceCommit||info.version!==VERSION||info.bun!==BUN_VERSION||
-    info.target!=='windows-x64-baseline'||info.signed!==false||info.releaseStage!=='candidate')throw new Error('PACKAGE_BUILD_INFO_INVALID');
+    info.target!=='windows-x64-baseline'||info.signed!==false||info.releaseStage!==RELEASE_STAGE)throw new Error('PACKAGE_BUILD_INFO_INVALID');
   const checked=new Set<string>();
   for(const line of strFromU8(requireFile('SHA256SUMS.txt')).trim().split('\n')){
     const match=/^([a-f0-9]{64})  (.+)$/.exec(line);
