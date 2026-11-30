@@ -197,7 +197,7 @@ test.describe('Dock source configuration without external connections',()=>{
  test('numerical defaults and manual values are independent of slider bounds',async({page,request})=>{
   await page.goto('/dock');await expect(page.locator('#misskey-save')).toBeEnabled();
   await page.locator('#misskey-advanced > summary').click();
-  const fields=[['max','30','45','30'],['per-user','3','8','3'],['lifetime','0','240','120'],['characters','400','1200','400']] as const;
+  const fields=[['max','50','75','50'],['per-user','5','8','5'],['lifetime','0','240','120'],['characters','400','1200','400']] as const;
   for(const [id,initial,value,sliderMax] of fields){
    const input=page.locator('#misskey-'+id);
    await expect(input).toHaveValue(initial);
@@ -208,7 +208,7 @@ test.describe('Dock source configuration without external connections',()=>{
   await page.locator('#misskey-save').click();
   await expect(page.locator('#misskey-feedback')).toContainText('保存しました');
   expect((await (await request.get('/api/misskey/settings')).json()).settings).toMatchObject({
-   maxCards:45,maxPerUser:8,lifetimeMs:240_000,maxCharacters:1200,
+   maxCards:75,maxPerUser:8,lifetimeMs:240_000,maxCharacters:1200,
   });
   await page.reload();await expect(page.locator('#misskey-save')).toBeEnabled();
   for(const [id,,value] of fields)await expect(page.locator('#misskey-'+id)).toHaveValue(value);

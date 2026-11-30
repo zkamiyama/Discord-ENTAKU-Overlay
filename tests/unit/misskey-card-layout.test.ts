@@ -39,18 +39,19 @@ test('layout follows the desk offset without changing the radius or slot identit
   }
 });
 
-test('counts above the slider range extend distinct balanced rows without changing the first thirty positions',()=>{
+test('larger counts reuse balanced three-row anchors so new cards cannot drift above the frame',()=>{
   for(const length of [0,6,100]){
     const points=Array.from({length:120},(_,slot)=>misskeyCardPosition(slot,length,4));
-    expect(new Set(points.map(p=>`${p.x},${p.y},${p.z}`)).size).toBe(120);
+    expect(new Set(points.map(p=>`${p.x},${p.y},${p.z}`)).size).toBe(30);
     for(let slot=0;slot<points.length;slot++){
       const p=points[slot]!;
       expect(Object.values(p).every(Number.isFinite)).toBe(true);
       expect(Math.hypot(p.x,Math.max(0,Math.abs(p.z-4)-length/2))).toBeCloseTo(MISSKEY_CARD_RADIUS,8);
       if(slot>=30){
         const lower=points[slot-30]!;
-        expect(p.x).toBe(lower.x);expect(p.z).toBe(lower.z);expect(p.y-lower.y).toBeCloseTo(3,8);
+        expect(p).toEqual(lower);
       }
+      expect(p.y).toBeGreaterThanOrEqual(1.95);expect(p.y).toBeLessThanOrEqual(3.95);
       if(slot%2===0){const opposite=points[slot+1]!;expect(p.x+opposite.x).toBeCloseTo(0,8);expect(p.z+opposite.z).toBeCloseTo(8,8);}
     }
   }

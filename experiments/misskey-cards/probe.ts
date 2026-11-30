@@ -78,18 +78,24 @@ function memory(){return {...renderer.info.memory};}
   return {posts:1000,retained,memoryAfterDispose:memory()};
 };
 
-(window as any).captureMisskeyCards=async(sample:number|null)=>{
+(window as any).captureMisskeyCards=async(sample:number|null,count=30,captureWidth?:number)=>{
   const previous=(window as any).disposeMisskeyCapture as (()=>void)|undefined;previous?.();
   const world=sample===null?makeScene():{scene:new THREE.Scene(),dispose:()=>{}};
   world.scene.background=new THREE.Color('#233c41');
   const view=new MisskeyCards();world.scene.add(view.root);
-  const cards=sample===null?Array.from({length:30},(_,slot)=>makeCard(slot)):[makeCard(0,0,sample)];
+  const cards=sample===null?Array.from({length:count},(_,slot)=>makeCard(slot)):[makeCard(0,0,sample)];
   view.setState({...emptyMisskeyState(),status:'live',cards});await document.fonts.ready;view.prepare(0,0,true,now+1000);
-  const width=sample===null?1920:1024,height=sample===null?1080:512,cam=camera(width/height);
+  const width=captureWidth??(sample===null?1920:1024),height=sample===null?Math.round(width*9/16):width/2,cam=camera(width/height);
   if(sample!==null){const p=misskeyCardPosition(0,0);cam.position.set(p.x+p.inwardX*2.45,p.y,p.z+p.inwardZ*2.45);cam.lookAt(p.x,p.y,p.z);cam.fov=34;cam.updateProjectionMatrix();}
-  renderer.setSize(width,height,false);renderer.setRenderTarget(null);renderer.setViewport(0,0,width,height);renderer.setScissorTest(false);renderer.render(world.scene,cam);gl.finish();
+  renderer.setSize(width,height,false);renderer.setRenderTarget(null);renderer.setViewport(0,0,width,height);renderer.setScissorTest(false);renderer.info.reset();renderer.render(world.scene,cam);
+  const pixels=new Uint8Array(width*height*4);gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+  let white=0;for(let offset=0;offset<pixels.length;offset+=4)if(pixels[offset]!>200&&pixels[offset+1]!>200&&pixels[offset+2]!>190&&pixels[offset+3]!>240)white++;
+  const meshes=view.root.children as THREE.Mesh<THREE.PlaneGeometry,THREE.MeshBasicMaterial>[];
   (window as any).disposeMisskeyCapture=()=>{view.dispose();world.dispose();};
-  return {width,height,stats:view.stats};
+  return {width,height,stats:view.stats,white,drawCalls:renderer.info.render.calls,
+    uniquePositions:new Set(meshes.map(mesh=>mesh.position.toArray().join(','))).size,
+    uniqueTextures:new Set(meshes.map(mesh=>mesh.material.map)).size,
+    finitePositions:meshes.every(mesh=>mesh.position.toArray().every(Number.isFinite))};
 };
 
 /** Real WebGL checks that cards remain screen-parallel at the center and edges,
@@ -180,6 +186,79 @@ function memory(){return {...renderer.info.memory};}
     const restored={...observation(a),...region(0,width)};
     const result={mesh:mesh.isMesh===true,geometry:mesh.geometry?.type,animation,framing,rollOnly,forward,reverse,restored,stats:view.stats,memory:memory()};
     view.dispose();renderer.render(new THREE.Scene(),a);
+    return {...result,memoryAfterDispose:memory()};
+  }finally{renderer.autoClear=true;renderer.setScissorTest(false);view.dispose();scene.clear();}
+};
+
+/** Controlled frame timestamps exercise arrival motion without wall-clock
+ * sleeps. Real draws then check recency sorting against adverse depth order. */
+(window as any).inspectMisskeyRecencyViews=async()=>{
+  const width=640,height=360,scene=new THREE.Scene(),view=new MisskeyCards();scene.add(view.root);
+  scene.background=new THREE.Color('#233c41');await document.fonts.ready;
+  // These nonsequential slots share an angular anchor. Their storage order
+  // cannot stand in for their current recency order.
+  let cards=[60,0,30].map(slot=>({...makeCard(slot,0,0),expiresAt:null}));
+  const state=()=>({...emptyMisskeyState(),status:'live' as const,cards:[...cards]});
+  const base=misskeyCardPosition(0,0),a=camera(width/height),b=camera(width/2/height);
+  const centerY=cards.reduce((sum,card)=>sum+misskeyCardPosition(card.slot,0).y,0)/cards.length;
+  a.position.set(base.x+base.inwardX*10,centerY,base.z+base.inwardZ*10);a.lookAt(base.x,centerY,base.z);a.updateMatrixWorld(true);
+  type CardMesh=THREE.Mesh<THREE.PlaneGeometry,THREE.MeshBasicMaterial>;
+  const meshFor=(slot:number)=>view.root.children.find(mesh=>mesh.name===`Misskey card slot ${slot}`) as CardMesh;
+  const observe=(cam:THREE.PerspectiveCamera)=>cards.map(card=>{
+    const mesh=meshFor(card.slot),anchor=misskeyCardPosition(card.slot,0);
+    const center=new THREE.Vector3().setFromMatrixPosition(mesh.matrixWorld).applyMatrix4(cam.matrixWorldInverse);
+    return {id:card.id,slot:card.slot,position:mesh.position.toArray(),matrix:mesh.matrixWorld.toArray(),depth:-center.z,
+      outward:-(mesh.position.x-anchor.x)*anchor.inwardX-(mesh.position.z-anchor.z)*anchor.inwardZ,
+      order:mesh.renderOrder,texture:mesh.material.map?.uuid,depthWrite:mesh.material.depthWrite};
+  });
+  let drawn:string[]=[];
+  const recordDraws=()=>{drawn=[];for(const card of cards)meshFor(card.slot).onAfterRender=()=>{drawn.push(card.id);};};
+  const sync=new Uint8Array(4);
+  const frame=(frameNow:number)=>{
+    view.prepare(0,0,true,now+1000,frameNow);recordDraws();renderer.render(scene,a);
+    gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,sync);
+    return {cards:observe(a),drawn:[...drawn],stats:view.stats};
+  };
+  renderer.setSize(width,height,false);renderer.setRenderTarget(null);renderer.setScissorTest(false);renderer.setViewport(0,0,width,height);
+  try{
+    view.setState(state());const initial=frame(1000);
+    cards=[cards[1]!,cards[2]!,{...makeCard(60,1,0),expiresAt:null}];view.setState(state());
+    const firstStart=frame(1000),firstMotion=[1016,1048,1100].map(frame);
+    cards=[cards[1]!,cards[2]!,{...makeCard(0,2,0),expiresAt:null}];view.setState(state());
+    const secondStart=frame(1100),secondMotion=[1116,1150,1200,1300].map(frame);
+    view.setState({...state(),received:99});const unchanged=frame(1300);
+
+    // Deliberately put the newest card geometrically behind the others while
+    // their projected interiors overlap. A depth-only transparent sort shows
+    // red instead of blue; the production recency renderOrder must win.
+    const colors=[0xff0000,0x00ff00,0x0000ff];
+    for(const [index,card] of cards.entries()){
+      const mesh=meshFor(card.slot),inward=(cards.length-index-1)*.3;
+      mesh.position.set(base.x+base.inwardX*inward,base.y,base.z+base.inwardZ*inward);
+      mesh.matrix.setPosition(mesh.position);mesh.matrixWorldNeedsUpdate=true;mesh.material.color.setHex(colors[index]!);
+    }
+    const overlapPositions=cards.map(card=>meshFor(card.slot).position.toArray());
+    for(const [index,cam] of [a,b].entries()){
+      const tangent=index===0?1.5:-1.5;
+      cam.position.set(base.x+base.inwardX*5-base.inwardZ*tangent,base.y-.25,base.z+base.inwardZ*5+base.inwardX*tangent);
+      cam.lookAt(base.x,base.y-.25,base.z);cam.aspect=width/2/height;cam.updateProjectionMatrix();cam.updateMatrixWorld(true);
+    }
+    const cameras=[a,b];
+    const split=(order:number[])=>{
+      renderer.setScissorTest(false);renderer.setViewport(0,0,width,height);renderer.clear();renderer.autoClear=false;renderer.setScissorTest(true);
+      const panels:Array<{cards:ReturnType<typeof observe>;drawn:string[];pixel:number[]}>=[];
+      for(const index of order){
+        renderer.setViewport(index*width/2,0,width/2,height);renderer.setScissor(index*width/2,0,width/2,height);
+        recordDraws();renderer.render(scene,cameras[index]!);
+        gl.readPixels(index*width/2+width/4,height/2,1,1,gl.RGBA,gl.UNSIGNED_BYTE,sync);
+        panels[index]={cards:observe(cameras[index]!),drawn:[...drawn],pixel:[...sync]};
+      }
+      renderer.setScissorTest(false);renderer.autoClear=true;return panels;
+    };
+    const forward=split([0,1]),reverse=split([1,0]);
+    const result={initial,firstStart,firstMotion,secondStart,secondMotion,unchanged,forward,reverse,overlapPositions,
+      positionsAfterSplit:cards.map(card=>meshFor(card.slot).position.toArray()),stats:view.stats};
+    view.dispose();renderer.setViewport(0,0,width,height);renderer.render(new THREE.Scene(),a);
     return {...result,memoryAfterDispose:memory()};
   }finally{renderer.autoClear=true;renderer.setScissorTest(false);view.dispose();scene.clear();}
 };

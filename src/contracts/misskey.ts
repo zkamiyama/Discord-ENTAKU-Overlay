@@ -1,7 +1,7 @@
 import {validMisskeyAvatarKey} from './misskey-avatar.ts';
 /** Public social notes have an independent lifetime from voice state and recordings. */
 export const DEFAULT_MISSKEY_HASHTAG = '音朝生';
-/** Default slider/layout baseline, not an upper bound for saved settings. */
+/** Minimum rotating slot pool, not an upper bound for saved display counts. */
 export const MISSKEY_CARD_LIMIT = 30;
 export const MISSKEY_QUEUE_LIMIT = 60;
 /** Maximum expansion of a valid, moderated input note; not a display setting. */
@@ -43,6 +43,8 @@ export interface MisskeyCard {
 export interface MisskeyState {
   revision:number;status:MisskeyStatus;errorCode:string|null;
   instanceUrl:string;hashtag:string;localOnly:boolean;includeHome:boolean;
+  /** Oldest first; history is prepended and newly displayed live notes append.
+   * This stable order also defines visual recency when timestamps are tied. */
   cards:MisskeyCard[];queued:number;received:number;accepted:number;
   rejected:Partial<Record<MisskeyRejectReason,number>>;
   reconnects:number;lastEventAt:number|null;retryAt:number|null;

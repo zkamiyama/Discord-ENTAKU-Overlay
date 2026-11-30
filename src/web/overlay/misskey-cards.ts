@@ -1,7 +1,7 @@
 import {StaticMisskeyAvatar,loadMisskeyAvatar,type MisskeyAvatarLoader} from '../shared/misskey-avatar.ts';
 import * as THREE from 'three';
 import type {MisskeyCard,MisskeyState} from '../../contracts/misskey.ts';
-import {MISSKEY_CARD_HEIGHT,MISSKEY_CARD_WIDTH,misskeyCardFacing,misskeyCardPosition,type MisskeyCardPosition} from '../../geometry/misskey-card-layout.ts';
+import {MISSKEY_CARD_DEPTH_SPACING,MISSKEY_CARD_HEIGHT,MISSKEY_CARD_WIDTH,misskeyCardFacing,misskeyCardPosition,type MisskeyCardPosition} from '../../geometry/misskey-card-layout.ts';
 import {protectDisplayObject} from '../studio/exposure-renderer.ts';
 
 export const MISSKEY_TEXTURE_WIDTH=512;
@@ -17,7 +17,7 @@ export interface MisskeyCardStats {
 }
 interface CardSlot {
   mesh:THREE.Mesh<THREE.PlaneGeometry,THREE.MeshBasicMaterial>;texture:THREE.CanvasTexture;context:CanvasRenderingContext2D;
-  card:MisskeyCard|null;signature:string;position:MisskeyCardPosition;baseOpacity:number;avatar:StaticMisskeyAvatar;
+  card:MisskeyCard|null;signature:string;position:MisskeyCardPosition;outward:number;baseOpacity:number;avatar:StaticMisskeyAvatar;
 }
 
 function fitText(text:string,maxWidth:number,measure:(text:string)=>number):string {
@@ -84,6 +84,7 @@ export class MisskeyCards {
   private updates=0;
   private active=0;
   private dirty=false;
+  private lastFrameTime:number|null=null;
   private readonly cameraPosition=new THREE.Vector3();
   private readonly localCameraPosition=new THREE.Vector3();
   private readonly worldPosition=new THREE.Vector3();
@@ -117,14 +118,19 @@ export class MisskeyCards {
       for(const slot of this.slots.values()){slot.mesh.visible=false;slot.card=null;}
     }
   }
-  prepare(straightLength:number,offsetZ:number,connected:boolean,wallNow=Date.now()):void {
+  prepare(straightLength:number,offsetZ:number,connected:boolean,wallNow=Date.now(),frameNow=performance.now()):void {
     if(this.disposed)return;
+    // Motion uses the monotonic frame clock, independently of note expiry.
+    // A resumed/throttled tab takes a bounded step instead of teleporting.
+    const dt=Number.isFinite(frameNow)&&this.lastFrameTime!==null?THREE.MathUtils.clamp((frameNow-this.lastFrameTime)/1000,0,.1):0;
+    if(Number.isFinite(frameNow))this.lastFrameTime=Math.max(this.lastFrameTime??frameNow,frameNow);
     const state=this.state;
     this.active=0;this.root.visible=false;
     for(const slot of this.slots.values())slot.mesh.visible=false;
     if(!state||!connected||state.status==='disabled'||state.paused||!Number.isFinite(wallNow)){
       for(const slot of this.slots.values())if(slot.avatar.key!==undefined){slot.avatar.clear();slot.signature='';}return;
     }
+    const live:MisskeyCard[]=[];
     for(const card of state.cards){
       if(!Number.isSafeInteger(card.slot)||card.slot<0)continue;
       if(card.shownAt>wallNow||(card.expiresAt!==null&&card.expiresAt<=wallNow)){
@@ -135,24 +141,35 @@ export class MisskeyCards {
         }
         continue;
       }
+      live.push(card);
+    }
+    for(let index=0;index<live.length;index++){
+      const card=live[index]!,rank=live.length-index-1;
       const slot=this.slots.get(card.slot)??this.allocate(card.slot);
       slot.avatar.set(card.avatarKey);
       if(this.dirty||slot.card!==card||!slot.signature){
         const signature=JSON.stringify([card.id,card.authorName,card.username,card.text,card.truncated,state.hashtag,this.fontRevision,card.avatarKey,!!slot.avatar.image]);
         if(slot.signature!==signature){this.draw(slot,card,state.hashtag);slot.signature=signature;}
       }
+      // Storage slots are reused, but a new note starts at its own target.
+      // Retained notes keep their current offset through bursts and snapshots.
+      const target=rank*MISSKEY_CARD_DEPTH_SPACING;
+      slot.outward=slot.card?.id===card.id?THREE.MathUtils.damp(slot.outward,target,5,dt):target;
       slot.card=card;
       slot.position=misskeyCardPosition(card.slot,straightLength,offsetZ);
+      // Oldest first, newest last, even while positions are in transition.
+      // All cards remain behind people in the transparent display layer.
+      slot.mesh.renderOrder=-1-rank;
       const age=wallNow-card.shownAt;
       const fadeOut=card.expiresAt===null?1:ease((card.expiresAt-wallNow)/850);
       slot.baseOpacity=ease(age/420)*fadeOut;
       slot.mesh.material.opacity=slot.baseOpacity;
       const phase=card.slot*2.399963229728653,time=wallNow/1000;
-      slot.mesh.position.set(slot.position.x,slot.position.y+Math.sin(time*.45+phase)*.035+(1-ease(age/420))*.08,slot.position.z);
+      slot.mesh.position.set(slot.position.x-slot.position.inwardX*slot.outward,slot.position.y+Math.sin(time*.45+phase)*.035+(1-ease(age/420))*.08,slot.position.z-slot.position.inwardZ*slot.outward);
       const scale=.965+.035*ease(age/420);
       slot.mesh.scale.set(MISSKEY_CARD_WIDTH*scale,MISSKEY_CARD_HEIGHT*scale,1);
       // Transparent sorting happens before onBeforeRender. Keep the centered
-      // plane's translation current here; only its orientation changes per view.
+      // plane's translation and recency order current before rendering any view.
       slot.mesh.matrix.setPosition(slot.mesh.position);slot.mesh.matrixWorldNeedsUpdate=true;
       slot.mesh.visible=slot.baseOpacity>.001;this.active+=Number(slot.mesh.visible);
     }
@@ -173,7 +190,7 @@ export class MisskeyCards {
     // A prior view's orientation must not cull this view before its callback.
     // Each visible slot contributes one two-triangle, FrontSide draw.
     mesh.frustumCulled=false;
-    const slot:CardSlot={mesh,texture,context,card:null,signature:'',position:misskeyCardPosition(index,0),baseOpacity:0,avatar:new StaticMisskeyAvatar(()=>{if(!this.disposed)this.dirty=true;},this.avatarLoader)};
+    const slot:CardSlot={mesh,texture,context,card:null,signature:'',position:misskeyCardPosition(index,0),outward:0,baseOpacity:0,avatar:new StaticMisskeyAvatar(()=>{if(!this.disposed)this.dirty=true;},this.avatarLoader)};
     mesh.onBeforeRender=(_renderer,_scene,camera)=>{
       const matrix=this.root.matrixWorld;
       if(!this.rootMatrix.equals(matrix)){
@@ -183,6 +200,8 @@ export class MisskeyCards {
       if(!this.rootInvertible){material.opacity=0;return;}
       this.cameraPosition.setFromMatrixPosition(camera.matrixWorld);
       this.localCameraPosition.copy(this.cameraPosition).applyMatrix4(this.inverseRoot);
+      // Test against the fixed inner tangent. Retreat must not reveal a
+      // near-side card merely because its center moved past the camera.
       material.opacity=slot.baseOpacity*misskeyCardFacing(slot.position,this.localCameraPosition.x,this.localCameraPosition.z);
       this.worldPosition.copy(mesh.position).applyMatrix4(matrix);
       // Screen-parallel geometry keeps text and card edges level, even at the

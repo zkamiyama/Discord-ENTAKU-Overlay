@@ -2,7 +2,7 @@ import {DEFAULT_MISSKEY_HASHTAG,type MisskeySettings} from '../contracts/misskey
 
 export const DEFAULT_MISSKEY_SETTINGS:Readonly<MisskeySettings> = Object.freeze({
   enabled:false, instanceUrl:'https://otomad.site', hashtag:DEFAULT_MISSKEY_HASHTAG, localOnly:true,
-  includeHome:false, maxCards:30, maxPerUser:3, lifetimeMs:0, maxCharacters:400,
+  includeHome:false, maxCards:50, maxPerUser:5, lifetimeMs:0, maxCharacters:400,
   blockedWords:[], blockedUsers:[],
 });
 

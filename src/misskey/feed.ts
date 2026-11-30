@@ -142,25 +142,31 @@ export class MisskeyFeed {
   }
   private promote(now:number):void {
     if(!this.configuration.enabled||this.state.paused||!this.queue.length||now-this.lastPromoted<PROMOTION_INTERVAL)return;
-    const indefinite=this.configuration.lifetimeMs===0;
     const full=this.state.cards.length>=this.configuration.maxCards;
-    if(full&&!indefinite)return;
-    const next=this.queue[0]!;
+    // A timed display can be full while a later note can replace its own
+    // author's oldest card. Keep unrelated waiting notes in their FIFO order.
+    let index=0;
+    if(full&&this.configuration.lifetimeMs!==0){
+      const visibleCounts=new Map<string,number>();
+      for(const card of this.state.cards)visibleCounts.set(card.userId,(visibleCounts.get(card.userId)??0)+1);
+      index=this.queue.findIndex(item=>(visibleCounts.get(item.note.userId)??0)>=this.configuration.maxPerUser);
+    }
+    if(index<0)return;
+    this.show(this.queue.splice(index,1)[0]!,now);
+  }
+  private show(next:QueuedNote,now:number):void {
     let slot:number|undefined;
-    if(indefinite){
-      // Cards are kept in display order, not note timestamp order. If the
-      // author's own limit is full, replace their oldest card instead of
-      // allowing one author to evict everyone else.
-      const own=this.state.cards.filter(card=>card.userId===next.note.userId);
-      const evicted=own.length>=this.configuration.maxPerUser?own[0]:full?this.state.cards[0]:undefined;
-      if(evicted){
-        this.state.cards=this.state.cards.filter(card=>card.id!==evicted.id);
-        this.forgetActive(evicted.id);
-        slot=evicted.slot;
-      }
+    // Author rotation is independent of lifetime. Only indefinite cards may
+    // evict another author's card when the whole display is full.
+    const own=this.state.cards.filter(card=>card.userId===next.note.userId);
+    const evicted=own.length>=this.configuration.maxPerUser?own[0]:
+      this.configuration.lifetimeMs===0&&this.state.cards.length>=this.configuration.maxCards?this.state.cards[0]:undefined;
+    if(evicted){
+      this.state.cards=this.state.cards.filter(card=>card.id!==evicted.id);
+      this.forgetActive(evicted.id);
+      slot=evicted.slot;
     }
     if(slot===undefined)slot=this.allocateSlot(new Set(this.state.cards.map(card=>card.slot)));
-    this.queue.shift();
     const card:MisskeyCard={...next.note,shownAt:now,expiresAt:this.expiresAt(now),slot};
     this.activeFingerprints.set(card.id,next.fingerprint);
     if(next.avatarSource)this.activeAvatars.set(card.id,next.avatarSource);
@@ -186,17 +192,17 @@ export class MisskeyFeed {
     for(const card of this.state.cards)if(card.slot>=this.slotCount()){
       card.slot=this.allocateSlot(occupied);occupied.add(card.slot);
     }
-    // Timed cards and waiting cards share an author allowance. Indefinite
-    // cards instead allow a bounded waiting replacement for the same author.
-    if(this.configuration.lifetimeMs===0)counts.clear();
-    this.queue=this.queue.flatMap(item=>{
+    // Waiting replacements have their own bounded author allowance in both
+    // modes. Retain the newest eligible notes, then restore their FIFO order.
+    counts.clear();
+    this.queue=[...this.queue].reverse().flatMap(item=>{
       const note=reformatMisskeyNote(item.note,item.content,this.configuration),count=counts.get(item.note.userId)??0;
       if(!note||count>=this.configuration.maxPerUser){
         this.audit(retainedMisskeyRejectReason(item.note,item.content,this.configuration)??'user-limit',retainedMisskeyRejection(item.note,item.content),now);
         return [];
       }
       counts.set(item.note.userId,count+1);return [{...item,note}];
-    });
+    }).reverse();
   }
   configure(settings:MisskeySettings):void {
     if(this.stopped)return;
@@ -248,20 +254,35 @@ export class MisskeyFeed {
       [...this.activeFingerprints.values()].includes(fingerprint)||this.queue.some(item=>item.fingerprint===fingerprint))return this.count('duplicate',raw,now);
     const visibleByUser=this.state.cards.filter(card=>card.userId===note.userId).length;
     const queuedByUser=this.queue.filter(item=>item.note.userId===note.userId).length;
-    // Timed mode preserves the combined visible + queued cap. In indefinite
-    // mode queued replacements have their own cap and cannot grow without bound.
-    if((this.configuration.lifetimeMs===0?queuedByUser:visibleByUser+queuedByUser)>=this.configuration.maxPerUser)return this.count('user-limit',raw,now);
     const previous=this.users.get(note.userId);
     if(previous!==undefined&&now-previous<USER_COOLDOWN)return this.count('rate-limit',raw,now);
-    if(this.queue.length>=MISSKEY_QUEUE_LIMIT)return this.count('queue-full',raw,now);
+    const queueFull=this.queue.length>=MISSKEY_QUEUE_LIMIT;
+    const replacedIndex=queuedByUser>=this.configuration.maxPerUser||queueFull?
+      this.queue.findIndex(item=>item.note.userId===note.userId):-1;
+    // A full queue must not prevent an otherwise ready own-card replacement.
+    // If the display cadence is not ready, leave all existing content intact.
+    const showImmediately=queueFull&&replacedIndex<0&&visibleByUser>=this.configuration.maxPerUser&&now-this.lastPromoted>=PROMOTION_INTERVAL;
+    if(queueFull&&replacedIndex<0&&!showImmediately)return this.count('queue-full',raw,now);
     // Only admitted notes and explicit removal tombstones enter the ID cache.
     // A settings change may legitimately admit a formerly rejected public/home
     // or remote note; rejected IDs must therefore remain eligible for review.
     this.remember(this.seenIds,note.id,now,DEDUPE_LIMIT);
     this.seenContents.delete(fingerprint);this.remember(this.seenContents,fingerprint,now,DEDUPE_LIMIT);
     this.users.delete(note.userId);this.remember(this.users,note.userId,now,USER_LIMIT);
-    this.queue.push({note,content,createdAtMs,fingerprint,avatarSource});this.state.accepted=Math.min(Number.MAX_SAFE_INTEGER,this.state.accepted+1);
-    this.promote(now);this.changed();return true;
+    if(replacedIndex>=0){
+      const replaced=this.queue.splice(replacedIndex,1)[0]!;
+      this.audit(queuedByUser>=this.configuration.maxPerUser?'user-limit':'queue-full',retainedMisskeyRejection(replaced.note,replaced.content),now);
+    }
+    const next={note,content,createdAtMs,fingerprint,avatarSource};
+    this.state.accepted=Math.min(Number.MAX_SAFE_INTEGER,this.state.accepted+1);
+    if(showImmediately){
+      // An older eligible queued replacement has priority over this arrival.
+      this.promote(now);
+      if(this.queue.length<MISSKEY_QUEUE_LIMIT)this.queue.push(next);
+      else this.show(next,now);
+    }
+    else{this.queue.push(next);this.promote(now);}
+    this.changed();return true;
   }
   /** Initial pages arrive newest first. Admit only enough older notes to fill
    * spare slots; concurrent live arrivals and operator takedowns always win. */

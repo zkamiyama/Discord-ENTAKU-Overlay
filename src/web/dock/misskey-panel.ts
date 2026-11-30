@@ -8,7 +8,7 @@ const rejectionDescriptions:Record<MisskeyRejectReason,string>={
  'invalid':'ノートの形式を確認できませんでした','not-public':'設定で許可していない公開範囲です','remote':'指定インスタンス以外の投稿者です',
  'wrong-tag':'対象のハッシュタグがありません','sensitive':'CWまたはセンシティブ指定があります','empty':'表示できる本文がありません',
  'blocked-word':'除外語句に一致しました','blocked-user':'除外する投稿者に登録されています','repetition':'同じ表現の反復を検出しました',
- 'duplicate':'すでに受信した内容と重複しています','user-limit':'同じ投稿者の表示上限、または投稿間隔の制限に該当しました','queue-full':'待機中のノートが上限に達しています',
+ 'duplicate':'すでに受信した内容と重複しています','user-limit':'同じ投稿者の新しいノートを優先し、上限を超えた古いノートを除外しました','queue-full':'待機中のノートが上限に達しています',
  'too-old':'取得対象の時間範囲外です','rate-limit':'短時間の投稿数が上限に達しています',
 };
 const errors:Record<string,string>={SETTINGS_CONFLICT:'設定が別の操作で更新されました。現在の値を読み直しました。変更を確認してもう一度保存してください。',MISSKEY_INSTANCE_INVALID:'インスタンスは公開ホスト名か https:// で始まるURLを入力してください。ポート・認証情報・パスは指定できません。',MISSKEY_TAG_INVALID:'ハッシュタグは1つ入力してください。先頭の # は省略できます。空白や途中の # は使えません。',MISSKEY_LIFETIME_INVALID:'表示時間は0秒以上で指定してください。0秒は時間制限なしです。',MISSKEY_SETTINGS_INVALID:'接続先・タグ・表示上限・除外リストを確認してください。',SETTINGS_WRITE_FAILED:'設定を保存できませんでした。以前の設定を維持しています。'};
