@@ -283,8 +283,7 @@ export class AppEngine {
     this.advance(now);
     this.membership.expire(this.now);
     if (this.membershipDue !== null && this.now >= this.membershipDue) this.allocate();
-    const byUser = this.byUser();
-    const present = this.allocator.snapshot(false).reservations.filter(r => this.membership.participants.get(r.userId)?.presence === 'present').sort((a, b) => a.slotIndex - b.slotIndex).map(r => r.userId);
+    const {seats:byUser,extents,presentIds:present}=this.cameraContext.geometry(()=>this.allocator.snapshot(false),this.layout,this.membership.participants,this.profiles,this.studio);
     if(this.pendingManual&&this.connection==='ready'&&this.now>=this.layoutHoldUntil){
       const shot=this.pendingManual;this.cancelPendingManual();
       if(shot.userIds.every(id=>present.includes(id))){
@@ -293,7 +292,6 @@ export class AppEngine {
         this.seq++;
       }
     }
-    const extents=this.avatarExtents();
     this.decision = this.director.update(this.now, this.membership.tracker, {
       presentIds: present, sourceReady: this.connection === 'ready', layoutMoving: this.now < this.layoutHoldUntil, layoutReason:this.layoutHoldReason,
       splitEnabled:(this.studio.direction??DEFAULT_DIRECTION).splitEnabled,

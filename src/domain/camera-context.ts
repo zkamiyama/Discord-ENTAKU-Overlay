@@ -10,15 +10,15 @@ import type {AvatarExtent} from './camera-planner.ts';
 /** Cached geometry excludes speech and clocks. Rebuild only on membership,
  * seating or profile changes. Cached maps stay private to the engine. */
 export class CameraContext {
-  private cached?:{seats:Map<string,SeatTransform>;extents:Map<string,AvatarExtent>};
+  private cached?:{seats:Map<string,SeatTransform>;extents:Map<string,AvatarExtent>;presentIds:readonly string[]};
   readonly pairs=new Map<string,boolean>();
   readonly splits=new Map<string,boolean>();
   invalidate():void {this.cached=undefined;this.pairs.clear();this.splits.clear();}
   geometry(session:()=>SeatSession,layout:DeskLayout,participants:ReadonlyMap<string,Participant>,profiles:ReadonlyMap<string,AvatarProfile>,studio?:StudioScene){
     if(this.cached)return this.cached;
-    const seats=new Map<string,SeatTransform>();
+    const seats=new Map<string,SeatTransform>(),reservations=session().reservations;
     const colliders=studio?studioAvatarColliders(studio,layout.straightLength):[];
-    for(const r of session().reservations){
+    for(const r of reservations){
       if(participants.get(r.userId)?.presence!=='present')continue;
       const seat=layout.seats[r.slotIndex]!,p=profiles.get(r.userId);
       seats.set(r.userId,p||colliders.length?{...seat,faceAnchor:resolveAvatarAnchor(seat,p,colliders)}:seat);
@@ -38,7 +38,10 @@ export class CameraContext {
     }
     // Even the standard Discord icon may be displaced by a studio collider.
     if(colliders.length)for(const [id,seat] of seats)if(!profiles.has(id))extents.set(id,{halfWidth:.28,topY:seat.faceAnchor[1]+.28,bottomY:Math.max(0,seat.faceAnchor[1]-.28)});
-    return this.cached={seats,extents};
+    // Physical seat order breaks speech ties and fixes split sides. It changes
+    // with this geometry, not on each clock or START/STOP event.
+    const presentIds=reservations.filter(r=>seats.has(r.userId)).sort((a,b)=>a.slotIndex-b.slotIndex).map(r=>r.userId);
+    return this.cached={seats,extents,presentIds};
   }
   pair(a:string,b:string,compute:()=>boolean):boolean {
     const key=[a,b].sort().join(',');if(!this.pairs.has(key))this.pairs.set(key,compute());return this.pairs.get(key)!;
