@@ -1,8 +1,9 @@
 import {resolveAvatarAnchor,studioAvatarColliders} from '../studio/avatar-collision.ts';
 import type {StudioScene} from '../studio/manifest.ts';
 import type {AvatarProfile} from '../assets/avatar-profile.ts';
-import {avatarEnvelopeBounds,avatarFramingBounds,isGaussianProfile} from '../assets/avatar-profile.ts';
+import {avatarEnvelopeBounds,avatarFramingBounds,isGaussianProfile,isMeshProfile} from '../assets/avatar-profile.ts';
 import {gaussianBounds,gaussianFaceSize} from '../assets/gaussian-profile.ts';
+import {meshBounds} from '../assets/mesh-profile.ts';
 import type {Participant,SeatSession,SeatTransform} from '../contracts/domain.ts';
 import type {DeskLayout} from '../geometry/capsule.ts';
 import type {AvatarExtent} from './camera-planner.ts';
@@ -26,7 +27,10 @@ export class CameraContext {
     const extents=new Map<string,AvatarExtent>();
     for(const [id,p] of profiles){
       const b=avatarFramingBounds(p),body=avatarEnvelopeBounds(p);
-      const face=isGaussianProfile(p)?gaussianFaceSize(p):{halfHeight:.14*p.scale,halfWidth:.14*p.scale*(p.faceRect[2]*p.image.width)/(p.faceRect[3]*p.image.height)};
+      // Mesh assets retain their source units: estimate face size from their
+      // scaled body height, never from the raw unit-conversion scale alone.
+      const meshFace=(body.top-body.bottom)*.0875;
+      const face=isGaussianProfile(p)?gaussianFaceSize(p):isMeshProfile(p)?{halfHeight:meshFace,halfWidth:meshFace}:{halfHeight:.14*p.scale,halfWidth:.14*p.scale*(p.faceRect[2]*p.image.width)/(p.faceRect[3]*p.image.height)};
       const anchorY=seats.get(id)?.faceAnchor[1]??1.25+p.offsetY;
       extents.set(id,{bodyHalfWidth:Math.max(-body.left,body.right),bodyTopY:anchorY+body.top,bodyBottomY:Math.max(0,anchorY+body.bottom),faceHalfHeight:face.halfHeight,faceHalfWidth:face.halfWidth,halfWidth:Math.max(-b.left,b.right)+Math.abs(p.offsetX),topY:anchorY+b.top,bottomY:Math.max(0,anchorY+b.bottom)});
       if(isGaussianProfile(p)){
@@ -34,6 +38,9 @@ export class CameraContext {
         // keep the existing camera-facing depth approximation in the planners.
         const framing=gaussianBounds(p,p.manifest.framingBounds),body=gaussianBounds(p),face=gaussianBounds(p,p.manifest.faceBounds);
         Object.assign(extents.get(id)!,{back:framing.back,front:framing.front,bodyBack:body.back,bodyFront:body.front,faceBack:face.back,faceFront:face.front});
+      }else if(isMeshProfile(p)){
+        const volume=meshBounds(p);
+        Object.assign(extents.get(id)!,{back:volume.back,front:volume.front,bodyBack:volume.back,bodyFront:volume.front,faceBack:volume.back,faceFront:volume.front});
       }
     }
     // Even the standard Discord icon may be displaced by a studio collider.

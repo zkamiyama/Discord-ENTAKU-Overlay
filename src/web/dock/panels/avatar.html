@@ -1,6 +1,6 @@
 <dialog aria-labelledby="avatar-editor-title" id="avatar-editor"><form id="avatar-form" novalidate>
 <div class="heading"><h2 id="avatar-editor-title">アバター設定</h2><span id="avatar-person"></span></div>
-<label>表示方式<select id="avatar-kind"><option value="image">2D画像</option><option value="gaussian">3DGS</option></select></label>
+<label>表示方式<select id="avatar-kind"><option value="image">2D画像</option><option value="gaussian">3DGS</option><option value="mesh">3D Mesh（glTF 2.0 / PBR）</option></select></label>
 <section id="avatar-image-fields">
 <p class="hint">画像の顔をドラッグで囲みます。顔高0.28mを基準に大きさをそろえます。</p>
 <canvas aria-label="アバター3Dプレビュー" id="avatar-3d-preview"></canvas><p class="hint">ドラッグで視点を回し、机との位置や背面を確認できます。</p><label for="avatar-file">PNG / 静止WebP</label><input accept="image/png,image/webp" id="avatar-file" type="file"/>
@@ -27,6 +27,24 @@
 <details><summary>素材の座標系と正規化</summary><p class="hint">GSと代理メッシュへ同じ変換を適用します。単位と軸を変換したあと、正規化の倍率・回転・位置を適用します。</p><div id="gaussian-normalization-fields"></div></details>
 <button id="gaussian-export" type="button" disabled>キャラクターをZIPへ書き出す</button>
 <p class="hint">書き出しには素材とキャラクター設定を含めます。DiscordのユーザーIDは含めません。「適用」するまで本番の映像は変わりません。</p>
+</section>
+<section id="avatar-mesh-fields" hidden>
+<p class="hint">GLB／glTFの人物モデルを席に配置します。色・金属・粗さ・法線などのPBRマテリアルにスタジオの照明とポストエフェクトを反映し、発話に合わせて輪郭が光ります。</p>
+<label>保存済みのモデル<select id="mesh-assets"><option value="">モデルを選択</option></select></label>
+<details open><summary>モデルの取り込み</summary>
+<label>GLB／glTFと付属ファイル、またはZIP<input id="mesh-files" type="file" multiple accept=".glb,.gltf,.zip,.bin,.png,.jpg,.jpeg,.webp,.avif,.ktx2"/></label>
+<label>フォルダーごと取り込む<input id="mesh-folder" type="file" webkitdirectory multiple/></label>
+<p class="hint">外部の画像やバッファを使うglTFは、フォルダーかZIPで元の構成を保つと確実です。ファイルを複数選んで取り込むこともできます。</p>
+<label>モデルのパス（GLB／glTFが複数ある場合）<input id="mesh-entry" type="text" placeholder="例: avatar/model.gltf" autocomplete="off"/></label>
+<button id="mesh-import" type="button">取り込む</button>
+</details>
+<canvas aria-label="3D Meshアバターのプレビュー" id="mesh-3d-preview"></canvas>
+<p id="mesh-status" aria-live="polite" role="status"></p><p id="mesh-size" class="hint"></p>
+<p class="hint">ドラッグで視点を回せます。初期の大きさと顔の位置を自動で合わせます。身体の向きは席に固定されます。</p>
+<div id="mesh-placement" class="avatar-fields"></div>
+<p class="hint">位置スライダーは±2mです。数値欄には範囲外の値も直接入力できます。身体は高さ4m・幅2.8m以内に調整してください。</p>
+<details><summary>顔を席へ合わせる位置</summary><p class="hint">元モデルの座標で指定します。glTF標準のYが上、Zが正面です。自動で推定した顔の位置が合わない場合に調整してください。</p><div id="mesh-face-anchor" class="avatar-fields"></div></details>
+<p class="hint">骨格や表情は素材の初期状態で表示します。アニメーションは自動再生しません。「適用」するまで本番の映像は変わりません。</p>
 </section>
 <p aria-live="polite" id="avatar-feedback" role="status"></p>
 <div class="controls"><button disabled="" id="avatar-apply" type="submit">適用</button><button id="avatar-reset" type="button">Discordアイコンへ戻す</button><button id="avatar-cancel" type="button">キャンセル</button></div>

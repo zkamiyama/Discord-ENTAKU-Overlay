@@ -4,7 +4,8 @@ import { join } from 'node:path';
 import { inspectImage, MAX_IMAGE_BYTES, type ImageInfo } from './image.ts';
 import {GaussianStore} from './gaussian-store.ts';
 import {GAUSSIAN_LIMITS,type GaussianAvatarProfile} from './gaussian-profile.ts';
-import { validateProfile, isGaussianProfile, type ImageAvatarProfile, type AvatarProfile } from './avatar-profile.ts';
+import { validateProfile, isGaussianProfile, isMeshProfile, type ImageAvatarProfile, type MeshAvatarProfile, type AvatarProfile } from './avatar-profile.ts';
+import type {StudioStore} from '../studio/store.ts';
 import {publishContentFile} from './content-files.ts';
 export interface StoredImage extends ImageInfo { assetId: string; byteLength: number }
 const validId = (id: string) => /^[a-f0-9]{64}$/.test(id);
@@ -56,13 +57,15 @@ export class AvatarStore {
     const info = { ...inspectImage(bytes), assetId, byteLength: bytes.byteLength };
     return { info, bytes };
   }
-  async validateDraft(draft: {kind:'gaussian'} & Record<string,unknown>): Promise<GaussianAvatarProfile>;
-  async validateDraft(draft: {kind?:'image'} & Record<string,unknown>): Promise<ImageAvatarProfile>;
-  async validateDraft(draft: unknown): Promise<AvatarProfile>;
-  async validateDraft(draft: unknown): Promise<AvatarProfile> {
+  async validateDraft(draft: {kind:'gaussian'} & Record<string,unknown>, studios?:StudioStore): Promise<GaussianAvatarProfile>;
+  async validateDraft(draft: {kind:'mesh'} & Record<string,unknown>, studios?:StudioStore): Promise<MeshAvatarProfile>;
+  async validateDraft(draft: {kind?:'image'} & Record<string,unknown>, studios?:StudioStore): Promise<ImageAvatarProfile>;
+  async validateDraft(draft: unknown, studios?:StudioStore): Promise<AvatarProfile>;
+  async validateDraft(draft: unknown, studios?:StudioStore): Promise<AvatarProfile> {
     if (!draft || typeof draft !== 'object') throw new Error('INVALID_AVATAR_PROFILE');
     const p = draft as AvatarProfile;
     if (isGaussianProfile(p)) { const clean=validateProfile(p) as GaussianAvatarProfile; await this.gaussian.validateProfileAssets(clean); return clean; }
+    if (isMeshProfile(p)) { const clean=validateProfile(p); await this.validateMeshAssets(clean.assetId,studios); return clean; }
     const { info } = await this.get(p.assetId).catch(()=>{throw new Error('ASSET_NOT_FOUND');});
     let back;
     if(p.back){const b=await this.get(p.back.assetId).catch(()=>{throw new Error('ASSET_NOT_FOUND');});back={...p.back,image:{width:b.info.width,height:b.info.height,mime:b.info.mime}};}
@@ -77,12 +80,17 @@ export class AvatarStore {
       if (splats > GAUSSIAN_LIMITS.activeSplats) throw new Error('GAUSSIAN_ACTIVE_SPLAT_LIMIT');
     }
   }
-  async validateProfiles(profiles: readonly AvatarProfile[]): Promise<AvatarProfile[]> {
+  private async validateMeshAssets(assetId:string,studios?:StudioStore):Promise<void> {
+    if(!studios)throw new Error('MESH_STORE_REQUIRED');
+    for(const file of (await studios.bundle(assetId)).files)await studios.file(assetId,file.path);
+  }
+  async validateProfiles(profiles: readonly AvatarProfile[], studios?:StudioStore): Promise<AvatarProfile[]> {
     if (profiles.length > 256) throw new Error('TOO_MANY_AVATAR_PROFILES');
     const clean = profiles.map(validateProfile);
     if (new Set(clean.map(p => p.userId)).size !== clean.length) throw new Error('INVALID_AVATAR_PROFILE');
     await this.validateGaussianBudget(clean);
     for(const profile of clean)if(isGaussianProfile(profile))await this.gaussian.validateProfileAssets(profile);
+    for(const id of new Set(clean.filter(isMeshProfile).map(profile=>profile.assetId)))await this.validateMeshAssets(id,studios);
     return clean;
   }
 }

@@ -3,8 +3,9 @@ import {loadAvatarImage} from './avatar-image.ts';
 import {syncNumericControls} from './numeric-controls.ts';
 import { loadImagePair } from '../shared/image-pair.ts';
 import {GaussianAvatarEditor,GAUSSIAN_ERROR_MESSAGES} from './gaussian-editor.ts';
+import {MeshAvatarEditor,MESH_ERROR_MESSAGES} from './mesh-editor.ts';
 import {AvatarPreview} from './avatar-preview.ts';
-import { avatarBounds, validateProfile, isGaussianProfile, type ImageAvatarProfile, type FaceRect } from '../../assets/avatar-profile.ts';
+import { avatarBounds, validateProfile, isGaussianProfile, isMeshProfile, isImageProfile, type ImageAvatarProfile, type FaceRect } from '../../assets/avatar-profile.ts';
 import type { StoredImage } from '../../assets/store.ts';
 import { StudioClient } from '../shared/client.ts';
 import {SETTINGS_ERROR_MESSAGES} from './settings-errors.ts';
@@ -29,17 +30,18 @@ export class AvatarEditor {
   private backFit={x:0,y:0,w:1,h:1};
   private preview:AvatarPreview|null=null;
   private gaussian:GaussianAvatarEditor|null=null;
-  private kind:'image'|'gaussian'='image';
-  private get previewPending():boolean{return this.kind==='gaussian'?(this.gaussian?.pending??false):(this.preview?.pending??false);}
+  private mesh:MeshAvatarEditor|null=null;
+  private kind:'image'|'gaussian'|'mesh'='image';
+  private get previewPending():boolean{return this.kind==='gaussian'?(this.gaussian?.pending??false):this.kind==='mesh'?(this.mesh?.pending??false):(this.preview?.pending??false);}
   private image:StoredImage|null=null;
   private userId=''; private revision=0; private generation=0; private busy=false;
   private drag: {x:number;y:number;pointer:number}|null=null;
   private fit={x:0,y:0,w:1,h:1};
   private fields=['face-x','face-y','face-w','face-h','avatar-scale','avatar-offset-x','avatar-offset-y','back-face-x','back-face-y','back-face-w','back-face-h','frame-x','frame-y','frame-w','frame-h','avatar-frame-enable'];
   constructor(private client:StudioClient){
-    this.dialog.addEventListener('close',()=>{this.generation++;this.gaussian?.dispose();this.gaussian=null;this.preview?.dispose();this.preview=null;this.bitmap?.close();this.backBitmap?.close();this.bitmap=this.backBitmap=null;this.image=this.backImage=null;});
+    this.dialog.addEventListener('close',()=>{this.generation++;this.gaussian?.dispose();this.gaussian=null;this.mesh?.dispose();this.mesh=null;this.preview?.dispose();this.preview=null;this.bitmap?.close();this.backBitmap?.close();this.bitmap=this.backBitmap=null;this.image=this.backImage=null;});
     this.dialog.addEventListener('cancel',event=>{if(this.busy)event.preventDefault();});
-    $<HTMLSelectElement>('avatar-kind').onchange=()=>this.setKind($<HTMLSelectElement>('avatar-kind').value==='gaussian'?'gaussian':'image');
+    $<HTMLSelectElement>('avatar-kind').onchange=()=>{const kind=$<HTMLSelectElement>('avatar-kind').value;this.setKind(kind==='gaussian'||kind==='mesh'?kind:'image');};
     $('avatar-cancel').onclick=()=>{if(!this.busy)this.dialog.close();};
     // The form contains hidden inputs for the other display mode. Its
     // novalidate flag leaves validation to the active profile validator here
@@ -73,8 +75,9 @@ export class AvatarEditor {
     this.userId=userId;this.revision=this.client.state.revision;this.image=null;this.bitmap=null;this.backImage=null;this.backBitmap=null;
     $('avatar-person').textContent=name; $<HTMLInputElement>('avatar-file').value='';
     const stored=this.client.state.avatarProfiles.find(p=>p.userId===userId);
-    const profile=stored&&!isGaussianProfile(stored)?stored:undefined;
+    const profile=isImageProfile(stored)?stored:undefined;
     this.gaussian=new GaussianAvatarEditor(this.client,()=>this.draw());
+    this.mesh=new MeshAvatarEditor(this.client,()=>this.draw());
     this.setRect(profile?.faceRect??[.25,.1,.5,.25]);
     $<HTMLInputElement>('avatar-scale').value=String(profile?.scale??1);
     $<HTMLInputElement>('avatar-offset-x').value=String(profile?.offsetX??0);
@@ -84,8 +87,9 @@ export class AvatarEditor {
     $<HTMLInputElement>('avatar-frame-enable').checked=!!profile?.framingRect;
     $<HTMLSelectElement>('avatar-selection-target').value='face';$<HTMLInputElement>('avatar-back-file').value='';
     this.feedback('');this.dialog.showModal();
-    this.setKind(stored&&isGaussianProfile(stored)?'gaussian':'image');
+    this.setKind(isGaussianProfile(stored)?'gaussian':isMeshProfile(stored)?'mesh':'image');
     void this.gaussian.open(userId,stored&&isGaussianProfile(stored)?stored:undefined);
+    void this.mesh.open(userId,isMeshProfile(stored)?stored:undefined);
     if(profile){
       const version=++this.generation;this.setBusy(true);
       try{
@@ -96,15 +100,13 @@ export class AvatarEditor {
       }catch(e){this.report(e);}finally{this.setBusy(false);this.draw();}
     }
   }
-  private setKind(kind:'image'|'gaussian'):void {
+  private setKind(kind:'image'|'gaussian'|'mesh'):void {
     this.kind=kind;$<HTMLSelectElement>('avatar-kind').value=kind;
-    $('avatar-image-fields').hidden=kind!=='image';$('avatar-gaussian-fields').hidden=kind!=='gaussian';
+    $('avatar-image-fields').hidden=kind!=='image';$('avatar-gaussian-fields').hidden=kind!=='gaussian';$('avatar-mesh-fields').hidden=kind!=='mesh';
+    this.feedback('');
     this.gaussian?.setActive(kind==='gaussian');
-    if(kind==='gaussian'){this.preview?.dispose();this.preview=null;}
-    else if(!this.preview)this.preview=new AvatarPreview($<HTMLCanvasElement>('avatar-3d-preview'),error=>{
-      if(error){this.report(error);$<HTMLButtonElement>('avatar-apply').disabled=true;}
-      else $<HTMLButtonElement>('avatar-apply').disabled=this.busy||this.previewPending||!this.validDraft();
-    },()=>this.client.state?.studio.post?.speechGlowScale??4);
+    this.mesh?.setActive(kind==='mesh');
+    if(kind!=='image'){this.preview?.dispose();this.preview=null;}
     this.draw();
   }
   private setBusy(value:boolean):void{
@@ -113,7 +115,7 @@ export class AvatarEditor {
     if(!value)$<HTMLButtonElement>('avatar-apply').disabled=this.previewPending||!this.validDraft();syncNumericControls();
   }
   private feedback(text:string,code=''):void{delete $('avatar-feedback').dataset.validation;$('avatar-feedback').textContent=text;$('avatar-feedback').dataset.errorCode=code;}
-  private report(error:unknown):void{const code=error instanceof Error?error.message:'AVATAR_EDIT_FAILED';this.feedback((this.kind==='gaussian'?GAUSSIAN_ERROR_MESSAGES[code]:undefined)??messages[code]??(this.kind==='gaussian'?'3DGSの設定を保存できませんでした。素材と設定を確認してください。':'画像を読み込み・保存できませんでした。'),code);}
+  private report(error:unknown):void{const code=error instanceof Error?error.message:'AVATAR_EDIT_FAILED';this.feedback((this.kind==='gaussian'?GAUSSIAN_ERROR_MESSAGES[code]:this.kind==='mesh'?MESH_ERROR_MESSAGES[code]:undefined)??messages[code]??(this.kind==='gaussian'?'3DGSの設定を保存できませんでした。素材と設定を確認してください。':this.kind==='mesh'?'3D Meshの設定を保存できませんでした。素材と設定を確認してください。':'画像を読み込み・保存できませんでした。'),code);}
   private setNamedRect(prefix:string,rect:FaceRect):void{['x','y','w','h'].forEach((name,i)=>{$<HTMLInputElement>(prefix+'-'+name).value=(rect[i]!*100).toFixed(3);});}
   private setRect(rect:FaceRect):void{this.setNamedRect('face',rect);}
   private getRect(prefix:string):FaceRect{return ['x','y','w','h'].map(name=>Number($<HTMLInputElement>(prefix+'-'+name).value)/100) as unknown as FaceRect;}
@@ -125,7 +127,7 @@ export class AvatarEditor {
       ...(this.backImage?{back:{assetId:this.backImage.assetId,image:{width:this.backImage.width,height:this.backImage.height,mime:this.backImage.mime},faceRect:this.getRect('back-face')}}:{}),
       ...($<HTMLInputElement>('avatar-frame-enable').checked?{framingRect:this.getRect('frame')}:{})};
   }
-  private validDraft():boolean{if(this.kind==='gaussian')return this.gaussian?.valid??false;try{validateProfile(this.draft());return true;}catch{return false;}}
+  private validDraft():boolean{if(this.kind==='gaussian')return this.gaussian?.valid??false;if(this.kind==='mesh')return this.mesh?.valid??false;try{validateProfile(this.draft());return true;}catch{return false;}}
   private point(event:PointerEvent):{x:number;y:number}{
     return imagePoint(event.clientX,event.clientY,this.canvas.getBoundingClientRect(),this.canvas.width,this.canvas.height,this.fit);
   }
@@ -147,8 +149,14 @@ export class AvatarEditor {
     }catch(e){this.report(e);}finally{this.setBusy(false);this.draw();}
   }
   private updatePreview():void{
-    if(!this.bitmap||!this.preview||!this.validDraft()){this.preview?.cancel();return;}
-    const clean=validateProfile(this.draft());if(isGaussianProfile(clean))return;
+    if(!this.bitmap||!this.validDraft()){this.preview?.cancel();return;}
+    // Load the saved image before starting WebGL. A cold preview's synchronous
+    // shader compile/readback can otherwise consume the image request deadline.
+    if(!this.preview)this.preview=new AvatarPreview($<HTMLCanvasElement>('avatar-3d-preview'),error=>{
+      if(error){this.report(error);$<HTMLButtonElement>('avatar-apply').disabled=true;}
+      else $<HTMLButtonElement>('avatar-apply').disabled=this.busy||this.previewPending||!this.validDraft();
+    },()=>this.client.state?.studio.post?.speechGlowScale??4);
+    const clean=validateProfile(this.draft());
     this.preview.update(this.bitmap,clean,this.backBitmap??undefined);
     $<HTMLButtonElement>('avatar-apply').disabled=this.busy||this.previewPending;
   }
@@ -160,7 +168,7 @@ export class AvatarEditor {
     const f=this.backFit,r=this.getRect('back-face');c.drawImage(this.backBitmap,f.x,f.y,f.w,f.h);c.strokeStyle='#70f1ad';c.lineWidth=2;c.strokeRect(f.x+r[0]*f.w,f.y+r[1]*f.h,r[2]*f.w,r[3]*f.h);
   }
   private draw():void{
-    if(this.kind==='gaussian'){$<HTMLButtonElement>('avatar-apply').disabled=this.busy||this.previewPending||!this.validDraft();syncNumericControls();return;}
+    if(this.kind!=='image'){$<HTMLButtonElement>('avatar-apply').disabled=this.busy||this.previewPending||!this.validDraft();syncNumericControls();return;}
     syncNumericControls();
     this.drawBack();
     const context=this.canvas.getContext('2d')!,w=this.canvas.width,h=this.canvas.height;
@@ -178,8 +186,8 @@ export class AvatarEditor {
     $<HTMLButtonElement>('avatar-apply').disabled=this.busy||!this.validDraft();this.updatePreview();
   }
   private async apply():Promise<void>{
-    if(this.busy||this.previewPending)return;this.setBusy(true);
-    try{const profile=this.kind==='gaussian'?this.gaussian!.draft():validateProfile(this.draft());await this.client.command({type:'avatar-set',profile},this.revision);this.dialog.close();}
+    if(this.busy||this.previewPending||!this.validDraft())return;this.setBusy(true);
+    try{const profile=this.kind==='gaussian'?this.gaussian!.draft():this.kind==='mesh'?this.mesh!.draft():validateProfile(this.draft());await this.client.command({type:'avatar-set',profile},this.revision);this.dialog.close();}
     catch(e){this.report(e);}finally{this.setBusy(false);}
   }
   private async reset():Promise<void>{

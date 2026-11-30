@@ -67,21 +67,21 @@ export class SettingsService {
     this.engine.setStudioScene(clean,revision,this.now(),()=>this.commit({...before,studio:clean}));
   }
   async avatar(input:unknown,revision:number):Promise<void>{
-    const check=this.guard(revision),profile=await this.avatars.validateDraft(input);
+    const check=this.guard(revision),profile=await this.avatars.validateDraft(input,this.studios);
     await this.profiles([...this.engine.avatarProfiles().filter(p=>p.userId!==profile.userId),profile],revision,check);
   }
   async resetAvatar(userId:string,revision:number):Promise<void>{
     await this.profiles(this.engine.avatarProfiles().filter(p=>p.userId!==userId),revision,this.guard(revision));
   }
   private async profiles(profiles:AvatarProfile[],revision:number,check:()=>void):Promise<void>{
-    const clean=await this.avatars.validateProfiles(profiles);check();
+    const clean=await this.avatars.validateProfiles(profiles,this.studios);check();
     const before=this.settings.snapshot();
     this.engine.setAvatarProfiles(clean,revision,this.now(),()=>this.commit({...before,avatarProfiles:clean}));
   }
   async preset(name:string,revision:number):Promise<Record<string,unknown>>{
     const check=this.guard(revision,true),p=await this.presets.read(name);
     const scene=await this.studios.validateDraft(p.studio);
-    const profiles=await this.avatars.validateProfiles(await Promise.all(p.avatarProfiles.map(a=>this.avatars.validateDraft(a))));
+    const profiles=await this.avatars.validateProfiles(await Promise.all(p.avatarProfiles.map(a=>this.avatars.validateDraft(a,this.studios))),this.studios);
     const clean=validatePreset({...p,studio:scene,avatarProfiles:profiles});check();
     clean.studio.revision=this.settings.snapshot().studio.revision+1;
     let signature='';

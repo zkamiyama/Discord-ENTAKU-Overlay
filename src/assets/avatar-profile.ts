@@ -1,6 +1,8 @@
 import type { ImageInfo } from './image.ts';
 import {validateGaussianProfile,gaussianBounds,type GaussianAvatarProfile} from './gaussian-profile.ts';
+import {validateMeshProfile,meshBounds,type MeshAvatarProfile} from './mesh-profile.ts';
 export type {GaussianAvatarProfile,GaussianAvatarManifest} from './gaussian-profile.ts';
+export type {MeshAvatarProfile,MeshBounds,MeshVec3} from './mesh-profile.ts';
 export type FaceRect = readonly [number, number, number, number];
 export interface ImageAvatarProfile {
   kind?: 'image';
@@ -9,16 +11,20 @@ export interface ImageAvatarProfile {
   back?: {assetId:string;image:ImageInfo;faceRect:FaceRect};
   framingRect?: FaceRect;
 }
-export type AvatarProfile = ImageAvatarProfile | GaussianAvatarProfile;
+export type AvatarProfile = ImageAvatarProfile | GaussianAvatarProfile | MeshAvatarProfile;
 export function isGaussianProfile(profile: AvatarProfile | undefined | null): profile is GaussianAvatarProfile { return profile?.kind === 'gaussian'; }
+export function isMeshProfile(profile: AvatarProfile | undefined | null): profile is MeshAvatarProfile { return profile?.kind === 'mesh'; }
+export function isImageProfile(profile: AvatarProfile | undefined | null): profile is ImageAvatarProfile { return !!profile && (profile.kind === undefined || profile.kind === 'image'); }
 export const FACE_HEIGHT = 0.28;
 export const MAX_AVATAR_WIDTH = 2.8; // Session rail pitch grows to fit the widest reserved image.
 export function validateProfile(input: ImageAvatarProfile): ImageAvatarProfile;
 export function validateProfile(input: GaussianAvatarProfile): GaussianAvatarProfile;
+export function validateProfile(input: MeshAvatarProfile): MeshAvatarProfile;
 export function validateProfile(input: unknown): AvatarProfile;
 export function validateProfile(input: unknown): AvatarProfile {
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('INVALID_AVATAR_PROFILE');
   if ((input as {kind?:unknown}).kind === 'gaussian') return validateGaussianProfile(input);
+  if ((input as {kind?:unknown}).kind === 'mesh') return validateMeshProfile(input);
   const p = input as ImageAvatarProfile;
   if (p.kind !== undefined && p.kind !== 'image') throw new Error('INVALID_AVATAR_PROFILE');
   if (typeof p.userId !== 'string' || !/^\d{1,20}$/.test(p.userId) || typeof p.assetId !== 'string' || !/^[a-f0-9]{64}$/.test(p.assetId)) throw new Error('INVALID_AVATAR_PROFILE');
@@ -62,11 +68,12 @@ export function imagePointToLocal(profile: ImageAvatarProfile, u: number, v: num
 }
 
 export function backProfile(profile:AvatarProfile):ImageAvatarProfile|null{
-  if(isGaussianProfile(profile))return null;
+  if(!isImageProfile(profile))return null;
   return profile.back?{userId:profile.userId,...profile.back,scale:profile.scale,offsetX:profile.offsetX,offsetY:profile.offsetY}:null;
 }
 export function avatarEnvelopeBounds(profile:AvatarProfile){
   if(isGaussianProfile(profile))return gaussianBounds(profile);
+  if(isMeshProfile(profile))return meshBounds(profile);
   const front=avatarBounds(profile),back=backProfile(profile);
   if(!back)return front;
   const b=avatarBounds(back);
@@ -74,13 +81,14 @@ export function avatarEnvelopeBounds(profile:AvatarProfile){
 }
 export function avatarFramingBounds(profile:AvatarProfile){
   if(isGaussianProfile(profile))return gaussianBounds(profile,profile.manifest.framingBounds);
+  if(isMeshProfile(profile))return meshBounds(profile);
   if(!profile.framingRect)return avatarEnvelopeBounds(profile);
   const [x,y,w,h]=profile.framingRect,a=imagePointToLocal(profile,x,y),b=imagePointToLocal(profile,x+w,y+h);
   return {left:a[0],right:b[0],top:a[1],bottom:b[1]};
 }
 export function requiredAvatarPitch(profile:AvatarProfile):number{
   const b=avatarEnvelopeBounds(profile),width=2*(Math.max(-b.left,b.right)+Math.abs(profile.offsetX));
-  // The desk retains its former maximum automatic growth. Manual GS offsets
+  // The desk retains its former maximum automatic growth. Manual 3D offsets
   // can go outside that envelope without rejecting or clamping the avatar.
-  return (isGaussianProfile(profile)?Math.min(MAX_AVATAR_WIDTH,width):width)+.12;
+  return (!isImageProfile(profile)?Math.min(MAX_AVATAR_WIDTH,width):width)+.12;
 }

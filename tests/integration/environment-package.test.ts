@@ -4,6 +4,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {zipSync} from 'fflate';
 import {AvatarStore} from '../../src/assets/store.ts';
+import {isImageProfile} from '../../src/assets/avatar-profile.ts';
 import {StudioStore} from '../../src/studio/store.ts';
 import {AppEngine} from '../../src/domain/engine.ts';
 import {demoEvents} from '../../src/replay/demo.ts';
@@ -95,7 +96,7 @@ test('inspection rejects missing/extra references, corrupt hashes, forged bundle
 test('materialized IDs and image dimensions are verified before publishing any live assets',async()=>{
   const f=await fixture(),content=await collectEnvironmentPackage(f.config,f.stores,f.extra),target:EnvironmentStores={avatars:new AvatarStore(),studios:new StudioStore()};
   const badDimensions=structuredClone(content),profile=badDimensions.manifest.preset.avatarProfiles[0]!;
-  if(profile.kind!=='gaussian')profile.image.width+=1;
+  if(isImageProfile(profile))profile.image.width+=1;
   await expect(publishEnvironmentPackage(badDimensions,target)).rejects.toThrow('ENVIRONMENT_PROFILE_ASSET_MISMATCH');
   expect(await target.studios.list()).toEqual([]);await expect(target.avatars.get(f.image.assetId)).rejects.toThrow('ASSET_NOT_FOUND');
   const forged=structuredClone(content),gaussian=forged.manifest.gaussians[0]!,originalId=gaussian.assetId;gaussian.assetId='e'.repeat(64);

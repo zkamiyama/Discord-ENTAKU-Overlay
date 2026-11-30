@@ -1,5 +1,5 @@
 import type {SeatTransform,Vec3} from '../../contracts/domain.ts';
-import type {AvatarProfile} from '../../assets/avatar-profile.ts';
+import {isMeshProfile,type AvatarProfile} from '../../assets/avatar-profile.ts';
 import {resolveAvatarAnchor,studioAvatarColliders} from '../../studio/avatar-collision.ts';
 import type {StudioScene} from '../../studio/manifest.ts';
 import * as THREE from 'three';
@@ -17,6 +17,9 @@ import {AvatarRoster} from './roster.ts';
 import {ScenePresentation} from './scene-presentation.ts';
 import {cameraPose,sampleSeat,sampleStage,setLocalCamera} from './stage-frame.ts';
 import {MisskeyCards} from './misskey-cards.ts';
+import {StudioModelRegistry} from '../studio/model-registry.ts';
+import {loadStudioBundle} from '../studio/loader.ts';
+import {MeshAvatarEnvironment} from '../mesh/environment.ts';
 
 export interface PreparedFrame {
  state:AppSnapshot|null;pose:CameraPose;length:number;offsetZ:number;near:number;studioStatus:RenderStatus;
@@ -34,6 +37,8 @@ export class OverlayScene {
  readonly failures=new Set<string>();
  readonly table=new BroadcastDesk(0);
  readonly misskey=new MisskeyCards();
+ readonly meshModels:StudioModelRegistry;
+ private meshEnvironment?:MeshAvatarEnvironment;
  state:AppSnapshot|null=null;
  private readonly presentation=new ScenePresentation();
  get presentedState():AppSnapshot|null{return this.presentation.resolve(this.state,this.studio.definition);}
@@ -50,8 +55,10 @@ export class OverlayScene {
   this.scene.add(this.stage);this.stage.add(this.table,this.misskey.root);
   this.gaussian=new GaussianRuntime(renderer,this.scene);
   this.studio=new StudioVisual(client,renderer);this.scene.add(this.studio.root);
+  this.meshModels=new StudioModelRegistry((id,signal)=>loadStudioBundle(client,renderer,id,signal));
   this.roster=new AvatarRoster((person,profile)=>new Avatar({
    client,stage:this.stage,camera:this.camera,gaussian:this.gaussian,failures:this.failures,state:()=>this.presentedState,
+   models:this.meshModels,meshEnvironment:()=>{this.meshEnvironment??=new MeshAvatarEnvironment(renderer);return this.meshEnvironment.texture;},
   },person,profile));
  }
  private resolveAnchor(avatar:Avatar,seat:SeatTransform):Vec3{
@@ -66,6 +73,11 @@ export class OverlayScene {
   const previous=this.state;this.state=next;
   if(!previous||previous.studio!==next.studio)void this.studio.update(next.studio);
   if(!previous||previous.serverEpoch!==next.serverEpoch||previous.participants!==next.participants||previous.session!==next.session||previous.avatarProfiles!==next.avatarProfiles||previous.studio.quality?.nameplates!==next.studio.quality?.nameplates)this.roster.sync(next);
+  // Operator revisions include re-saving an identical profile after repairing
+  // immutable asset files. Speech updates change seq, never this revision.
+  if(previous&&previous.serverEpoch===next.serverEpoch&&previous.revision!==next.revision){
+   for(const avatar of this.roster.avatars.values())avatar.mesh?.resetRetryBudget();
+  }
  }
  prepare(now:number,time:number,dt:number,connected:boolean):PreparedFrame{
   if(connected)this.studio.retry();
@@ -99,7 +111,7 @@ export class OverlayScene {
    this.meshVoices.clear();
    for(const [id,avatar] of this.roster.avatars){
     const eligible=avatar.user.presence!=='absent'&&avatar.opacity>.005;
-    const hasMesh=eligible&&this.studio.hasMeshSpeaker(id);
+    const hasMesh=eligible&&!isMeshProfile(avatar.profile)&&this.studio.hasMeshSpeaker(id);
     avatar.setMeshBodyActive(hasMesh);
     if(hasMesh)this.meshVoices.set(id,{visible:true,opacity:avatar.opacity,intensity:avatar.speechIntensity});
    }
@@ -109,7 +121,7 @@ export class OverlayScene {
  }
  dispose():void{
   if(this.stopped)return;
-  this.stopped=true;this.roster.dispose();this.misskey.dispose();this.gaussian.dispose();this.studio.dispose();disposeObject(this.table);this.scene.clear();
+  this.stopped=true;this.roster.dispose();this.meshModels.dispose();this.meshEnvironment?.dispose();this.meshEnvironment=undefined;this.misskey.dispose();this.gaussian.dispose();this.studio.dispose();disposeObject(this.table);this.scene.clear();
   this.state=null;this.colliders=[];this.colliderScene=undefined;this.presentation.clear();this.meshVoices.clear();this.failures.clear();
  }
 }

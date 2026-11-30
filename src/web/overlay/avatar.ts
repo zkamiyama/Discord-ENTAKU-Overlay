@@ -2,7 +2,7 @@ import {desiredAvatarAnchor} from '../../studio/avatar-collision.ts';
 import * as THREE from 'three';
 import type {Participant,SeatTransform,AppSnapshot} from '../../contracts/domain.ts';
 import type {AvatarProfile} from '../../assets/avatar-profile.ts';
-import {isGaussianProfile} from '../../assets/avatar-profile.ts';
+import {isGaussianProfile,isMeshProfile} from '../../assets/avatar-profile.ts';
 import type {StudioClient} from '../shared/client.ts';
 import {CustomAvatarVisual} from './custom-avatar.ts';
 import {loadImagePair} from '../shared/image-pair.ts';
@@ -16,7 +16,9 @@ import {disposeObject} from '../studio/dispose.ts';
 import {GaussianRuntime} from '../gaussian/runtime.ts';
 import {GaussianAvatarVisual} from '../gaussian/avatar-visual.ts';
 import {AvatarEnvelope} from './avatar-envelope.ts';
-export interface AvatarContext {client:StudioClient;stage:THREE.Group;camera:THREE.Camera;failures:Set<string>;state:()=>AppSnapshot|null;gaussian:GaussianRuntime}
+import {MeshAvatarVisual} from '../mesh/avatar-visual.ts';
+import type {StudioModelRegistry} from '../studio/model-registry.ts';
+export interface AvatarContext {client:StudioClient;stage:THREE.Group;camera:THREE.Camera;failures:Set<string>;state:()=>AppSnapshot|null;gaussian:GaussianRuntime;models:StudioModelRegistry;meshEnvironment:()=>THREE.Texture}
 const vertexShader = `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`;
 function imageMaterial(texture:THREE.Texture):THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({uniforms:{map:{value:texture},opacity:{value:1}},vertexShader,fragmentShader:`
@@ -46,7 +48,7 @@ export class Avatar {
   get glow():number{return this.envelope.glow;}
   get speechIntensity():number{return this.envelope.intensity;}
   user:Participant; disposed=false; textureVersion=0; avatarUrl?:string; iconAssetId?:string;
-  custom:CustomAvatarVisual|null=null; gaussian:GaussianAvatarVisual|null=null; profile?:AvatarProfile; customVersion=0;
+  custom:CustomAvatarVisual|null=null; gaussian:GaussianAvatarVisual|null=null; mesh:MeshAvatarVisual|null=null; profile?:AvatarProfile; customVersion=0;
   constructor(private context:AvatarContext,user:Participant,profile?:AvatarProfile){
     this.user=user; this.root.visible=this.plate.visible=false;
     this.body=new THREE.Mesh(new THREE.CircleGeometry(.28,64),imageMaterial(placeholder(user)));this.root.add(this.body);
@@ -61,9 +63,9 @@ export class Avatar {
     if(profile!==this.profile){
       this.customLoad?.abort();this.customLoad=undefined;
       const generation=++this.customVersion;this.profile=profile;
-      if(!profile){this.context.failures.delete(this.user.userId);this.custom?.dispose();this.custom=null;this.gaussian?.dispose();this.gaussian=null;}
+      if(!profile){this.context.failures.delete(this.user.userId);this.custom?.dispose();this.custom=null;this.gaussian?.dispose();this.gaussian=null;this.mesh?.dispose();this.mesh=null;}
       else if(isGaussianProfile(profile)){
-        this.custom?.dispose();this.custom=null;
+        this.custom?.dispose();this.custom=null;this.mesh?.dispose();this.mesh=null;
         if(!this.gaussian){
           const visual=new GaussianAvatarVisual(this.context.gaussian,status=>{
             if(this.disposed||this.gaussian!==visual)return;
@@ -75,8 +77,25 @@ export class Avatar {
         }
         void this.gaussian.setProfile(profile).catch(()=>{});
       }
+      else if(isMeshProfile(profile)){
+        this.custom?.dispose();this.custom=null;this.gaussian?.dispose();this.gaussian=null;
+        try{
+          if(!this.mesh){
+            const visual=new MeshAvatarVisual(this.context.models,status=>{
+              if(this.disposed||this.mesh!==visual)return;
+              this.refreshBodyVisibility();
+              if(status.phase==='error')this.context.failures.add(this.user.userId);
+              else this.context.failures.delete(this.user.userId);
+            },this.context.meshEnvironment());
+            this.mesh=visual;this.root.add(visual.root);
+          }
+          void this.mesh.setProfile(profile).catch(()=>{});
+        }catch{
+          this.mesh?.dispose();this.mesh=null;this.context.failures.add(this.user.userId);
+        }
+      }
       else {
-        this.gaussian?.dispose();this.gaussian=null;
+        this.gaussian?.dispose();this.gaussian=null;this.mesh?.dispose();this.mesh=null;
         const controller=new AbortController();this.customLoad=controller;
         void loadImagePair(this.context.client.customImage(profile.assetId,controller.signal),profile.back?this.context.client.customImage(profile.back.assetId,controller.signal):undefined).then(async([bitmap,back])=>{
         try{
@@ -96,7 +115,7 @@ export class Avatar {
     }
     this.nameplate.setName(user.displayName,this.context.state()?.studio.quality?.nameplates??DEFAULT_QUALITY.nameplates);
     const oldName=this.user.displayName;this.user=user;
-    // Keep the Discord icon ready as an isolated fallback for either asset type.
+    // Keep the Discord icon ready while a custom body loads or is unavailable.
     if(user.avatarUrl!==this.avatarUrl||user.iconAssetId!==this.iconAssetId){this.avatarUrl=user.avatarUrl;this.iconAssetId=user.iconAssetId;const version=++this.textureVersion;
       this.iconLoad?.abort();this.iconLoad=undefined;
       if(user.avatarUrl||user.iconAssetId){const controller=new AbortController();this.iconLoad=controller;void this.context.client.avatar(user.userId,controller.signal,user.iconAssetId).then(bitmap=>{
@@ -113,6 +132,7 @@ export class Avatar {
     if(typeof ImageBitmap!=='undefined'&&previous.image instanceof ImageBitmap)previous.image.close();
   }
   render(seat:SeatTransform,dt:number,time:number,connected:boolean,anchor?:SeatTransform['faceAnchor']):void {
+    if(connected&&this.user.presence!=='absent')this.mesh?.retry();
     const fallback=!!this.gaussian&&this.context.gaussian.renderFailed;
     if(fallback!==this.gaussianFallback){this.gaussianFallback=fallback;this.refreshBodyVisibility();}
     this.envelope.update(this.user,dt,time,connected);
@@ -126,6 +146,7 @@ export class Avatar {
     this.outline.visible=this.body.visible&&intensity>.001;
     this.outline.material.uniforms.strength!.value=intensity;const glowScale=this.context.state()?.studio.post?.speechGlowScale??4;this.outline.material.uniforms.glowScale!.value=glowScale;this.custom?.update(this.opacity,intensity,this.context.state()?.studio.tableAnchor.position[1]??0,glowScale);
     this.gaussian?.update(this.opacity,intensity,glowScale);
+    this.mesh?.update(this.opacity,intensity,glowScale);
     this.plate.position.fromArray(platePosition(seat));this.plate.rotation.y=seat.baseYawRad;
   }
   /** A linked GLB studio model takes over this participant's visible body.
@@ -136,17 +157,21 @@ export class Avatar {
   }
   private refreshBodyVisibility():void{
     const show=!this.externalMeshActive;
-    this.body.visible=show&&!this.custom&&(this.gaussian?.status.phase!=='ready'||this.gaussianFallback);
+    this.body.visible=show&&!this.custom&&(this.gaussian?.status.phase!=='ready'||this.gaussianFallback)&&this.mesh?.status.phase!=='ready';
     this.outline.visible=this.body.visible&&this.glow>.001;
     if(this.custom)this.custom.root.visible=show;
     if(this.gaussian)this.gaussian.root.visible=show;
+    if(this.mesh)this.mesh.root.visible=show;
   }
-  faceCamera(position:THREE.Vector3):void{this.root.rotation.y=this.profile&&isGaussianProfile(this.profile)?this.baseYaw:avatarFacingYaw(this.baseYaw,position.x-this.root.position.x,position.z-this.root.position.z);}
+  faceCamera(position:THREE.Vector3):void{
+    const fixed=this.profile&&(isGaussianProfile(this.profile)||isMeshProfile(this.profile)&&this.mesh?.status.phase==='ready');
+    this.root.rotation.y=fixed?this.baseYaw:avatarFacingYaw(this.baseYaw,position.x-this.root.position.x,position.z-this.root.position.z);
+  }
   dispose():void {
     if(this.disposed)return;
     this.disposed=true;this.customVersion++;this.textureVersion++;this.context.failures.delete(this.user.userId);
     this.customLoad?.abort();this.customLoad=undefined;this.iconLoad?.abort();this.iconLoad=undefined;
-    this.custom?.dispose();this.custom=null;this.gaussian?.dispose();this.gaussian=null;
+    this.custom?.dispose();this.custom=null;this.gaussian?.dispose();this.gaussian=null;this.mesh?.dispose();this.mesh=null;
     disposeObject(this.root);disposeObject(this.plate);
   }
 }
