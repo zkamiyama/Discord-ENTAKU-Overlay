@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import {selectStudioEntry} from './archive.ts';
 export {unpackStudioZip,selectStudioEntry} from './archive.ts';
 import { inspectGltfEntry } from './gltf.ts';
-import { MAX_GLB_BYTES, MAX_STUDIO_UNPACKED_BYTES, safeStudioPath, validateStudioScene, type StudioScene } from './manifest.ts';
+import { MAX_GLB_BYTES, MAX_STUDIO_UNPACKED_BYTES, MAX_STUDIO_STORE_BYTES, safeStudioPath, validateStudioScene, type StudioScene } from './manifest.ts';
 import {repairContentDirectory} from '../assets/content-files.ts';
 export interface StudioFile { path: string; bytes: Uint8Array }
 export interface BundleFile { path: string; hash: string; byteLength: number; mime: string }
@@ -40,7 +40,7 @@ export class StudioStore {
     const prepared=input.map(item=>this.prepareFiles(item.files,item.entry));
     const unique=new Map(prepared.map(item=>[item.bundle.bundleId,item]));
     const existing=await this.stored(new Set(unique.keys()));
-    if(existing.length+unique.size>32||existing.reduce((sum,bundle)=>sum+bundle.byteLength,0)+[...unique.values()].reduce((sum,item)=>sum+item.bundle.byteLength,0)>512*1024*1024)throw new Error('STUDIO_STORE_FULL');
+    if(existing.length+unique.size>32||existing.reduce((sum,bundle)=>sum+bundle.byteLength,0)+[...unique.values()].reduce((sum,item)=>sum+item.bundle.byteLength,0)>MAX_STUDIO_STORE_BYTES)throw new Error('STUDIO_STORE_FULL');
     for(const item of unique.values())await this.publish(item);
     return prepared.map(item=>structuredClone(item.bundle));
   }

@@ -48,9 +48,10 @@ export const DEFAULT_STUDIO_SCENE: StudioScene = {
   broadcast:{enabled:true,title:'円卓討論',subtitle:'ENTAKU STUDIO'},
 };
 export const MAX_STUDIO_OBJECTS = 64;
-export const MAX_GLB_BYTES = 32 * 1024 * 1024;
-export const MAX_STUDIO_ARCHIVE_BYTES = 64 * 1024 * 1024;
-export const MAX_STUDIO_UNPACKED_BYTES = 128 * 1024 * 1024;
+export const MAX_GLB_BYTES = 512 * 1024 * 1024;
+export const MAX_STUDIO_ARCHIVE_BYTES = 641 * 1024 * 1024;
+export const MAX_STUDIO_UNPACKED_BYTES = 640 * 1024 * 1024;
+export const MAX_STUDIO_STORE_BYTES = 1024 * 1024 * 1024;
 
 const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
 function object(v: unknown, allowed: readonly string[]): Record<string, unknown> {
