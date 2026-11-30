@@ -1,8 +1,8 @@
 import {expect,test} from 'bun:test';
 import * as THREE from 'three';
 import {emptyMisskeyState,type MisskeyCard,type MisskeyState} from '../../src/contracts/misskey.ts';
-import {MISSKEY_CARD_WIDTH,MISSKEY_CARD_HEIGHT,misskeyCardPosition} from '../../src/geometry/misskey-card-layout.ts';
-import {MisskeyCards,MISSKEY_TEXTURE_BYTES,misskeyCardLines} from '../../src/web/overlay/misskey-cards.ts';
+import {MISSKEY_CARD_WIDTH,misskeyCardPosition} from '../../src/geometry/misskey-card-layout.ts';
+import {MisskeyCards,MISSKEY_CARD_MAX_LINES,MISSKEY_TEXTURE_WIDTH,MISSKEY_TEXTURE_MIN_HEIGHT,MISSKEY_TEXTURE_MAX_HEIGHT,MISSKEY_TEXTURE_MAX_BYTES,misskeyCardLines} from '../../src/web/overlay/misskey-cards.ts';
 
 const measure=(text:string)=>[...new Intl.Segmenter('ja',{granularity:'grapheme'}).segment(text)].length*20;
 type CardMesh=THREE.Mesh<THREE.PlaneGeometry,THREE.MeshBasicMaterial>;
@@ -47,10 +47,10 @@ test('line wrapping preserves Japanese combining characters and emoji sequences 
   expect(misskeyCardLines('あい（う',measure,60,3)).toEqual({lines:['あい','（う'],truncated:false});
 });
 
-test('animation and counter-only updates never redraw text; changed content reuses its fixed texture',()=>{
-  const view=new MisskeyCards(canvasFactory),initial=state([card()]);view.setState(initial);view.prepare(6,0,true,2000);
+test('animation and counter-only updates never redraw text; equal-height content reuses its texture',()=>{
+  const view=new MisskeyCards(canvasFactory),initial=state([{...card(),text:'短いメッセージ'}]);view.setState(initial);view.prepare(6,0,true,2000);
   const mesh=view.root.children[0] as CardMesh,texture=mesh.material.map!;
-  expect(view.stats).toEqual({visible:1,allocated:1,textures:1,textureBytes:MISSKEY_TEXTURE_BYTES,textureUpdates:1});
+  expect(view.stats).toEqual({visible:1,allocated:1,textures:1,textureBytes:512*148*4,textureUpdates:1});
   for(let frame=0;frame<200;frame++)view.prepare(6,0,true,2000+frame*16);
   view.setState({...initial,received:99});view.prepare(6,0,true,6000);
   expect(view.stats.textureUpdates).toBe(1);
@@ -64,13 +64,72 @@ test('animation and counter-only updates never redraw text; changed content reus
   view.dispose();
 });
 
+test('short, medium, and long bodies determine card height while text and header pixel scale stay constant',()=>{
+  const painted:Array<Array<{text:string;y:number;font:string}>>=[];
+  const factory=()=>{
+    const draws:Array<{text:string;y:number;font:string}>=[];painted.push(draws);
+    const source={font:'',measureText:(value:string)=>({width:measure(value)}),fillText(text:string,_x:number,y:number){draws.push({text,y,font:this.font});}};
+    const context=new Proxy(source,{get:(target,key)=>Reflect.get(target,key)??(()=>{})});
+    return {width:0,height:0,getContext:()=>context} as unknown as HTMLCanvasElement;
+  };
+  const view=new MisskeyCards(factory),lineCounts=[1,5,20],heights=[148,256,661];
+  view.setState(state(lineCounts.map((count,slot)=>({...card(slot),text:Array.from({length:count},()=> '文字の行').join('\n')}))));
+  view.prepare(6,0,true,2000);
+  for(const [index,child] of view.root.children.entries()){
+    const mesh=child as CardMesh,canvas=mesh.material.map!.image as HTMLCanvasElement;
+    expect(canvas.width).toBe(512);expect(canvas.height).toBe(heights[index]!);
+    expect(mesh.scale.x).toBe(MISSKEY_CARD_WIDTH);
+    expect(mesh.scale.x/canvas.width).toBeCloseTo(mesh.scale.y/canvas.height,12);
+    const body=painted[index]!.filter(draw=>draw.text==='文字の行');
+    expect(body).toHaveLength(lineCounts[index]!);expect(body.every(draw=>draw.font.startsWith('700 22px'))).toBe(true);
+    const footer=painted[index]!.find(draw=>draw.text==='MISSKEY')!;
+    expect(footer.y-body.at(-1)!.y).toBe(39);expect(footer.y).toBeLessThan(canvas.height);
+  }
+  expect(view.stats.textureBytes).toBe(512*(148+256+661)*4);
+  expect(view.stats.textureBytes).toBeLessThan(3*MISSKEY_TEXTURE_MAX_BYTES);
+  expect(view.stats.textures).toBe(3);expect(view.stats.textureUpdates).toBe(3);view.dispose();
+});
+
+test('twenty wrapped lines remain readable and further content ends with a single complete ellipsis',()=>{
+  const twenty=Array.from({length:MISSKEY_CARD_MAX_LINES},()=> '長い本文');
+  expect(misskeyCardLines(twenty.join('\n'),measure,472)).toEqual({lines:twenty,truncated:false});
+  const result=misskeyCardLines([...twenty,'続きの本文'].join('\n'),measure,472);
+  expect(result.lines).toHaveLength(20);expect(result.truncated).toBe(true);expect(result.lines.at(-1)).toBe('長い本文…');
+  const wrapped=misskeyCardLines('あ'.repeat(400),measure,472);
+  expect(wrapped.lines.length).toBeGreaterThan(5);expect(wrapped.lines.length).toBeLessThanOrEqual(20);
+  expect(wrapped.lines.join('')).toBe('あ'.repeat(400));expect(wrapped.truncated).toBe(false);
+  for(const limit of [0,21,Infinity,NaN])expect(()=>misskeyCardLines('本文',measure,472,limit)).toThrow('MISSKEY_TEXT_LAYOUT_INVALID');
+});
+
+test('growing and shrinking replace and dispose only the differently sized texture, retaining bounded slot resources',()=>{
+  const view=new MisskeyCards(canvasFactory),short={...card(),text:'短文'};
+  view.setState(state([short]));view.prepare(6,0,true,2000);
+  const mesh=view.root.children[0] as CardMesh,material=mesh.material,geometry=mesh.geometry;
+  const shortTexture=mesh.material.map!,canvas=shortTexture.image as HTMLCanvasElement;
+  let shortDisposed=0,longDisposed=0,materialDisposed=0;
+  shortTexture.addEventListener('dispose',()=>shortDisposed++);material.addEventListener('dispose',()=>materialDisposed++);
+  expect(canvas.height).toBe(MISSKEY_TEXTURE_MIN_HEIGHT);
+  view.setState(state([{...short,text:'長い本文\n'.repeat(100)}]));view.prepare(6,0,true,2100);
+  const longTexture=mesh.material.map!;longTexture.addEventListener('dispose',()=>longDisposed++);
+  expect(shortDisposed).toBe(1);expect(longTexture).not.toBe(shortTexture);expect(longTexture.image).toBe(canvas);
+  expect(canvas.height).toBe(MISSKEY_TEXTURE_MAX_HEIGHT);expect(view.stats.textureBytes).toBe(MISSKEY_TEXTURE_MAX_BYTES);
+  view.setState(state([{...short,text:'別の短文'}]));view.prepare(6,0,true,2200);
+  expect(longDisposed).toBe(1);expect(mesh.material.map).not.toBe(longTexture);expect(mesh.material.map!.image).toBe(canvas);
+  expect(mesh.material).toBe(material);expect(mesh.geometry).toBe(geometry);expect(materialDisposed).toBe(0);
+  expect(canvas.height).toBe(MISSKEY_TEXTURE_MIN_HEIGHT);
+  expect(view.stats).toEqual({visible:1,allocated:1,textures:1,textureBytes:512*148*4,textureUpdates:3});
+  let finalDisposed=0;mesh.material.map!.addEventListener('dispose',()=>finalDisposed++);
+  view.dispose();expect(finalDisposed).toBe(1);expect(shortDisposed).toBe(1);expect(longDisposed).toBe(1);expect(materialDisposed).toBe(1);
+  expect(canvas.width).toBe(0);expect(canvas.height).toBe(0);expect(view.stats.textureBytes).toBe(0);
+});
+
 test('30-slot churn shares one plane and dispose releases it plus every material, texture, and canvas',()=>{
   const view=new MisskeyCards(canvasFactory);
   for(let batch=0;batch<12;batch++){
-    view.setState(state(Array.from({length:30},(_,slot)=>({...card(slot),id:`batch-${batch}-${slot}`}))));
+    view.setState(state(Array.from({length:30},(_,slot)=>({...card(slot),id:`batch-${batch}-${slot}`,text:'短い本文'}))));
     view.prepare(6,2,true,2000+batch*100);
   }
-  expect(view.stats.allocated).toBe(30);expect(view.stats.textureBytes).toBe(15*1024*1024);expect(view.stats.textureUpdates).toBe(360);
+  expect(view.stats.allocated).toBe(30);expect(view.stats.textureBytes).toBe(30*512*148*4);expect(view.stats.textureUpdates).toBe(360);
   const canvases:HTMLCanvasElement[]=[],geometries=new Set<THREE.PlaneGeometry>();let textures=0,materials=0,geometryDisposals=0;
   for(const child of view.root.children){const mesh=child as CardMesh;const texture=mesh.material.map!;
     geometries.add(mesh.geometry);texture.addEventListener('dispose',()=>textures++);mesh.material.addEventListener('dispose',()=>materials++);
@@ -92,7 +151,7 @@ test('more than thirty cards render and shrinking or clearing the set releases u
   let disposedTextures=0,disposedMaterials=0;
   for(const mesh of view.root.children as CardMesh[]){mesh.material.map!.addEventListener('dispose',()=>disposedTextures++);mesh.material.addEventListener('dispose',()=>disposedMaterials++);}
   view.setState(state([cards[0]!,cards[40]!]));view.prepare(6,0,true,2100);
-  expect(view.stats.visible).toBe(2);expect(view.stats.allocated).toBe(2);expect(view.stats.textureBytes).toBe(2*MISSKEY_TEXTURE_BYTES);
+  expect(view.stats.visible).toBe(2);expect(view.stats.allocated).toBe(2);expect(view.stats.textureBytes).toBe(2*MISSKEY_TEXTURE_MAX_BYTES);
   expect(disposedTextures).toBe(46);expect(disposedMaterials).toBe(46);
   expect(view.root.children).toEqual(retained);expect(images.filter(canvas=>canvas.width===0&&canvas.height===0)).toHaveLength(46);
   expect(geometries.size).toBe(1);expect(view.stats.textureUpdates).toBe(48);
@@ -178,7 +237,8 @@ test('non-uniform parent scale and parented cameras preserve the world center an
   expect(Math.abs(x.dot(y))).toBeLessThan(1e-10);expect(Math.abs(x.dot(z))).toBeLessThan(1e-10);expect(Math.abs(y.dot(z))).toBeLessThan(1e-10);
   expectScreenParallel(rendered,camera);
   expect(new THREE.Vector3().setFromMatrixColumn(rendered,0).length()).toBeCloseTo(MISSKEY_CARD_WIDTH*new THREE.Vector3().setFromMatrixColumn(view.root.matrixWorld,0).length(),10);
-  expect(new THREE.Vector3().setFromMatrixColumn(rendered,1).length()).toBeCloseTo(MISSKEY_CARD_HEIGHT*new THREE.Vector3().setFromMatrixColumn(view.root.matrixWorld,1).length(),10);
+  const canvas=mesh.material.map!.image as HTMLCanvasElement;
+  expect(new THREE.Vector3().setFromMatrixColumn(rendered,1).length()).toBeCloseTo(MISSKEY_CARD_WIDTH*canvas.height/MISSKEY_TEXTURE_WIDTH*new THREE.Vector3().setFromMatrixColumn(view.root.matrixWorld,1).length(),10);
   scene.updateMatrixWorld(true);expectMatrix(mesh.matrixWorld,rendered);
   // A later parent move must use the new world matrix, not the cached inverse.
   stage.rotation.y=-.45;stage.scale.set(.8,1.6,1.1);scene.updateMatrixWorld(true);
@@ -188,7 +248,7 @@ test('non-uniform parent scale and parented cameras preserve the world center an
 });
 
 test('indefinite cards do not fade with wall time and replacement reuses one texture',()=>{
- const view=new MisskeyCards(canvasFactory),initial=state([{...card(),expiresAt:null}]);
+ const view=new MisskeyCards(canvasFactory),initial=state([{...card(),text:'最初のノート',expiresAt:null}]);
  view.setState(initial);view.prepare(6,0,true,2000);
  const mesh=view.root.children[0] as CardMesh,texture=mesh.material.map;
  view.prepare(6,0,true,3_601_000);expect(view.stats.visible).toBe(1);expect(mesh.material.opacity).toBe(1);

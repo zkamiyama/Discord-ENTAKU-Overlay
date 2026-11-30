@@ -85,8 +85,14 @@ function memory(){return {...renderer.info.memory};}
   const view=new MisskeyCards();world.scene.add(view.root);
   const cards=sample===null?Array.from({length:count},(_,slot)=>makeCard(slot)):[makeCard(0,0,sample)];
   view.setState({...emptyMisskeyState(),status:'live',cards});await document.fonts.ready;view.prepare(0,0,true,now+1000);
-  const width=captureWidth??(sample===null?1920:1024),height=sample===null?Math.round(width*9/16):width/2,cam=camera(width/height);
-  if(sample!==null){const p=misskeyCardPosition(0,0);cam.position.set(p.x+p.inwardX*2.45,p.y,p.z+p.inwardZ*2.45);cam.lookAt(p.x,p.y,p.z);cam.fov=34;cam.updateProjectionMatrix();}
+  const width=captureWidth??(sample===null?1920:1024),mesh=view.root.children[0] as THREE.Mesh<THREE.PlaneGeometry,THREE.MeshBasicMaterial>;
+  const image=mesh?.material.map?.image as HTMLCanvasElement|undefined;
+  const height=sample===null?Math.round(width*9/16):Math.round(width*image!.height/image!.width),cam=camera(width/height);
+  if(sample!==null){
+    const p=misskeyCardPosition(0,0);cam.fov=34;
+    const distance=1.1*Math.max(mesh.scale.y/2,mesh.scale.x/(2*cam.aspect))/Math.tan(THREE.MathUtils.degToRad(cam.fov/2));
+    cam.position.set(p.x+p.inwardX*distance,p.y,p.z+p.inwardZ*distance);cam.lookAt(p.x,p.y,p.z);cam.updateProjectionMatrix();
+  }
   renderer.setSize(width,height,false);renderer.setRenderTarget(null);renderer.setViewport(0,0,width,height);renderer.setScissorTest(false);renderer.info.reset();renderer.render(world.scene,cam);
   const pixels=new Uint8Array(width*height*4);gl.readPixels(0,0,width,height,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
   let white=0;for(let offset=0;offset<pixels.length;offset+=4)if(pixels[offset]!>200&&pixels[offset+1]!>200&&pixels[offset+2]!>190&&pixels[offset+3]!>240)white++;

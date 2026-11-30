@@ -2,6 +2,7 @@ import {chromium} from '@playwright/test';
 import {mkdir,writeFile,access} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import {execFileSync} from 'node:child_process';
+import {MISSKEY_TEXTURE_WIDTH,MISSKEY_TEXTURE_MIN_HEIGHT,MISSKEY_TEXTURE_MAX_HEIGHT,MISSKEY_TEXTURE_MAX_BYTES} from '../../src/web/overlay/misskey-cards.ts';
 
 const args=process.argv.slice(2),software=args.includes('--software');
 const arg=(key:string,fallback:string)=>{const i=args.indexOf(key);return i<0?fallback:args[i+1]??fallback;};
@@ -28,7 +29,8 @@ try{
   const results=[];
   for(const split of [false,true])for(const count of [0,30])results.push(await page.evaluate(options=>(window as any).runMisskeyCardBenchmark(options),{count,split,frames,width}));
   const churn=await page.evaluate(()=>(window as any).churnMisskeyCards());
-  const stableResources=results.every(r=>r.memoryAfterDispose.textures===0&&r.memoryAfterDispose.geometries===0)&&churn.retained.stats.allocated===30&&churn.retained.stats.textureBytes===15*1024*1024&&churn.memoryAfterDispose.textures===0&&churn.memoryAfterDispose.geometries===0;
+  const boundedTextures=(stats:{allocated:number;textures:number;textureBytes:number})=>stats.textures===stats.allocated&&stats.textureBytes>=stats.allocated*MISSKEY_TEXTURE_WIDTH*MISSKEY_TEXTURE_MIN_HEIGHT*4&&stats.textureBytes<=stats.allocated*MISSKEY_TEXTURE_MAX_BYTES;
+  const stableResources=results.every(r=>boundedTextures(r.stats)&&r.memoryAfterDispose.textures===0&&r.memoryAfterDispose.geometries===0)&&churn.retained.stats.allocated===30&&boundedTextures(churn.retained.stats)&&churn.memoryAfterDispose.textures===0&&churn.memoryAfterDispose.geometries===0;
   const unchangedPixels=results.every(r=>r.staticTextureUpdateDelta===0);
   const output=resolve(repository,'.work/misskey-cards');await mkdir(output,{recursive:true});
   const captures=[];
@@ -41,7 +43,7 @@ try{
   let commit='unknown';try{commit=execFileSync('git',['rev-parse','HEAD'],{cwd:repository,encoding:'utf8'}).trim();}catch{}
   const sourceFiles=['src/web/overlay/misskey-cards.ts','src/geometry/misskey-card-layout.ts','experiments/misskey-cards/probe.ts','experiments/misskey-cards/run.ts'];
   const sourceHashes=Object.fromEntries(await Promise.all(sourceFiles.map(async path=>[path,new Bun.CryptoHasher('sha256').update(await Bun.file(resolve(repository,path)).arrayBuffer()).digest('hex')])));
-  const report={kind:'synthetic-misskey-screen-parallel-rendering',measuredAt:new Date().toISOString(),baseCommit:commit,workingTree:true,sourceHashes,runtime:Bun.version,device,softwareRequested:software,softwareDetected,conditions:{pixelRatio:1,textureSize:[512,256],mipmaps:false,warmupFrames:20,frames,width,background:'six capsule silhouettes and a table',timing:'CPU submission and CPU+GPU completion via 1x1 readRenderTargetPixels; not an OBS or full-app fps result'},stableResources,unchangedPixels,results,churn,captures};
+  const report={kind:'synthetic-misskey-screen-parallel-rendering',measuredAt:new Date().toISOString(),baseCommit:commit,workingTree:true,sourceHashes,runtime:Bun.version,device,softwareRequested:software,softwareDetected,conditions:{pixelRatio:1,textureWidth:MISSKEY_TEXTURE_WIDTH,textureHeightRange:[MISSKEY_TEXTURE_MIN_HEIGHT,MISSKEY_TEXTURE_MAX_HEIGHT],mipmaps:false,warmupFrames:20,frames,width,background:'six capsule silhouettes and a table',timing:'CPU submission and CPU+GPU completion via 1x1 readRenderTargetPixels; not an OBS or full-app fps result'},stableResources,unchangedPixels,results,churn,captures};
   const reportPath=resolve(repository,arg('--output','docs/measurements/misskey-upright.json'));await mkdir(resolve(reportPath,'..'),{recursive:true});await writeFile(reportPath,JSON.stringify(report,null,2)+'\n');
   console.log(JSON.stringify(report,null,2));
   if(!stableResources||!unchangedPixels)throw new Error('MISSKEY_BENCHMARK_INVARIANT_FAILED');

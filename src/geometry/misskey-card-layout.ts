@@ -2,7 +2,6 @@ import {TABLE} from '../domain/defaults.ts';
 import {perimeter,pointAtDistance} from './capsule.ts';
 
 export const MISSKEY_CARD_WIDTH=1.8;
-export const MISSKEY_CARD_HEIGHT=.9;
 export const MISSKEY_CARD_RADIUS=TABLE.innerRadius+TABLE.ringWidth+TABLE.avatarOffset+1.65;
 /** Each newer live note moves an older card's target this far outward. */
 export const MISSKEY_CARD_DEPTH_SPACING=.08;

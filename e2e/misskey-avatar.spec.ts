@@ -8,7 +8,7 @@ test('hashtag cards render static author avatars into the existing card texture'
   const original=CanvasRenderingContext2D.prototype.drawImage;
   CanvasRenderingContext2D.prototype.drawImage=function(this:CanvasRenderingContext2D,image:CanvasImageSource,...args:number[]){
    Reflect.apply(original,this,[image,...args]);
-   if(this.canvas.width===512&&this.canvas.height===256&&image instanceof HTMLCanvasElement&&image.width===64&&args[0]===31){
+   if(this.canvas.width===512&&this.canvas.height>=148&&this.canvas.height<=661&&image instanceof HTMLCanvasElement&&image.width===64&&args[0]===31){
     document.documentElement.dataset.avatarPixel=Array.from(this.getImageData(51,29,1,1).data).join(',');
    }
   } as typeof original;
