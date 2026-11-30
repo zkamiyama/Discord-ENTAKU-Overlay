@@ -48,3 +48,22 @@ test('preset automatic OFF survives application startup and a subsequent channel
  e.apply({type:'snapshot',channel:{channelId:'222',kind:'guild-voice',name:'another'},participants:[],sourceGeneration:2,receivedAtMs:5000});
  expect(e.snapshot().mode).toBe('HOLD');expect(e.snapshot().session.moderatorSlots).toEqual(p.seating.moderatorSlots);
 });
+
+test('presets preserve hidden participants and do not allocate them when applied or restarted',()=>{
+ const engine=fixture(),state=engine.snapshot(),id=state.participants[2]!.userId;
+ engine.setSeatVisibility(state.session.channelId,state.session.sessionId,id,false,state.revision,3000);
+ const preset=capturePreset(engine.snapshot(),'dark');
+ expect(preset.seating.hiddenUserIds).toEqual([id]);
+ expect(preset.seating.assignments.some(seat=>seat.userId===id)).toBe(false);
+ expect(validatePreset(JSON.parse(JSON.stringify(preset)))).toEqual(preset);
+ const current=engine.snapshot();engine.setSeatVisibility(current.session.channelId,current.session.sessionId,id,true,current.revision,4000);
+ engine.applyPreset(preset,engine.currentRevision,5000);
+ expect(engine.snapshot().session.hiddenUserIds).toEqual([id]);
+ expect(engine.snapshot().session.reservations.some(seat=>seat.userId===id)).toBe(false);
+ expect(engine.snapshot().participants.find(person=>person.userId===id)?.presence).toBe('present');
+ const restarted=new AppEngine({source:'demo',serverEpoch:'restart-hidden',seatingDefaults:preset.seating});
+ for(const event of demoEvents())restarted.apply(event);
+ expect(restarted.snapshot().session.hiddenUserIds).toEqual([id]);
+ expect(restarted.snapshot().session.reservations.some(seat=>seat.userId===id)).toBe(false);
+ expect(()=>seatingSession({...preset.seating,hiddenUserIds:[preset.seating.assignments[0]!.userId]},'200','overlap')).toThrow();
+});

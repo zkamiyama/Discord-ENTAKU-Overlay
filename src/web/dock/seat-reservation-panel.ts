@@ -27,6 +27,7 @@ const errors:Record<string,string>={
  INVALID_MEMBER_QUERY:'検索する名前を確認してください。',
  RESERVATION_MEMBER_UNKNOWN:'選んだメンバーの情報が変わりました。一覧を再取得して選び直してください。',
  RESERVATION_EXISTS:'すでに席を予約したメンバーがいます。一覧を再取得して選び直してください。',
+ SEAT_MEMBER_HIDDEN:'席を非表示にしたメンバーです。参加者の操作メニューから「席に表示する」を選んでください。',
  SEAT_CONTEXT_CHANGED:'VCやセッションが変わりました。一覧を再取得して選び直してください。',
  INVALID_SEAT_MEMBER_PAGE:'メンバー一覧を確認できませんでした。一覧を再取得してください。',
  INVALID_SEAT_MEMBER_LOOKUP:'人物情報を確認できませんでした。IDをもう一度確認してください。',
@@ -137,17 +138,19 @@ export class SeatReservationPanel {
   return '操作を完了できませんでした。現在の席予約を確認してから、一覧を再取得してください。';
  }
  private reserved():Set<string> {return new Set(this.client.state?.session.reservations.map(item=>item.userId));}
+ private hidden():Set<string> {return new Set(this.client.state?.session.hiddenUserIds??[]);}
  private controls():void {
-  const state=this.state,open='scope' in state,submitting=state.phase==='submitting'||this.idState.phase==='submitting',reserved=this.reserved();
+  const state=this.state,open='scope' in state,submitting=state.phase==='submitting'||this.idState.phase==='submitting',reserved=this.reserved(),hidden=this.hidden();
   const available=Math.max(0,TABLE.maxSeats-reserved.size);
-  if(open&&!submitting)for(const id of state.selected.keys())if(reserved.has(id))state.selected.delete(id);
+  if(open&&!submitting)for(const id of state.selected.keys())if(reserved.has(id)||hidden.has(id))state.selected.delete(id);
   const count=open?state.selected.size:0;
   this.search.disabled=!open||submitting;
   for(const label of get('members').querySelectorAll<HTMLElement>('.seat-member')){
    const id=label.dataset.userId!,checkbox=label.querySelector<HTMLInputElement>('input')!,taken=reserved.has(id),selected=open&&state.selected.has(id);
    label.dataset.reserved=String(taken);checkbox.checked=selected;
-   checkbox.disabled=submitting||state.phase!=='ready'||taken||(!selected&&count>=available);
-   const badge=label.querySelector<HTMLElement>('.seat-member-badge')!;badge.textContent=taken?'予約済み':'';
+   checkbox.disabled=submitting||state.phase!=='ready'||taken||hidden.has(id)||(!selected&&count>=available);
+   const badge=label.querySelector<HTMLElement>('.seat-member-badge')!;badge.textContent=hidden.has(id)?'非表示':taken?'予約済み':'';
+   badge.title=hidden.has(id)?errors.SEAT_MEMBER_HIDDEN!:'';
   }
   get<HTMLButtonElement>('more').disabled=submitting||state.phase!=='ready';
   get<HTMLButtonElement>('submit').disabled=submitting||state.phase!=='ready'||!count||count>available||!this.scope();
@@ -251,9 +254,11 @@ export class SeatReservationPanel {
   this.idInput.disabled=!scope||busy;this.idLabel.disabled=!scope||busy;
   get<HTMLButtonElement>('id-check').disabled=!scope||busy||state.phase==='loading'||!this.idInput.value.trim();
   const ready=state.phase==='ready'&&scope&&matches(scope,state.scope),taken='lookup' in state&&(state.lookup.reserved||this.reserved().has(state.lookup.userId));
-  get<HTMLButtonElement>('id-submit').disabled=!ready||busy||!!taken||this.reserved().size>=TABLE.maxSeats;
+  const hidden='lookup' in state&&this.hidden().has(state.lookup.userId);
+  get<HTMLButtonElement>('id-submit').disabled=!ready||busy||!!taken||hidden||this.reserved().size>=TABLE.maxSeats;
+  get('id-submit').title=hidden?errors.SEAT_MEMBER_HIDDEN!:'';
   if('lookup' in state){
-   get('id-submit').textContent=state.phase==='submitting'?'席を予約しています…':taken?'予約済み':state.lookup.member?'このメンバーの席を予約':'このIDで席を予約';
+   get('id-submit').textContent=state.phase==='submitting'?'席を予約しています…':hidden?'席を非表示に設定中':taken?'予約済み':state.lookup.member?'このメンバーの席を予約':'このIDで席を予約';
   }
  }
  private renderId():void {
@@ -275,7 +280,7 @@ export class SeatReservationPanel {
  }
  private async submitId():Promise<void> {
   const state=this.idState,scope=this.scope();
-  if(state.phase!=='ready'||this.state.phase==='submitting'||!scope||!matches(scope,state.scope)||state.lookup.reserved||this.reserved().has(state.lookup.userId)||this.reserved().size>=TABLE.maxSeats)return;
+  if(state.phase!=='ready'||this.state.phase==='submitting'||!scope||!matches(scope,state.scope)||state.lookup.reserved||this.reserved().has(state.lookup.userId)||this.hidden().has(state.lookup.userId)||this.reserved().size>=TABLE.maxSeats)return;
   let label:string|undefined;
   try{
    if(parseSeatUserId(this.idInput.value)!==state.lookup.userId)throw new Error('INVALID_DISCORD_USER_ID');

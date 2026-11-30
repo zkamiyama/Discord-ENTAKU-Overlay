@@ -12,7 +12,7 @@ export async function buildWeb(): Promise<WebAssets> {
     assets[`/static/${page}.css`]={body:await webTemplate(`src/web/${page}/style.css`),type:'text/css; charset=utf-8'};
     assets[`/${page}`]={body:await webTemplate(`src/web/${page}/index.html`),type:'text/html; charset=utf-8'};
   }
-  const names=['folder-open','camera','microphone','microphone-slash','crown','users','dots-three','trash','sign-out','sign-in','arrows-out','pause','play','gear-six','image','cube','copy','arrow-square-out','arrow-counter-clockwise','record','download-simple','chart-line','desktop','plus','x'];
+  const names=['folder-open','camera','microphone','microphone-slash','crown','users','dots-three','trash','sign-out','sign-in','arrows-out','pause','play','gear-six','image','cube','copy','arrow-square-out','arrow-counter-clockwise','record','download-simple','chart-line','desktop','plus','x','eye','eye-slash'];
   const symbols=await Promise.all(names.map(async name=>{
     const svg=await readFile(`node_modules/@phosphor-icons/core/assets/regular/${name}.svg`,'utf8');
     return `<symbol id="${name}" viewBox="0 0 256 256">${svg.replace(/^[\s\S]*?<svg[^>]*>/,'').replace(/<\/svg>[\s\S]*$/,'')}</symbol>`;

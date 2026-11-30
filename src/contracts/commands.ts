@@ -11,6 +11,7 @@ export type Command =
   | {type:'release';userId:string;confirm:true}
   | {type:'new-session';confirm:true}
   | {type:'seat-move';userId:string;slotIndex:number}
+  | {type:'seat-visibility';channelId:string;sessionId:string;userId:string;visible:boolean}
   | {type:'seat-reserve';channelId:string;sessionId:string;userIds:string[]}
   | {type:'seat-reserve-id';channelId:string;sessionId:string;userId:string;label?:string}
   | {type:'moderators';userIds:string[]}
@@ -36,6 +37,7 @@ export function parseCommand(value:unknown):CommandEnvelope {
     case 'release':valid=id(c.userId)&&c.confirm===true;break;
     case 'new-session':valid=c.confirm===true;break;
     case 'seat-move':valid=id(c.userId)&&Number.isInteger(c.slotIndex);break;
+    case 'seat-visibility':valid=id(c.channelId)&&typeof c.sessionId==='string'&&c.sessionId.length>0&&c.sessionId.length<=128&&id(c.userId)&&typeof c.visible==='boolean';break;
     case 'seat-reserve':valid=id(c.channelId)&&typeof c.sessionId==='string'&&c.sessionId.length>0&&c.sessionId.length<=128&&Array.isArray(c.userIds)&&c.userIds.length>0&&c.userIds.length<=32&&c.userIds.every(id)&&new Set(c.userIds).size===c.userIds.length;break;
     case 'seat-reserve-id':
       try{valid=id(c.channelId)&&typeof c.sessionId==='string'&&c.sessionId.length>0&&c.sessionId.length<=128&&parseSeatUserId(c.userId)===c.userId;parseSeatLabel(c.label);}catch{valid=false;}

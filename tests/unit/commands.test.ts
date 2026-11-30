@@ -14,3 +14,11 @@ test('seat reservation commands bind a bounded unique selection to its channel a
   expect(()=>parseCommand({...command,...extra})).toThrow('INVALID_COMMAND');
  }
 });
+test('seat visibility commands require an explicit boolean and the current channel/session scope',()=>{
+ const command={type:'seat-visibility' as const,channelId:'200',sessionId:'current-session',userId:'11',visible:false,requestId:'hide',expectedRevision:0};
+ expect(parseCommand(command)).toEqual(command);
+ expect(parseCommand({...command,visible:true})).toMatchObject({visible:true});
+ for(const extra of [{channelId:'bad'},{sessionId:''},{sessionId:'x'.repeat(129)},{userId:'bad'},{userId:11},{visible:undefined},{visible:'false'},{visible:0}]){
+  expect(()=>parseCommand({...command,...extra})).toThrow('INVALID_COMMAND');
+ }
+});

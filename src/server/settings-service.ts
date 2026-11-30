@@ -42,6 +42,9 @@ export class SettingsService {
   reserveMemberId(channelId:string,sessionId:string,userId:string,label:string|undefined,revision:number):void{
     this.engine.reserveMemberId(channelId,sessionId,userId,label,revision,this.now(),()=>this.commit(this.settings.snapshot()));
   }
+  setSeatVisibility(channelId:string,sessionId:string,userId:string,visible:boolean,revision:number):void{
+    this.engine.setSeatVisibility(channelId,sessionId,userId,visible,revision,this.now(),()=>this.commit(this.settings.snapshot()));
+  }
   misskey():{generation:number;settings:MisskeySettings}{
     const current=this.settings.snapshot();return {generation:current.generation,settings:current.misskey};
   }

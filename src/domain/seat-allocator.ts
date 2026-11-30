@@ -31,6 +31,11 @@ export function validateSession(input: unknown): SeatSession {
     return clean;
   });
   for (const id of s.waitingUserIds) { if (!validId(id) || users.has(id)) throw new Error('INVALID_WAITING_LIST'); users.add(id); }
+  if(s.hiddenUserIds!==undefined){
+    if(!Array.isArray(s.hiddenUserIds)||s.hiddenUserIds.length>MAX_KNOWN_SEAT_MEMBERS)throw new Error('INVALID_HIDDEN_USERS');
+    const hidden=new Set<string>();
+    for(const id of s.hiddenUserIds){if(!validId(id)||users.has(id)||hidden.has(id))throw new Error('INVALID_HIDDEN_USERS');hidden.add(id);}
+  }
   let knownMembers:KnownSeatMember[]|undefined;
   if(s.knownMembers!==undefined){
     if(!Array.isArray(s.knownMembers)||s.knownMembers.length>MAX_KNOWN_SEAT_MEMBERS)throw new Error('INVALID_KNOWN_MEMBERS');
@@ -95,6 +100,7 @@ export class SeatAllocator {
   }
   private reserveSelection(userIds:readonly string[],utc:string,allowUnknown:boolean,label?:string):void {
     if(!Array.isArray(userIds)||userIds.length<1||userIds.length>TABLE.maxSeats||new Set(userIds).size!==userIds.length||userIds.some(userId=>!validId(userId))||!Number.isFinite(Date.parse(utc)))throw new Error('INVALID_RESERVATION_SELECTION');
+    if(userIds.some(userId=>this.session.hiddenUserIds?.includes(userId)))throw new Error('SEAT_MEMBER_HIDDEN');
     const assigned=new Set(this.session.reservations.map(reservation=>reservation.userId));
     if(userIds.some(userId=>assigned.has(userId)))throw new Error('RESERVATION_EXISTS');
     const known=new Map((this.session.knownMembers??[]).map(member=>[member.userId,member]));
@@ -127,15 +133,40 @@ export class SeatAllocator {
     if(ids.length<1||ids.length>2||new Set(ids).size!==ids.length||ids.some(id=>!this.session.reservations.some(r=>r.userId===id)))throw new Error('INVALID_MODERATORS');
     this.session.moderatorIds=[...ids];this.session.moderatorSlots=ids.map(id=>this.session.reservations.find(r=>r.userId===id)!.slotIndex);this.session.revision++;
   }
+  /** Explicit exclusion may compact the table; ordinary departures never do. */
+  setVisible(userId:string,visible:boolean):boolean {
+    if(!validId(userId)||typeof visible!=='boolean')throw new Error('INVALID_COMMAND');
+    const hidden=new Set(this.session.hiddenUserIds??[]);
+    if(hidden.has(userId)===!visible)return false;
+    if(visible){
+      hidden.delete(userId);
+    }else{
+      if(hidden.size>=MAX_KNOWN_SEAT_MEMBERS)throw new Error('SEAT_VISIBILITY_LIMIT_REACHED');
+      hidden.add(userId);
+      const hosts=this.session.moderatorIds??[];
+      this.session.reservations=this.session.reservations.filter(r=>r.userId!==userId).sort((a,b)=>a.slotIndex-b.slotIndex).map((reservation,slotIndex)=>({...reservation,slotIndex,seatId:`seat-${slotIndex}`}));
+      this.session.waitingUserIds=this.session.waitingUserIds.filter(id=>id!==userId);
+      this.session.capacity=Math.max(this.session.minSeats,this.session.reservations.length);
+      const slots=hosts.flatMap(id=>{const reservation=this.session.reservations.find(r=>r.userId===id);return reservation?[reservation.slotIndex]:[];});
+      this.session.moderatorSlots=slots.length?slots:[0];
+      this.refreshModerators();
+      this.session.seatPitch=TABLE.seatPitch;
+      this.session.straightLengthFloor=0;
+    }
+    if(hidden.size)this.session.hiddenUserIds=[...hidden];else delete this.session.hiddenUserIds;
+    this.session.revision++;
+    return true;
+  }
   updatePresent(ids: readonly string[], utc: string): { changed: boolean; grew: boolean } {
     if (ids.some(id => !validId(id)) || new Set(ids).size !== ids.length || !Number.isFinite(Date.parse(utc))) throw new Error('INVALID_PARTICIPANTS');
     const before = JSON.stringify(this.session), capacity = this.session.capacity;
     this.present = new Set(ids);
     this.session.peakPresentCount = Math.max(this.session.peakPresentCount, ids.length);
+    const hidden=new Set(this.session.hiddenUserIds??[]),visible=ids.filter(id=>!hidden.has(id));
     const assigned = new Set(this.session.reservations.map(r => r.userId));
     // Existing waiting users retain priority; simultaneous new arrivals sort deterministically.
-    const waiting = this.session.waitingUserIds.filter(id => this.present.has(id));
-    const candidates = [...waiting, ...ids.filter(id => !assigned.has(id) && !waiting.includes(id)).sort(compareIds)];
+    const waiting = this.session.waitingUserIds.filter(id => this.present.has(id)&&!hidden.has(id));
+    const candidates = [...waiting, ...visible.filter(id => !assigned.has(id) && !waiting.includes(id)).sort(compareIds)];
     this.session.waitingUserIds = [];
     for (const userId of candidates) {
       const occupied = new Set(this.session.reservations.map(r => r.slotIndex));
