@@ -50,3 +50,30 @@ test('recording projects only replay geometry, omitting absent reservation names
  expect(first.participants).toHaveLength(1);
  expect(replay.session?.reservations.some(reservation=>reservation.userId===first.participants[0]!.userId)).toBe(true);
 });
+
+test('recording anonymizes hidden IDs and replay retains their initial visibility',async()=>{
+ const channelId='912345678901234567',hiddenId='812345678901234567',visibleId='712345678901234567';
+ const engine=new AppEngine({source:'ipc',serverEpoch:'PRIVATE_EPOCH'});
+ const participants=[hiddenId,visibleId].map(userId=>({...demoParticipant(userId),channelId,
+  username:`PRIVATE_USER_${userId}`,displayName:`PRIVATE_NAME_${userId}`}));
+ engine.apply({type:'snapshot',channel:{channelId,name:'PRIVATE_CHANNEL',kind:'guild-voice'},participants,sourceGeneration:1,receivedAtMs:0});
+ engine.apply({type:'connection',status:'ready',sourceGeneration:1,receivedAtMs:1});
+ engine.setSeatVisibility(channelId,engine.snapshot().session.sessionId,hiddenId,false,engine.currentRevision,100);
+ const recording=new ProviderRecording();recording.start(engine.snapshot(100));
+ recording.append({type:'speaking',userId:hiddenId,state:'active',sourceGeneration:1,receivedAtMs:200},200);
+ recording.stop(1000);
+ const text=recording.export(1000),replay=parseReplay(text),hiddenAlias=replay.session?.hiddenUserIds?.[0];
+ expect(hiddenAlias).toBeDefined();
+ for(const privateValue of [channelId,hiddenId,visibleId,'PRIVATE_','knownMembers'])expect(text).not.toContain(privateValue);
+ const first=replay.events[0]!.event;
+ expect(first.type).toBe('snapshot');
+ if(first.type!=='snapshot')throw new Error('SNAPSHOT_EXPECTED');
+ expect(first.participants.some(person=>person.userId===hiddenAlias&&person.presence==='present')).toBe(true);
+ const restored=new AppEngine({source:'replay',serverEpoch:'replay',sessions:[replay.session!]});
+ const player=new ReplayPlayer(replay,restored);player.advanceTo(replay.durationMs);
+ expect(restored.snapshot().session.hiddenUserIds).toEqual([hiddenAlias!]);
+ expect(restored.snapshot().session.reservations.map(reservation=>reservation.userId)).not.toContain(hiddenAlias!);
+ await player.seekTo(0);
+ expect(restored.snapshot().session.hiddenUserIds).toEqual([hiddenAlias!]);
+ expect(restored.snapshot().session.reservations.map(reservation=>reservation.userId)).not.toContain(hiddenAlias!);
+});

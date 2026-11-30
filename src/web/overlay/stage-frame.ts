@@ -23,7 +23,8 @@ export function sampleSeat(target:SeatTransform,old:SeatTransform|undefined,prog
 }
 export function cameraPose(state:AppSnapshot|null,now:number,ready:boolean):CameraPose {
  if(state&&ready)return samplePlan(state.camera,now);
- return widePose(state?.straightLength??0,state?.avatarProfiles.map(p=>{
+ const hidden=new Set(state?.session.hiddenUserIds??[]);
+ return widePose(state?.straightLength??0,state?.avatarProfiles.filter(p=>!hidden.has(p.userId)).map(p=>{
   const b=avatarFramingBounds(p);return {halfWidth:Math.max(-b.left,b.right)+Math.abs(p.offsetX),topY:1.25+p.offsetY+b.top,bottomY:Math.max(0,1.25+p.offsetY+b.bottom)};
  })??[],state?.deskOffsetZ??0,(state?.studio.direction??DEFAULT_DIRECTION).wideHeightRatio);
 }

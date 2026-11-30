@@ -17,7 +17,7 @@ export class CameraContext {
   invalidate():void {this.cached=undefined;this.pairs.clear();this.splits.clear();}
   geometry(session:()=>SeatSession,layout:DeskLayout,participants:ReadonlyMap<string,Participant>,profiles:ReadonlyMap<string,AvatarProfile>,studio?:StudioScene){
     if(this.cached)return this.cached;
-    const seats=new Map<string,SeatTransform>(),reservations=session().reservations;
+    const seats=new Map<string,SeatTransform>(),saved=session(),reservations=saved.reservations,hidden=new Set(saved.hiddenUserIds??[]);
     const colliders=studio?studioAvatarColliders(studio,layout.straightLength):[];
     for(const r of reservations){
       if(participants.get(r.userId)?.presence!=='present')continue;
@@ -26,6 +26,7 @@ export class CameraContext {
     }
     const extents=new Map<string,AvatarExtent>();
     for(const [id,p] of profiles){
+      if(hidden.has(id))continue;
       const b=avatarFramingBounds(p),body=avatarEnvelopeBounds(p);
       // Mesh assets retain their source units: estimate face size from their
       // scaled body height, never from the raw unit-conversion scale alone.

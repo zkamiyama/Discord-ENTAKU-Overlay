@@ -26,6 +26,7 @@ export class ProviderRecording {
       reservations:session.reservations.map(reservation=>({userId:this.alias('user',reservation.userId),
         seatId:`seat-${reservation.slotIndex}`,slotIndex:reservation.slotIndex,reservedAtUtc:new Date(0).toISOString()})),
       waitingUserIds:session.waitingUserIds.map(id=>this.alias('user',id)),
+      ...(session.hiddenUserIds===undefined?{}:{hiddenUserIds:session.hiddenUserIds.map(id=>this.alias('user',id))}),
       ...(session.seatPitch===undefined?{}:{seatPitch:session.seatPitch}),
       ...(session.moderatorIds===undefined?{}:{moderatorIds:session.moderatorIds.map(id=>this.alias('user',id))}),
       ...(session.moderatorSlots===undefined?{}:{moderatorSlots:[...session.moderatorSlots]}),
@@ -59,7 +60,7 @@ export class ProviderRecording {
   export(now:number):string{
     if(!this.rows.length)throw new Error('RECORDING_EMPTY');
     const durationMs=Math.min(86_400_000,Math.max(50,(this.active?now:this.end)-this.origin,(this.rows.at(-1)?.atMs??0)+1));
-    const header={kind:'header',schemaVersion:1,originMs:0,durationMs,session:this.session,recording:'anonymized-provider-events',limitations:'Manual camera controls and custom assets are not recorded.'};
+    const header={kind:'header',schemaVersion:1,originMs:0,durationMs,session:this.session,recording:'anonymized-provider-events',limitations:'Manual camera controls, seat visibility changes and custom assets are not recorded.'};
     return [JSON.stringify(header),...this.rows.map(r=>JSON.stringify(r))].join('\n')+'\n';
   }
 }

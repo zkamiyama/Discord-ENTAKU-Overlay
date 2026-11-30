@@ -27,6 +27,8 @@ export interface SeatSession {
   schemaVersion: 1; sessionId: string; channelId: string; revision: number;
   minSeats: number; capacity: number; peakPresentCount: number; seatPitch?: number; moderatorIds?: string[]; moderatorSlots?: number[]; straightLengthFloor?: number; growthAnchorLength?: number;
   reservations: Reservation[]; waitingUserIds: string[];
+  /** Per-channel display exclusions; actual voice membership remains unchanged. */
+  hiddenUserIds?:string[];
   /** Oldest first. Local per-channel history, omitted from broadcast snapshots. */
   knownMembers?:KnownSeatMember[];
 }

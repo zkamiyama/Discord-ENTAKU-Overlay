@@ -21,6 +21,8 @@ test('compact Dock supports themes, keyboard menus and one/two moderator layouts
  await expect(page.locator('.person')).toHaveCount(5);await page.locator('#add').click();await expect(page.locator('.person')).toHaveCount(6);
  await openSession(page);page.once('dialog',d=>void d.accept());await page.locator('#new-session').click();await expect(page.locator('#counts')).toHaveText('6人 / 6席');
  const trigger=page.locator('.person').first().getByRole('button',{name:'参加者メニュー',exact:true});await trigger.click();
+ await expect(page.getByRole('menuitem',{name:'アバターを調整',exact:true})).toBeFocused();
+ await page.keyboard.press('ArrowDown');await expect(page.getByRole('menuitem',{name:'席に表示しない',exact:true})).toBeFocused();
  await page.keyboard.press('ArrowDown');await expect(page.getByRole('menuitem',{name:'司会に指定',exact:true})).toBeFocused();await page.keyboard.press('Escape');await expect(trigger).toBeFocused();
  // The rendered seat assertions are complete. Do not keep a software GPU
  // busy while this test captures six purely-DOM theme/layout screenshots.

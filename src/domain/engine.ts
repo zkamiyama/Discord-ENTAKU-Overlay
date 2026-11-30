@@ -1,6 +1,6 @@
 import {studioCameraKey} from '../studio/change-keys.ts';
 import {MembershipState} from './membership-state.ts';
-import {updateSeatLayout} from './layout-coordinator.ts';
+import {sampleSeatLayout,updateSeatLayout} from './layout-coordinator.ts';
 import {CameraContext} from './camera-context.ts';
 import {withDecisionPhase} from './decision-phase.ts';
 import {adjacentSeats} from '../geometry/seat-relations.ts';
@@ -12,7 +12,7 @@ import { validateProfile, type AvatarProfile } from '../assets/avatar-profile.ts
 import type { AppSnapshot, CameraPlan, Channel, ConnectionStatus, Decision, DirectorMode, Participant, ProviderEvent, SeatSession, SeatTransform, Shot } from '../contracts/domain.ts';
 import {MAX_KNOWN_SEAT_MEMBERS,MAX_SEAT_MEMBER_NAME,SEAT_MEMBER_PAGE_SIZE,parseSeatUserId,validSeatAvatarUrl,type SeatMemberPage,type SeatMemberLookup} from '../contracts/seat-members.ts';
 import { APP,TABLE } from './defaults.ts';
-import { makeLayout, makeSessionLayout } from '../geometry/capsule.ts';
+import { makeLayout, makeSessionLayout, type DeskLayout } from '../geometry/capsule.ts';
 import { compareIds, newSession, SeatAllocator } from './seat-allocator.ts';
 import { ShotDirector } from './shot-director.ts';
 import { moderatorRearLimit, pairPose, planCamera, widePose, wideFaces, fitsCameraFrame, avatarFramePoints, type AvatarExtent } from './camera-planner.ts';
@@ -156,17 +156,23 @@ export class AppEngine {
     return true;
   }
   private presentIds(): string[] {return this.membership.presentIds();}
-  private allocate(): void {
+  private allocate(transition?:{layout:DeskLayout;byUser:ReadonlyMap<string,SeatTransform>}): void {
     this.cameraContext.invalidate();
     const oldLayout=this.layout;
     const next=updateSeatLayout(this.allocator,this.presentIds(),this.profiles,this.options.utcNow?.()??new Date().toISOString());
-    if(JSON.stringify(next)!==JSON.stringify(oldLayout)){
+    if(transition||JSON.stringify(next)!==JSON.stringify(oldLayout)){
       this.layout=next;
-      this.layoutMotion={fromSeats:oldLayout.seats,fromStraightLength:oldLayout.straightLength,fromDeskOffsetZ:oldLayout.offsetZ??0,startMs:this.now,durationMs:TABLE.growthDurationMs};
+      const from=transition?.layout??sampleSeatLayout(oldLayout,this.layoutMotion,this.now);
+      const reservations=this.allocator.snapshot(false).reservations;
+      const fromSeats=transition?next.seats.map(seat=>{
+        const reservation=reservations.find(r=>r.slotIndex===seat.slotIndex),previous=reservation&&transition.byUser.get(reservation.userId);
+        return previous?{...previous,slotIndex:seat.slotIndex}:seat;
+      }):from.seats;
+      this.layoutMotion={fromSeats,fromStraightLength:from.straightLength,fromDeskOffsetZ:from.offsetZ??0,startMs:this.now,durationMs:TABLE.growthDurationMs};
       this.layoutHoldUntil=this.now+TABLE.growthDurationMs+500;this.layoutHoldReason='LAYOUT_GROWTH';
       this.forceWide('LAYOUT_GROWTH');
     }
-    const reservations=this.allocator.snapshot(false).reservations;
+    const session=this.allocator.snapshot(false),reservations=session.reservations;
     // A burst can exceed the bounded history before the layout debounce assigns
     // seats. Recover identities from actual members once those seats are known;
     // the allocator now protects them from eviction. Ordinary ticks skip this path.
@@ -175,7 +181,7 @@ export class AppEngine {
       return person?.presence==='present'?[person]:[];
     });
     if(seated.length)this.rememberParticipants(seated);
-    this.membership.pruneAbsent(new Set(reservations.map(reservation=>reservation.userId)));
+    this.membership.pruneAbsent(new Set([...reservations.map(reservation=>reservation.userId),...(session.hiddenUserIds??[])]));
     this.membershipDue=null;
   }
   private byUser(): Map<string, SeatTransform> {
@@ -266,7 +272,7 @@ export class AppEngine {
     this.studio={...p.studio,revision:input.studio.revision};this.configureDirection();this.profiles=new Map(p.avatarProfiles.map(a=>[a.userId,a]));
     this.options.seatingDefaults=p.seating;this.options.autoCamera=p.autoCamera;this.allocator=next;
     if(this.channel)this.allocators.set(this.channel.channelId,next);
-    this.layout=makeSessionLayout(next.snapshot());this.allocate();this.layoutMotion=undefined;
+    this.layout=makeSessionLayout(next.snapshot());this.layoutMotion=undefined;this.allocate();this.layoutMotion=undefined;
     this.pendingManual=null;this.director.reset();this.director.setMode(p.autoCamera?'AUTO':'HOLD');
     this.layoutHoldUntil=this.now+1000;this.layoutHoldReason='PRESET_APPLIED';this.forceWide('PRESET_APPLIED');
     this.revision++;this.seq++;this.tick(this.now);
@@ -340,13 +346,13 @@ export class AppEngine {
     else {
       if (!this.channel) throw new Error('NO_CHANNEL');
       const previousHosts=(this.allocator.snapshot(false).moderatorIds??[]).filter(id=>this.presentIds().includes(id));
-      const knownMembers=this.allocator.knownMembers();
-      this.allocator = new SeatAllocator(newSession(this.channel.channelId, this.options.sessionId?.() ?? crypto.randomUUID()));
+      const knownMembers=this.allocator.knownMembers(),hiddenUserIds=this.allocator.snapshot(false).hiddenUserIds;
+      this.allocator = new SeatAllocator({...newSession(this.channel.channelId, this.options.sessionId?.() ?? crypto.randomUUID()),...(hiddenUserIds?.length?{hiddenUserIds}:{})});
       this.allocator.remember(knownMembers);
       this.allocators.set(this.channel.channelId, this.allocator);
       this.allocator.updatePresent(this.presentIds(),this.options.utcNow?.()??new Date().toISOString());
       if(previousHosts.length)this.allocator.setModerators(previousHosts);
-      this.layout = makeLayout(TABLE.minSeats); this.allocate();
+      this.layout = makeLayout(TABLE.minSeats);this.layoutMotion=undefined; this.allocate();
       this.pendingManual=null; this.director.reset(); this.director.setMode('AUTO'); this.layoutHoldUntil = this.now + 1700;this.layoutHoldReason='NEW_SESSION'; this.forceWide('NEW_SESSION');
     }
     this.revision++; this.seq++; this.tick(this.now);
@@ -418,6 +424,28 @@ export class AppEngine {
       this.advance(now);this.allocate();
       this.allocator.reserveId(userId,this.options.utcNow?.()??new Date().toISOString(),label);
       this.allocate();this.revision++;this.seq++;this.tick(this.now);
+    },commit);
+  }
+  /** Persist visibility without altering the provider's voice membership. */
+  setSeatVisibility(channelId:string,sessionId:string,userId:string,visible:boolean,expectedRevision:number,now:number,commit?:()=>void):void {
+    if(this.source==='replay')throw new Error('REPLAY_READ_ONLY');
+    if(expectedRevision!==this.revision)throw new Error('REVISION_CONFLICT');
+    const session=this.allocator.snapshot(false);
+    if(channelId!==this.channel?.channelId||channelId!==session.channelId||sessionId!==session.sessionId)throw new Error('SEAT_CONTEXT_CHANGED');
+    if(this.connection!=='ready'||this.channel.kind!=='guild-voice')throw new Error('MEMBERSHIP_UNCONFIRMED');
+    if(typeof userId!=='string'||!/^\d{1,20}$/.test(userId)||typeof visible!=='boolean')throw new Error('INVALID_COMMAND');
+    const hidden=session.hiddenUserIds?.includes(userId)??false;
+    if(hidden===!visible)return;
+    if(!visible&&!session.reservations.some(r=>r.userId===userId)&&this.membership.participants.get(userId)?.presence!=='present')throw new Error('TARGET_NOT_PRESENT');
+    this.settingsTransaction(()=>{
+      this.advance(now);
+      const layout=sampleSeatLayout(this.layout,this.layoutMotion,this.now);
+      const byUser=new Map(session.reservations.map(r=>[r.userId,layout.seats[r.slotIndex]!]));
+      this.allocator.setVisible(userId,visible);
+      this.allocate({layout,byUser});
+      const auto=this.director.mode!=='HOLD';this.pendingManual=null;this.director.reset();this.director.setMode(auto?'AUTO':'HOLD');
+      this.layoutHoldReason='SEAT_VISIBILITY_CHANGED';this.forceWide('SEAT_VISIBILITY_CHANGED');
+      this.revision++;this.seq++;this.tick(this.now);
     },commit);
   }
   journalState(now=this.now):Pick<AppSnapshot,'camera'|'mode'|'connection'|'serverNowMs'>{
