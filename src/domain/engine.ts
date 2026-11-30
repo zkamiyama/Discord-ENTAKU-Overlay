@@ -9,13 +9,21 @@ import {DEFAULT_DIRECTION} from '../studio/direction.ts';
 import { protectStudioCamera } from '../studio/camera-safety.ts';
 import { DEFAULT_STUDIO_SCENE, validateStudioScene, type StudioScene } from '../studio/manifest.ts';
 import { validateProfile, type AvatarProfile } from '../assets/avatar-profile.ts';
-import type { AppSnapshot, CameraPlan, Channel, ConnectionStatus, Decision, DirectorMode, Participant, ProviderEvent, SeatSession, SeatTransform, Shot } from '../contracts/domain.ts';
+import type { AppSnapshot, CameraPlan, CameraPose, Channel, ConnectionStatus, Decision, DirectorMode, Participant, ProviderEvent, SeatSession, SeatTransform, Shot } from '../contracts/domain.ts';
 import {MAX_KNOWN_SEAT_MEMBERS,MAX_SEAT_MEMBER_NAME,SEAT_MEMBER_PAGE_SIZE,parseSeatUserId,validSeatAvatarUrl,type SeatMemberPage,type SeatMemberLookup} from '../contracts/seat-members.ts';
 import { APP,TABLE } from './defaults.ts';
 import { makeLayout, makeSessionLayout, type DeskLayout } from '../geometry/capsule.ts';
 import { compareIds, newSession, SeatAllocator } from './seat-allocator.ts';
 import { ShotDirector } from './shot-director.ts';
-import { moderatorRearLimit, pairPose, planCamera, widePose, wideFaces, fitsCameraFrame, avatarFramePoints, type AvatarExtent } from './camera-planner.ts';
+import { moderatorRearLimit, pairPose, planCamera, samplePlan, widePose, wideFaces, fitsCameraFrame, avatarFramePoints, type AvatarExtent } from './camera-planner.ts';
+import { AUTO_WIDE_DWELL_MS, planWideMotion } from './wide-motion-planner.ts';
+
+interface AutoWideState {
+  since: number | null;
+  members: string | null;
+  attempted: boolean;
+  active?: { planId: number; sweep: CameraPlan; next: CameraPose };
+}
 
 export interface EngineOptions {
   source: AppSnapshot['source'];
@@ -58,6 +66,7 @@ export class AppEngine {
   private membershipDue: number | null = null;
   private pendingManual: Shot | null = null;
   private camera: CameraPlan;
+  private autoWide: AutoWideState = { since: null, members: null, attempted: false };
   private decision: Decision = { shot: { kind: 'WIDE', userIds: [] }, reason: 'SOURCE_LOST', changed: false, holdRemainingMs: 0 };
 
   constructor(private options: EngineOptions) {
@@ -203,7 +212,7 @@ export class AppEngine {
       ...structuredClone({studio:this.studio, profiles:this.profiles,
         now:this.now, seq:this.seq, revision:this.revision, layout:this.layout,
         layoutMotion:this.layoutMotion, layoutHoldUntil:this.layoutHoldUntil, layoutHoldReason:this.layoutHoldReason,
-        membershipDue:this.membershipDue, pendingManual:this.pendingManual, camera:this.camera, decision:this.decision}),
+        membershipDue:this.membershipDue, pendingManual:this.pendingManual, camera:this.camera, decision:this.decision, autoWide:this.autoWide}),
       options:{...this.options}, membership:this.membership.clone(), director:this.director.clone(),
       allocators:new Map([...this.allocators].map(([id,a]) => [id,copyAllocator(a)])),
       allocator:copyAllocator(this.allocator),
@@ -248,6 +257,7 @@ export class AppEngine {
       if(framingChanged){
         // Parameter edits are manual operations: reframe the current shot now,
         // preserving AUTO/HOLD and its manual lease instead of waiting for speech.
+        this.resetAutoWide();
         this.camera=this.protect(planCamera(this.camera,this.camera.shot,'CAMERA_SETTINGS_CHANGED',this.byUser(),this.layout.straightLength,this.now,this.avatarExtents(),this.layout.offsetZ??0,next));
       }
       if(directionChanged)this.tick(this.now);
@@ -284,7 +294,67 @@ export class AppEngine {
     return protectStudioCamera(plan,this.studio,widePose(this.layout.straightLength,extents.values(),this.layout.offsetZ??0,(this.studio.direction??DEFAULT_DIRECTION).wideHeightRatio,wideFaces(this.byUser(),extents),(this.studio.direction??DEFAULT_DIRECTION).nearClip),pose=>pose.position[2]>=moderatorRearLimit(this.layout.straightLength,this.layout.offsetZ??0)&&Math.abs(pose.position[0])<1e-6&&Math.abs(pose.target[0])<1e-6&&fitsCameraFrame(pose,points,.90,(this.studio.direction??DEFAULT_DIRECTION).nearClip));
   }
   private forceWide(reason: string): void {
+    this.resetAutoWide();
     this.camera = this.protect(planCamera(this.camera, { kind: 'WIDE', userIds: [] }, reason, this.byUser(), this.layout.straightLength, this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
+  }
+  private resetAutoWide(): void {
+    this.autoWide = { since: null, members: null, attempted: false };
+  }
+  private stopAutoWide(reason: string): void {
+    const members = this.autoWide.members;
+    if (this.autoWide.active?.planId === this.camera.id) {
+      const pose = samplePlan(this.camera, this.now);
+      this.camera = { ...this.camera, id: this.camera.id + 1, reason, transition: 'CUT',
+        from: pose, to: pose, via: undefined, startMs: this.now, durationMs: 0 };
+      this.seq++;
+    }
+    this.resetAutoWide();
+    // A frozen frame still belongs to its old subjects. Preserve that baseline
+    // across HOLD/source loss so returning members trigger reframing on AUTO.
+    this.autoWide.members = members;
+  }
+  private updateAutoWide(seats: ReadonlyMap<string, SeatTransform>, extents: ReadonlyMap<string, AvatarExtent>, present: readonly string[]): void {
+    // Ordinary plans, including manual shots and safety reframing, own the camera.
+    if (this.autoWide.active && this.autoWide.active.planId !== this.camera.id) this.resetAutoWide();
+    const members = present.join(',');
+    this.autoWide.members ??= members;
+    const eligible = this.director.mode === 'AUTO' && this.connection === 'ready' &&
+      this.now >= this.layoutHoldUntil && present.length > 0 &&
+      this.decision.shot.kind === 'WIDE' && this.camera.shot.kind === 'WIDE' &&
+      !this.camera.studioHidden && !this.camera.safetyReason;
+    if (!eligible) { this.stopAutoWide(this.decision.reason); return; }
+
+    // A member can occupy an existing reservation without changing table size.
+    // Reframe that new set of subjects before constructing another motion path.
+    if (this.autoWide.members !== members) {
+      this.forceWide('WIDE_SUBJECTS_CHANGED');
+      this.seq++;
+    }
+    this.autoWide.since ??= this.now;
+    this.autoWide.members = members;
+    const active = this.autoWide.active;
+    if (active) {
+      if (this.now < this.camera.startMs + this.camera.durationMs) return;
+      const from = samplePlan(this.camera, this.now), to = active.next;
+      active.next = this.camera.to;
+      this.camera = { ...active.sweep, id: this.camera.id + 1, from, to, startMs: this.now };
+      active.planId = this.camera.id;
+      this.seq++;
+      return;
+    }
+    if (this.now - this.autoWide.since < AUTO_WIDE_DWELL_MS || this.autoWide.attempted) return;
+    this.autoWide.attempted = true;
+    const path = planWideMotion(this.camera, seats, this.layout.straightLength, this.now, extents,
+      this.layout.offsetZ ?? 0, this.studio.direction ?? DEFAULT_DIRECTION);
+    if (!path) return;
+    const entry = this.protect(path.entry), sweep = this.protect(path.sweep);
+    // A cinematic loop must never inherit the safety layer's emergency CUT.
+    // Check the whole symmetric sweep once; unchanged geometry reuses that path.
+    if ([entry, sweep].some(plan => plan.transition !== 'MOVE' || plan.studioHidden || plan.safetyReason)) return;
+    this.autoWide.active = { planId: entry.id, sweep, next: sweep.to };
+    this.camera = entry;
+    this.seq++;
+    // Do not call transitionEndsAt: speech may interrupt this long move normally.
   }
   tick(now: number): void {
     this.advance(now);
@@ -312,15 +382,20 @@ export class AppEngine {
       canPair: (a, b) => this.cameraContext.pair(a,b,()=>!!byUser.get(a) && !!byUser.get(b) && pairPose(byUser.get(a)!, byUser.get(b)!,[a,b].flatMap(id=>extents.has(id)?[extents.get(id)!]:[]),(this.studio.direction??DEFAULT_DIRECTION).portraitFov) !== null),
     });
     if (this.decision.changed) {
+      this.resetAutoWide();
       this.camera = this.protect(planCamera(this.camera, this.decision.shot, this.decision.reason, byUser, this.layout.straightLength, this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
       this.director.transitionEndsAt(this.now + this.camera.durationMs);
       this.seq++;
     }
+    this.updateAutoWide(byUser, extents, present);
   }
   control(command: { type: 'mode'; mode: DirectorMode } | { type: 'shot'; shot: Shot } | { type: 'release'; userId: string } | { type: 'new-session' } | { type:'moderators';userIds:string[] } | {type:'seat-move';userId:string;slotIndex:number}, expectedRevision: number, now: number): number {
     if (expectedRevision !== this.revision) throw new Error('REVISION_CONFLICT');
     this.advance(now);
-    if (command.type === 'mode') {this.pendingManual=null;this.director.setMode(command.mode);}
+    if (command.type === 'mode') {
+      if (command.mode !== 'AUTO' || this.director.mode !== 'AUTO') this.stopAutoWide('MANUAL_OVERRIDE');
+      this.pendingManual=null;this.director.setMode(command.mode);
+    }
     else if (command.type === 'shot') {
       if (command.shot.userIds.some(id => this.membership.participants.get(id)?.presence !== 'present' || !this.byUser().has(id))) throw new Error('TARGET_NOT_PRESENT');
       if (command.shot.kind === 'TWO_SHOT'||command.shot.kind==='SPLIT') throw new Error('MANUAL_PAIR_NOT_AVAILABLE');
@@ -328,8 +403,9 @@ export class AppEngine {
         // Keep the operator's latest request instead of silently losing it to the safety wide.
         this.pendingManual=structuredClone(command.shot);if(this.director.mode!=='HOLD')this.director.setMode('MANUAL');
       }else{
+        this.resetAutoWide();
         this.pendingManual=null;const decision=this.director.manual(command.shot,this.now,this.studio.direction?.manualReturnSeconds??10);
-        if(decision.changed)this.camera=this.protect(planCamera(this.camera,decision.shot,decision.reason,this.byUser(),this.layout.straightLength,this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
+        if(decision.changed || command.shot.kind==='WIDE')this.camera=this.protect(planCamera(this.camera,decision.shot,decision.reason,this.byUser(),this.layout.straightLength,this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
       }
     } else if(command.type==='seat-move'){
       if(!this.channel)throw new Error('NO_CHANNEL');
