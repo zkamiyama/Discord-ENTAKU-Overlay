@@ -16,6 +16,7 @@ export interface MisskeyStreamFeed {
   readonly settings: MisskeySettings;
   readonly trackedNoteIds: readonly string[];
   readonly historyGeneration:number;
+  readonly paused:boolean;
   seedLatest(notes:readonly unknown[],generation:number):'full'|'more'|'cancelled';
   observe(listener: () => void): () => void;
   ingest(raw: unknown, source?: 'live' | 'recovery'): boolean;
@@ -74,7 +75,7 @@ const defaults: MisskeyStreamDependencies = {
 };
 
 interface CursorNote { id: string; createdAt: string }
-interface Recovery { epoch: number; cursor: string | null; cursorCreatedAt: number | null; sinceDate: number; attempts: number; history?:{generation:number;untilId:string|null} }
+interface Recovery { epoch: number; generation:number; cursor: string | null; cursorCreatedAt: number | null; sinceDate: number; attempts: number; history?:{generation:number;untilId:string|null} }
 class TransportFailure extends Error {
   constructor(readonly code: string, readonly retryable = true, readonly retryAt = 0) { super(code); }
 }
@@ -168,10 +169,16 @@ export class MisskeyStream {
   private budgetStartedAt = 0;
   private messages = 0;
   private initialHistory:number|null=null;
+  private recovery:Recovery|null=null;
+  private recoveryTimer:unknown=null;
+  private feedGeneration:number;
+  private paused:boolean;
 
   constructor(private readonly feed: MisskeyStreamFeed, dependencies: Partial<MisskeyStreamDependencies> = {}) {
     this.deps = { ...defaults, ...dependencies };
     this.settings = structuredClone(feed.settings);
+    this.feedGeneration=feed.historyGeneration;
+    this.paused=feed.paused;
   }
 
   start(): void {
@@ -182,7 +189,8 @@ export class MisskeyStream {
     this.checkpointCreatedAt = null;
     this.recoverySinceDate = Math.max(0, this.deps.now() - RECOVERY_LOOKBACK_MS);
     this.initialHistory=this.settings.lifetimeMs===0?this.feed.historyGeneration:null;
-    this.unsubscribeFeed = this.feed.observe(() => this.reconcileCaptures());
+    this.feedGeneration=this.feed.historyGeneration;this.paused=this.feed.paused;
+    this.unsubscribeFeed = this.feed.observe(() => this.onFeedChanged());
     if (this.settings.enabled) this.connect();
     else this.feed.setConnection('disabled');
   }
@@ -219,6 +227,42 @@ export class MisskeyStream {
   dispose(): void { if (!this.disposed) { this.stop(); this.disposed = true; } }
 
   private current(epoch: number): boolean { return epoch === this.epoch && this.running && this.settings.enabled && !this.disposed; }
+  private currentRecovery(recovery:Recovery):boolean {
+    return this.recovery===recovery&&this.current(recovery.epoch)&&!this.feed.paused&&recovery.generation===this.feed.historyGeneration;
+  }
+  private cancelRecovery():void {
+    this.recovery=null;
+    this.cancel(this.recoveryTimer);this.recoveryTimer=null;
+    this.requestAbort?.abort();this.requestAbort=null;
+  }
+  private onFeedChanged():void {
+    const resumed=this.paused&&!this.feed.paused;
+    this.paused=this.feed.paused;
+    if(this.feedGeneration!==this.feed.historyGeneration){
+      this.feedGeneration=this.feed.historyGeneration;
+      this.cancelRecovery();this.initialHistory=null;
+    }
+    this.reconcileCaptures();
+    if(!resumed||!this.running)return;
+    // An operator resume requests a new snapshot, independent of the cursor
+    // advanced by live events while display was paused. Keep the live socket.
+    this.checkpoint=null;this.checkpointCreatedAt=null;
+    this.liveHigh=null;this.liveHighCreatedAt=null;this.recoveryComplete=false;this.streamGap=false;
+    this.recoverySinceDate=Math.max(0,this.deps.now()-RECOVERY_LOOKBACK_MS);
+    this.initialHistory=this.settings.lifetimeMs===0?this.feed.historyGeneration:null;
+    if(this.acknowledged)this.beginRecovery(this.epoch);
+  }
+  private beginRecovery(epoch:number):void {
+    if(!this.current(epoch)||this.feed.paused)return;
+    this.cancelRecovery();
+    const recovery:Recovery={epoch,generation:this.feed.historyGeneration,cursor:this.checkpoint,cursorCreatedAt:this.checkpointCreatedAt,sinceDate:this.recoverySinceDate,attempts:0,
+      ...(this.initialHistory!==null&&this.initialHistory===this.feed.historyGeneration?{history:{generation:this.initialHistory,untilId:null}}:{})};
+    this.recovery=recovery;
+    const retryAt=Math.max(this.lastSearchAt+RECOVERY_COOLDOWN_MS,this.retryAfterUntil);
+    this.feed.setRecoveryTruncated(false);
+    this.feed.setConnection('live',null,retryAt>this.deps.now()?retryAt:null);
+    this.scheduleRecovery(recovery,retryAt);
+  }
   private schedule(epoch: number, delay: number, callback: () => void): unknown {
     let handle: unknown;
     handle = this.deps.setTimeout(() => { this.timers.delete(handle); if (this.current(epoch)) callback(); }, Math.max(0, delay));
@@ -226,10 +270,12 @@ export class MisskeyStream {
     return handle;
   }
   private scheduleRecovery(recovery: Recovery, retryAt: number): void {
-    if (!this.current(recovery.epoch)) return;
+    if (!this.currentRecovery(recovery)) return;
     // Preserve the server's deadline without overflowing the runtime timer.
     const delay = Math.min(MAX_RECOVERY_WAIT_SLICE_MS, Math.max(0, retryAt - this.deps.now()));
-    this.schedule(recovery.epoch, delay, () => {
+    this.recoveryTimer=this.schedule(recovery.epoch, delay, () => {
+      this.recoveryTimer=null;
+      if(!this.currentRecovery(recovery))return;
       if (this.deps.now() < retryAt) this.scheduleRecovery(recovery, retryAt);
       else void this.recoverPage(recovery);
     });
@@ -241,8 +287,7 @@ export class MisskeyStream {
   }
   private releaseConnection(): void {
     this.epoch++;
-    this.requestAbort?.abort();
-    this.requestAbort = null;
+    this.cancelRecovery();
     for (const handle of this.timers) this.deps.clearTimeout(handle);
     this.timers.clear();
     const socket = this.socket;
@@ -333,9 +378,9 @@ export class MisskeyStream {
       const firstGap = !this.streamGap;
       this.streamGap = true;
       this.recoveryComplete = false;
-      // Every dropped frame might revoke a currently visible note, including
-      // cards admitted in a later budget window or by a pending REST page.
-      this.feed.clear();
+      // The first drop invalidates pending history. Later drops also take down
+      // new live cards, without repeatedly publishing an already empty clear.
+      if(firstGap||this.feed.trackedNoteIds.length)this.feed.clear();
       this.reconcileCaptures();
       if (!this.current(epoch)) return;
       this.feed.setRecoveryTruncated(true);
@@ -353,11 +398,7 @@ export class MisskeyStream {
       this.feed.setConnection('live');
       this.reconcileCaptures();
       this.heartbeat(epoch);
-      const recovery: Recovery = { epoch, cursor: this.checkpoint, cursorCreatedAt: this.checkpointCreatedAt, sinceDate: this.recoverySinceDate, attempts: 0,
-        ...(this.initialHistory!==null&&this.initialHistory===this.feed.historyGeneration?{history:{generation:this.initialHistory,untilId:null}}:{}) };
-      const retryAt = Math.max(this.lastSearchAt + RECOVERY_COOLDOWN_MS, this.retryAfterUntil);
-      if (retryAt > now) this.feed.setConnection('live', null, retryAt);
-      this.scheduleRecovery(recovery, retryAt);
+      this.beginRecovery(epoch);
       return;
     }
     if (!this.acknowledged) return;
@@ -426,10 +467,13 @@ export class MisskeyStream {
       timeout = this.schedule(recovery.epoch, 8000, () => { reject(new TransportFailure('MISSKEY_RECOVERY_TIMEOUT')); controller.abort(); });
     });
     const url = `${this.settings.instanceUrl}/api/notes/search-by-tag`;
-    const request = Promise.resolve().then(() => this.deps.fetch(url, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-      body: JSON.stringify(body), redirect: 'error', signal: controller.signal,
-    })).then(async response => {
+    const request = Promise.resolve().then(() => {
+      if(controller.signal.aborted||!this.currentRecovery(recovery))throw new TransportFailure('MISSKEY_RECOVERY_ABORTED',false);
+      return this.deps.fetch(url, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(body), redirect: 'error', signal: controller.signal,
+      });
+    }).then(async response => {
       if (controller.signal.aborted) { void response.body?.cancel().catch(() => {}); throw new TransportFailure('MISSKEY_RECOVERY_ABORTED', false); }
       if (!response.ok) {
         void response.body?.cancel().catch(() => {});
@@ -445,12 +489,12 @@ export class MisskeyStream {
   }
 
   private async recoverPage(recovery: Recovery): Promise<void> {
-    if (!this.current(recovery.epoch)) return;
+    if (!this.currentRecovery(recovery)) return;
     recovery.attempts++;
     this.lastSearchAt = this.deps.now();
     try {
       const notes = await this.recoveryRequest(recovery);
-      if (!this.current(recovery.epoch)) return;
+      if (!this.currentRecovery(recovery)) return;
       if(recovery.history){
         // No since filter: the server returns newest IDs first. Keep the
         // highest watermark independently of display moderation and pagination.
@@ -458,12 +502,12 @@ export class MisskeyStream {
         const high=ordered[0],low=ordered.at(-1),history=recovery.history;
         if(high)this.advanceCheckpoint(high.id,Date.parse(high.createdAt));
         const result=this.feed.seedLatest(ordered,history.generation);
-        if(!this.current(recovery.epoch))return;
+        if(!this.currentRecovery(recovery))return;
         this.reconcileCaptures();
-        if(!this.current(recovery.epoch))return;
+        if(!this.currentRecovery(recovery))return;
         if(result==='more'&&notes.length===RECOVERY_LIMIT&&recovery.attempts<RECOVERY_REQUESTS&&low&&(history.untilId===null||low.id<history.untilId)){
           history.untilId=low.id;
-          this.schedule(recovery.epoch,Math.max(0,this.lastSearchAt+1000-this.deps.now()),()=>{void this.recoverPage(recovery);});return;
+          this.scheduleRecovery(recovery,this.lastSearchAt+1000);return;
         }
         this.initialHistory=null;
         this.recoveryComplete=!this.streamGap;
@@ -477,7 +521,9 @@ export class MisskeyStream {
       // sinceId/sinceDate use ascending IDs on the target instance. Do not use display acceptance as the cursor.
       const ordered = (notes as CursorNote[]).slice().sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
       for (const note of ordered) {
+        if(!this.currentRecovery(recovery))return;
         this.feed.ingest(note, 'recovery');
+        if(!this.currentRecovery(recovery))return;
         if (recovery.cursor === null || note.id > recovery.cursor) {
           recovery.cursor = note.id;
           recovery.cursorCreatedAt = Date.parse(note.createdAt);
@@ -485,6 +531,7 @@ export class MisskeyStream {
       }
       if (recovery.cursor !== null && recovery.cursorCreatedAt !== null) this.advanceCheckpoint(recovery.cursor, recovery.cursorCreatedAt);
       this.reconcileCaptures();
+      if(!this.currentRecovery(recovery))return;
       if (notes.length < RECOVERY_LIMIT) {
         this.recoveryComplete = !this.streamGap;
         if (this.recoveryComplete && this.liveHigh !== null && this.liveHighCreatedAt !== null) this.advanceCheckpoint(this.liveHigh, this.liveHighCreatedAt);
@@ -498,9 +545,9 @@ export class MisskeyStream {
         this.feed.setConnection('live', 'MISSKEY_RECOVERY_TRUNCATED');
         return;
       }
-      this.schedule(recovery.epoch, Math.max(0, this.lastSearchAt + 1000 - this.deps.now()), () => { void this.recoverPage(recovery); });
+      this.scheduleRecovery(recovery,this.lastSearchAt+1000);
     } catch (error) {
-      if (!this.current(recovery.epoch)) return;
+      if (!this.currentRecovery(recovery)) return;
       const failure = error instanceof TransportFailure ? error : new TransportFailure('MISSKEY_RECOVERY_FAILED');
       this.retryAfterUntil = Math.max(this.retryAfterUntil, failure.retryAt);
       this.feed.setRecoveryTruncated(true);

@@ -14,6 +14,8 @@ import {GAUSSIAN_LIMITS,validateGaussianFileSize,type GaussianAvatarManifest} fr
 import type { AppSnapshot } from '../../contracts/domain.ts';
 import {ENVIRONMENT_LIMITS,type EnvironmentStatus,type EnvironmentInspection,type EnvironmentImportResult,type EnvironmentExportRequest,type EnvironmentImportRequest} from '../../environment/types.ts';
 import {readWithDeadline,RequestTimeoutError} from './request.ts';
+import {validWebBuild} from '../../contracts/web-build.ts';
+import {loadedWebBuild} from './web-build.ts';
 const commandConnectionChanged=()=>new Error('接続が切り替わりました。操作結果は再同期後の状態で確認してください');
 export class StudioClient {
   readonly environmentPreview=typeof location!=='undefined'&&new URLSearchParams(location.search).get('environment')==='preview';
@@ -47,6 +49,7 @@ export class StudioClient {
   private pingTimer?: ReturnType<typeof setInterval>;
   onState: (state: AppSnapshot) => void = () => {};
   onConnection: (status: string) => void = () => {};
+  onWebUpdate:(build:string|null)=>void=()=>{};
   constructor(
     private readonly createSocket: (url: string) => WebSocket = url => new WebSocket(url),
     private readonly socketUrl: () => string = () => {
@@ -58,6 +61,7 @@ export class StudioClient {
     private readonly staleMs = 10_000,
     private readonly requestTimeoutMs = 15_000,
     private readonly transferTimeoutMs = 120_000,
+    private readonly webBuild = loadedWebBuild(),
   ) {}
   private clearTimers(): void {
     clearTimeout(this.retry); clearInterval(this.pingTimer); clearInterval(this.watchdog);
@@ -120,6 +124,9 @@ export class StudioClient {
         if (message.type === 'hello') {
           if(this.greeted)return;
           this.greeted=true;this.bestRtt=Infinity;this.lastMessage=performance.now();
+          if(this.webBuild&&validWebBuild(message.webBuild))this.onWebUpdate(message.webBuild===this.webBuild?null:message.webBuild);
+          // An update handler may close the page's connection before navigation.
+          if(this.socket!==socket)return;
           this.onConnection('状態を同期中');this.ping();if(this.wantsChat)this.watchChat();if(this.wantsMisskey)this.watchMisskey();if(this.wantsNoteIntroduction)this.watchNoteIntroduction();
           if(this.socket!==socket)return;
           this.pingTimer=setInterval(()=>this.ping(),5000);

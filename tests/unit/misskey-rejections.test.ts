@@ -125,9 +125,10 @@ test('queue expiry and initial-history skips are audited without changing histor
   ['author-limit','user-limit'],['live','duplicate'],['filtered','blocked-word'],
  ]));
  expect(g.feed.snapshot().rejected).toEqual({'blocked-word':1});
- const old=g.note('before-resume');g.feed.setPaused(true);g.advance(1);g.feed.setPaused(false);
+ const old=g.note('before-resume'),audit=g.feed.rejections();g.feed.setPaused(true);g.advance(1);g.feed.setPaused(false);
  g.feed.seedLatest([old],g.feed.historyGeneration);
- expect(g.feed.rejections().entries[0]).toMatchObject({noteId:'before-resume',reason:'too-old'});
+ expect(g.feed.snapshot().cards.map(card=>card.id)).toEqual(['before-resume']);
+ expect(g.feed.rejections()).toEqual(audit);
  expect(g.feed.snapshot().rejected).toEqual({'blocked-word':1});
 });
 

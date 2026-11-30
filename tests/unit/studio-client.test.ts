@@ -16,9 +16,9 @@ class FakeSocket {
   receive(value:unknown):void {this.onmessage?.call(this as unknown as WebSocket,{data:JSON.stringify(value)} as MessageEvent);}
   end(code=1006):void {this.onclose?.call(this as unknown as WebSocket,{code} as CloseEvent);}
 }
-function fixture(staleMs=10_000,closes=true,requestTimeoutMs=15_000,transferTimeoutMs=120_000){
+function fixture(staleMs=10_000,closes=true,requestTimeoutMs=15_000,transferTimeoutMs=120_000,webBuild:string|null=null){
   const sockets:FakeSocket[]=[];
-  const client=new StudioClient(()=>{const s=new FakeSocket(closes);sockets.push(s);return s as unknown as WebSocket;},()=> 'ws://127.0.0.1/test',5,staleMs,requestTimeoutMs,transferTimeoutMs);
+  const client=new StudioClient(()=>{const s=new FakeSocket(closes);sockets.push(s);return s as unknown as WebSocket;},()=> 'ws://127.0.0.1/test',5,staleMs,requestTimeoutMs,transferTimeoutMs,webBuild);
   return {client,sockets};
 }
 function synchronize(socket:FakeSocket):void{
@@ -34,6 +34,57 @@ function introducedNote(revision:number,id='note1'):NoteIntroductionState {
  }};
 }
 const emptyIntroduction=(revision:number):NoteIntroductionState=>({revision,status:'idle',pendingUrl:null,errorCode:null,retryAt:null,card:null});
+test('asset changes are reported on the first hello while a same-build server restart remains connected',()=>{
+ const loaded='a'.repeat(64),updated='b'.repeat(64),{client,sockets}=fixture(10_000,true,15_000,120_000,loaded),changes:(string|null)[]=[];
+ client.onWebUpdate=build=>changes.push(build);
+ try{
+  client.connect();sockets[0]!.receive({type:'hello',webBuild:loaded});synchronize(sockets[0]!);
+  expect(client.connected).toBe(true);expect(changes).toEqual([null]);
+  client.connect();sockets[1]!.receive({type:'hello',webBuild:loaded});synchronize(sockets[1]!);
+  expect(client.connected).toBe(true);expect(changes).toEqual([null,null]);
+  client.connect();sockets[2]!.receive({type:'hello',webBuild:updated});synchronize(sockets[2]!);
+  expect(changes).toEqual([null,null,updated]);expect(client.connected).toBe(true);
+  // A Dock can keep editing without an automatic navigation or disconnect.
+  expect(sockets[2]!.readyState).toBe(1);
+ }finally{client.disconnect();}
+});
+test('a stale page detects changed assets immediately and an update-triggered disconnect owns subsequent work',()=>{
+ const loaded='a'.repeat(64),updated='b'.repeat(64),{client,sockets}=fixture(10_000,true,15_000,120_000,loaded),changes:string[]=[];
+ client.onWebUpdate=build=>{if(build){changes.push(build);client.disconnect();}};
+ try{
+  client.watchMisskey();client.connect();const first=sockets[0]!,delayed=first.onmessage!;
+  first.receive({type:'hello',webBuild:updated});
+  expect(changes).toEqual([updated]);expect(client.connected).toBe(false);expect(first.sent).toHaveLength(0);
+  delayed.call(first as unknown as WebSocket,{data:JSON.stringify({type:'hello',webBuild:'c'.repeat(64)})} as MessageEvent);
+  expect(changes).toEqual([updated]);expect(first.sent).toHaveLength(0);
+ }finally{client.disconnect();}
+});
+test('retired sockets, missing identities and malformed hello metadata cannot prompt an update',()=>{
+ const loaded='a'.repeat(64),updated='b'.repeat(64),{client,sockets}=fixture(10_000,true,15_000,120_000,loaded),changes:(string|null)[]=[];
+ client.onWebUpdate=build=>changes.push(build);
+ try{
+  client.connect();const first=sockets[0]!,delayed=first.onmessage!;client.connect();
+  delayed.call(first as unknown as WebSocket,{data:JSON.stringify({type:'hello',webBuild:updated})} as MessageEvent);
+  sockets[1]!.receive({type:'hello',webBuild:'invalid'});expect(changes).toHaveLength(0);
+  client.connect();sockets[2]!.receive({type:'hello'});expect(changes).toHaveLength(0);
+  client.disconnect();const current=sockets[2]!;current.receive({type:'hello',webBuild:updated});expect(changes).toHaveLength(0);
+ }finally{client.disconnect();}
+ const unmarked=fixture();unmarked.client.onWebUpdate=build=>changes.push(build);
+ try{unmarked.client.connect();unmarked.sockets[0]!.receive({type:'hello',webBuild:updated});expect(changes).toHaveLength(0);}
+ finally{unmarked.client.disconnect();}
+});
+test('preview connections detect an asset update without enabling live subscriptions or writes',async()=>{
+ const original=Object.getOwnPropertyDescriptor(globalThis,'location');
+ Object.defineProperty(globalThis,'location',{configurable:true,value:new URL('http://127.0.0.1/overlay?environment=preview')});
+ const loaded='a'.repeat(64),updated='b'.repeat(64),{client,sockets}=fixture(10_000,true,15_000,120_000,loaded),changes:(string|null)[]=[];
+ try{
+  client.onWebUpdate=build=>changes.push(build);client.watchMisskey();client.watchChat();client.connect();
+  sockets[0]!.receive({type:'hello',webBuild:updated});synchronize(sockets[0]!);
+  expect(changes).toEqual([updated]);expect(client.environmentPreview).toBe(true);
+  expect(sockets[0]!.sent.some(message=>message.includes('subscribe'))).toBe(false);
+  await expect(client.command({type:'wide'})).rejects.toThrow('ENVIRONMENT_PREVIEW_READ_ONLY');
+ }finally{client.disconnect();if(original)Object.defineProperty(globalThis,'location',original);else Reflect.deleteProperty(globalThis,'location');}
+});
 test('late events from a replaced WebSocket cannot reset state or create reconnects',async()=>{
   const {client,sockets}=fixture();
   try{

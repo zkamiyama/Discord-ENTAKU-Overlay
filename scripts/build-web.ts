@@ -1,4 +1,5 @@
 import {webTemplate} from './web-template.ts';
+import {stampWebBuild} from './web-build.ts';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import type { WebAssets } from '../src/server/app.ts';
 export async function buildWeb(): Promise<WebAssets> {
@@ -25,6 +26,7 @@ export async function buildWeb(): Promise<WebAssets> {
     const path='/static/decoders/'+name.replace('draco/gltf/','draco/');
     assets[path]={body:bytes.toString('base64'),encoding:'base64',type:name.endsWith('.wasm')?'application/wasm':'text/javascript; charset=utf-8'};
   }
+  stampWebBuild(assets);
   await mkdir('.generated',{recursive:true});await writeFile('.generated/web-assets.json',JSON.stringify(assets));
   console.log(`Embedded ${Object.keys(assets).length} web assets (${Math.round(Buffer.byteLength(JSON.stringify(assets))/1024)} KiB).`);
   return assets;

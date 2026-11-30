@@ -29,6 +29,8 @@ const environmentPanel=new EnvironmentPackagePanel(client,()=>{presetPanel.reset
 installNumericControls();
 const get=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const errors=get('error');let busy=false,replayShown=false;
+client.onWebUpdate=build=>{get('web-update').hidden=build===null;};
+get('web-update-reload').onclick=()=>location.reload();
 async function command(value:Command,expectedRevision?:number):Promise<void>{
  if(busy)return;busy=true;errors.textContent='';
  try{await client.command(value,expectedRevision);}catch(e){errors.textContent=e instanceof Error?e.message:'操作に失敗しました';}finally{busy=false;}

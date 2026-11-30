@@ -42,6 +42,9 @@ test('body limits use ellipsis and retained cards grow and shrink with their dis
  const characters=page.getByRole('spinbutton',{name:/^本文の表示文字数(?:\s|$)/});
  await expect(characters).toHaveValue('400');
  await expect(characters).toHaveAccessibleDescription(/…/);
+ await characters.fill('500');
+ const initialSave=page.waitForResponse(response=>response.url().endsWith('/api/misskey/settings')&&response.request().method()==='POST');
+ await page.locator('#misskey-save').click();expect((await initialSave).ok()).toBe(true);
  const overlay=await context.newPage();
  overlay.on('pageerror',error=>errors.push(error.message));
  overlay.on('console',message=>{if(/OVERLAY_FRAME_FAILED|GL_INVALID|THREE\.WebGL/.test(message.text()))errors.push(message.text());});
@@ -69,6 +72,7 @@ test('body limits use ellipsis and retained cards grow and shrink with their dis
   {name:'short',text:'短いノートです。'},
   {name:'medium',text:'最初の話題です。\n次の作品も楽しみです。\nみんなで観ています。'},
   {name:'long',text:Array.from({length:20},(_,i)=>`${i+1}番目の話題です。`).join('\n')},
+  {name:'fivehundred',text:Array.from({length:50},(_,i)=>`${String(i+1).padStart(2,'0')}音と映像の話題。`).join('')},
  ];
  const notes=samples.map(sample=>({id:'adaptive-'+sample.name,
   user:{id:'adaptive-user-'+sample.name,username:'adaptive_'+sample.name,name:sample.name},
@@ -77,23 +81,29 @@ test('body limits use ellipsis and retained cards grow and shrink with their dis
   const result=await request.post('http://127.0.0.1:31341/',{data:{action:'note',note}});
   expect(result.ok()).toBe(true);
  }
- // A note call advances this fixture's clock by 250 ms. Replaying the final
- // ID advances its queued arrival to the 500 ms spacing without adding a card.
- const replay=await request.post('http://127.0.0.1:31341/',{data:{action:'note',note:notes[2]}});
- expect((await replay.json()).state).toMatchObject({accepted:3,queued:0,rejected:{duplicate:1}});
- await expect(scene).toHaveAttribute('data-misskey-cards','3');
+ // Replaying an ID advances the fixture clock without introducing another card.
+ for(let index=0;index<2;index++)await request.post('http://127.0.0.1:31341/',{data:{action:'note',note:notes.at(-1)}});
+ const received=await (await request.get('/api/misskey')).json();
+ expect(received).toMatchObject({accepted:4,queued:0,rejected:{duplicate:2}});
+ await expect(scene).toHaveAttribute('data-misskey-cards','4');
  const capture=()=>overlay.evaluate(()=>((window as any).misskeyBodyDraws as Record<string,Draw>));
- await expect.poll(async()=>Object.keys(await capture()).length).toBe(3);
+ await expect.poll(async()=>Object.keys(await capture()).length).toBe(4);
  const initial=await capture(),before:DisplayCard[]=(await (await request.get('/api/misskey')).json()).cards;
  for(const [index,sample] of samples.entries()){
   const draw=initial['adaptive_'+sample.name]!;
-  expect(draw.width).toBe(512);expect(draw.height).toBe([148,202,661][index]);
-  expect(draw.lines.join('\n')).toBe(sample.text);expect(draw.font).toContain('22px');
+  expect(draw.width).toBe(512);
+  if(index<3){expect(draw.height).toBe([148,202,661][index]);expect(draw.lines.join('\n')).toBe(sample.text);}
+  else{
+   expect(sample.text).toHaveLength(500);expect(draw.lines.join('')).toBe(sample.text);
+   expect(draw.lines.length).toBeGreaterThan(20);expect(draw.height).toBe(121+27*draw.lines.length);
+   expect(draw.lines.join('')).not.toContain('…');
+  }
+  expect(draw.font).toContain('22px');
   expect(draw.lastBaseline).toBeLessThan(draw.footerBaseline-20);expect(draw.pixel).toEqual([251,252,247,255]);
  }
  expect(before.map(card=>card.id)).toEqual(samples.map(sample=>'adaptive-'+sample.name));
  expect(before.every(card=>!card.truncated)).toBe(true);
- const initialBytes=512*(148+202+661)*4;
+ const initialBytes=512*Object.values(initial).reduce((sum,draw)=>sum+draw.height,0)*4;
  await expect(scene).toHaveAttribute('data-misskey-texture-bytes',String(initialBytes));
  const textureCount=await scene.getAttribute('data-render-textures');
  await overlay.screenshot({path:'.work/misskey-content-sized-cards.png'});
@@ -111,11 +121,11 @@ test('body limits use ellipsis and retained cards grow and shrink with their dis
  expect([...new Intl.Segmenter('ja',{granularity:'grapheme'}).segment(shortState[2]!.text)]).toHaveLength(40);
  expect(shortened.adaptive_long!.lines.at(-1)).toMatch(/…$/);
  expect(shortened.adaptive_short).toEqual(initial.adaptive_short);
- await expect(scene).toHaveAttribute('data-misskey-allocated','3');
+ await expect(scene).toHaveAttribute('data-misskey-allocated','4');
  expect(Number(await scene.getAttribute('data-misskey-texture-bytes'))).toBeLessThan(initialBytes);
  await expect(scene).toHaveAttribute('data-render-textures',textureCount!);
 
- await saveLimit(400);
+ await saveLimit(500);
  await expect.poll(capture).toEqual(initial);
  expect((await (await request.get('/api/misskey')).json()).cards).toEqual(before);
  await expect(scene).toHaveAttribute('data-misskey-texture-bytes',String(initialBytes));

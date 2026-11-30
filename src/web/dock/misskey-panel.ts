@@ -157,7 +157,7 @@ export class MisskeyPanel {
   if(this.stopped)return;const request=++this.controlRequest;
   try{
    await this.client.controlMisskey(action,paused);if(this.stopped||request!==this.controlRequest)return;
-   get('feedback').textContent=action==='clear'?'表示と待機中のノートを消去しました。':paused?'表示を一時停止しました。':'表示を再開しました。';get('feedback').dataset.error='false';
+   get('feedback').textContent=action==='clear'?'表示と待機中のノートを消去しました。':paused?'表示を一時停止しました。':'表示を再開しました。最新のノートを取得し直します。';get('feedback').dataset.error='false';
   }catch(error){if(!this.stopped&&request===this.controlRequest)this.feedback(error);}
  }
  private async blockUser(userId:string):Promise<void>{

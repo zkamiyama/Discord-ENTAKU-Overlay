@@ -23,7 +23,7 @@
    <label>表示時間（秒）<input id="misskey-lifetime" type="number" min="0" data-slider-max="120" data-slider-step="1" step="any" value="0" required aria-describedby="misskey-lifetime-help"></label>
    <label for="misskey-characters">本文の表示文字数<input id="misskey-characters" type="number" min="1" data-slider-min="40" data-slider-max="400" step="1" value="400" required aria-describedby="misskey-characters-help"></label>
   </div>
-  <p id="misskey-characters-help" class="metadata">この文字数を超えた分は「…」で省略し、ノート自体は除外しません。カードの高さは本文に合わせて変わり、最大20行まで表示します。</p>
+<p id="misskey-characters-help" class="metadata">この文字数を超えた分は「…」で省略し、ノート自体は除外しません。カードの高さは表示する本文全体に合わせて変わります。</p>
   <p id="misskey-per-user-help" class="metadata">同じ投稿者の上限に達した場合、新着ノートをその人の最古カードと入れ替えます。表示時間を指定した場合も同じです。</p>
   <p id="misskey-lifetime-help" class="metadata">0秒（初期値）：起動・有効化時に直近の採用可能なノートを取得し、時間で消さず上限まで保持します。全体の上限に達すると、新着ノートを最古のカードと入れ替えます。各数値はスライダーの範囲を超えて直接入力できます。</p>
   <details class="misskey-moderation"><summary>除外する語句・投稿者</summary>
