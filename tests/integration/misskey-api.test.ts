@@ -62,12 +62,33 @@ test('Misskey configuration survives restart and an unrelated studio setting tra
  const directory=await mkdtemp(join(tmpdir(),'entaku-misskey-'));
  const store=new SettingsStore(directory);await store.initialize();const f=fixture(store);
  try{
-  const initial=store.snapshot();const settings={...initial.misskey,maxCards:17,lifetimeMs:0,blockedUsers:['abc123'],blockedWords:['custom phrase']};
+  const initial=store.snapshot();const settings={...initial.misskey,maxCards:45,maxPerUser:7,lifetimeMs:300_000,maxCharacters:3000,blockedUsers:['abc123'],blockedWords:['custom phrase']};
   expect((await f.post('/api/misskey/settings',{settings,generation:initial.generation})).status).toBe(200);
   const state=f.engine.snapshot();
   const result=await f.post('/api/commands',{type:'studio-set',scene:state.studio,requestId:crypto.randomUUID(),expectedRevision:state.revision});expect(result.status).toBe(200);
   expect((await new SettingsStore(directory).initialize()).misskey).toEqual(settings);
  }finally{await f.app.stop();await rm(directory,{recursive:true,force:true});}
+});
+
+test('saving Misskey display settings preserves visible cards and broadcasts their updated text',async()=>{
+ const f=fixture(),packets:any[]=[];
+ const ws=new BunWS(f.origin.replace('http:','ws:')+'/ws',{headers:{Origin:f.origin}});
+ ws.onmessage=event=>packets.push(JSON.parse(String(event.data)));
+ try{
+  await until(()=>packets.some(packet=>packet.type==='hello'));
+  ws.send(JSON.stringify({type:'misskey-subscribe'}));
+  const raw={...note('kept'),text:'w'.repeat(2500)+' #音朝生'};f.feed.ingest(raw);
+  await until(()=>packets.some(packet=>packet.type==='misskey'&&packet.state.cards.length===1));
+  const original=f.feed.snapshot().cards[0]!,settings={...f.feed.settings,maxCards:50,maxPerUser:5,maxCharacters:3000,lifetimeMs:300_000};
+  const response=await f.post('/api/misskey/settings',{settings,generation:f.settingsStore.generation});
+  expect(response.status).toBe(200);
+  await until(()=>packets.filter(packet=>packet.type==='misskey').at(-1)?.state.cards[0]?.text===raw.text);
+  const current=f.feed.snapshot().cards[0]!;
+  expect(current).toMatchObject({id:original.id,slot:original.slot,shownAt:original.shownAt,text:raw.text,truncated:false});
+  expect(current.expiresAt! - current.shownAt).toBeGreaterThanOrEqual(300_000);
+  expect(packets.filter(packet=>packet.type==='misskey'&&packet.state.revision>1).every(packet=>packet.state.cards.length===1)).toBe(true);
+  expect(JSON.stringify(f.settingsStore.snapshot())).not.toContain(raw.text);
+ }finally{ws.close();await f.app.stop();}
 });
 
 for(const action of ['clear','pause'] as const)test(`on-air Misskey ${action} remains available while a settings transaction is pending`,async()=>{

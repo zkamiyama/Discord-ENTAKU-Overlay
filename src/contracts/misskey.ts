@@ -1,8 +1,11 @@
 import {validMisskeyAvatarKey} from './misskey-avatar.ts';
 /** Public social notes have an independent lifetime from voice state and recordings. */
 export const DEFAULT_MISSKEY_HASHTAG = '音朝生';
+/** Default slider/layout baseline, not an upper bound for saved settings. */
 export const MISSKEY_CARD_LIMIT = 30;
 export const MISSKEY_QUEUE_LIMIT = 60;
+/** Maximum expansion of a valid, moderated input note; not a display setting. */
+export const MISSKEY_MAX_TEXT_UNITS = 17_024;
 export interface MisskeySettings {
   enabled:boolean;
   instanceUrl:string;
@@ -44,7 +47,7 @@ export function parseMisskeyState(value:unknown):MisskeyState|null {
   const v=value as MisskeyState;
   if(!integer(v.revision)||!['disabled','connecting','live','reconnecting','error'].includes(v.status)||
     !(v.errorCode===null||short(v.errorCode,96))||!short(v.instanceUrl,255)||!short(v.hashtag,128)||typeof v.localOnly!=='boolean'||typeof v.includeHome!=='boolean'||
-    !Array.isArray(v.cards)||v.cards.length>MISSKEY_CARD_LIMIT||!integer(v.queued,MISSKEY_QUEUE_LIMIT)||
+    !Array.isArray(v.cards)||!integer(v.queued,MISSKEY_QUEUE_LIMIT)||
     !integer(v.received)||!integer(v.accepted)||!integer(v.reconnects)||!(v.lastEventAt===null||integer(v.lastEventAt))||
     !(v.retryAt===null||integer(v.retryAt))||typeof v.recoveryTruncated!=='boolean'||typeof v.paused!=='boolean'||
     !v.rejected||typeof v.rejected!=='object'||Array.isArray(v.rejected)||
@@ -54,10 +57,10 @@ export function parseMisskeyState(value:unknown):MisskeyState|null {
   const ids=new Set<string>(),slots=new Set<number>();
   for(const card of v.cards){
     if(!card||typeof card!=='object'||!short(card.id,128)||!card.id||!/^[A-Za-z0-9_-]+$/.test(card.id)||
-      !(card.avatarKey===undefined||validMisskeyAvatarKey(card.avatarKey))||!short(card.userId,128)||!card.userId||!short(card.username,128)||!short(card.authorName,256)||!short(card.text,2000)||
+      !(card.avatarKey===undefined||validMisskeyAvatarKey(card.avatarKey))||!short(card.userId,128)||!card.userId||!short(card.username,128)||!short(card.authorName,256)||!short(card.text,MISSKEY_MAX_TEXT_UNITS)||
       !short(card.createdAt,40)||!Number.isFinite(Date.parse(card.createdAt))||
-      !integer(card.shownAt)||!(card.expiresAt===null||(integer(card.expiresAt)&&card.expiresAt>card.shownAt&&card.expiresAt-card.shownAt<=120000))||
-      !integer(card.slot,MISSKEY_CARD_LIMIT-1)||typeof card.truncated!=='boolean'||
+      !integer(card.shownAt)||!(card.expiresAt===null||(integer(card.expiresAt)&&card.expiresAt>card.shownAt))||
+      !integer(card.slot)||typeof card.truncated!=='boolean'||
       card.url!==`${origin}/notes/${card.id}`||ids.has(card.id)||slots.has(card.slot))return null;
     ids.add(card.id);slots.add(card.slot);
   }

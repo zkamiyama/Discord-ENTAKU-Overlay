@@ -16,7 +16,8 @@ for(const event of demoEvents())engine.apply(event);
 const vcChat=new VcChatFeed('unavailable');
 const syntheticMisskey=process.env.ENTAKU_E2E_MISSKEY==='1';
 let misskeyClock=Date.now()-20_000,misskeyId=0;
-const misskeySettings={...DEFAULT_MISSKEY_SETTINGS,enabled:syntheticMisskey,lifetimeMs:120_000};
+const misskeySettings={...DEFAULT_MISSKEY_SETTINGS,enabled:syntheticMisskey,
+ ...(syntheticMisskey?{lifetimeMs:120_000}:{})};
 const misskey=new MisskeyFeed(misskeySettings,syntheticMisskey?()=>misskeyClock:Date.now);
 const settingsStore=new SettingsStore(null,{...defaultSettings(),misskey:misskeySettings});
 const syntheticIntroductions=process.env.ENTAKU_E2E_NOTE_INTRODUCTION==='1';

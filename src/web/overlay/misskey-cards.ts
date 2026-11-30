@@ -1,6 +1,6 @@
 import {StaticMisskeyAvatar,loadMisskeyAvatar,type MisskeyAvatarLoader} from '../shared/misskey-avatar.ts';
 import * as THREE from 'three';
-import {MISSKEY_CARD_LIMIT,type MisskeyCard,type MisskeyState} from '../../contracts/misskey.ts';
+import type {MisskeyCard,MisskeyState} from '../../contracts/misskey.ts';
 import {MISSKEY_CARD_HEIGHT,MISSKEY_CARD_WIDTH,misskeyCardFacing,misskeyCardPosition,type MisskeyCardPosition} from '../../geometry/misskey-card-layout.ts';
 import {protectDisplayObject} from '../studio/exposure-renderer.ts';
 
@@ -72,7 +72,7 @@ export function misskeyCardLines(text:string,measure:(text:string)=>number,maxWi
   return {lines,truncated};
 }
 
-/** At most thirty fixed-size canvas textures. Transforms and material opacity
+/** One fixed-size canvas texture per live slot. Transforms and material opacity
  * animate; pixels only change when a card's display content or the font changes. */
 export class MisskeyCards {
   readonly root=new THREE.Group();
@@ -108,7 +108,10 @@ export class MisskeyCards {
     if(this.disposed)return;
     this.state=state;this.dirty=true;
     const keys=new Map(state&&!state.paused&&state.status!=='disabled'?state.cards.map(card=>[card.slot,card.avatarKey] as const):[]);
-    for(const [index,slot] of this.slots)if(slot.avatar.key!==keys.get(index))slot.avatar.clear();
+    for(const [index,slot] of this.slots){
+      if(!keys.has(index))this.release(index,slot);
+      else if(slot.avatar.key!==keys.get(index))slot.avatar.clear();
+    }
     if(!state||state.status==='disabled'||state.paused){
       this.root.visible=false;this.active=0;
       for(const slot of this.slots.values()){slot.mesh.visible=false;slot.card=null;}
@@ -122,10 +125,15 @@ export class MisskeyCards {
     if(!state||!connected||state.status==='disabled'||state.paused||!Number.isFinite(wallNow)){
       for(const slot of this.slots.values())if(slot.avatar.key!==undefined){slot.avatar.clear();slot.signature='';}return;
     }
-    for(const card of state.cards.slice(0,MISSKEY_CARD_LIMIT)){
-      if(!Number.isInteger(card.slot)||card.slot<0||card.slot>=MISSKEY_CARD_LIMIT)continue;
+    for(const card of state.cards){
+      if(!Number.isSafeInteger(card.slot)||card.slot<0)continue;
       if(card.shownAt>wallNow||(card.expiresAt!==null&&card.expiresAt<=wallNow)){
-        const retired=this.slots.get(card.slot);if(retired?.avatar.key!==undefined){retired.avatar.clear();retired.signature='';}continue;
+        const retired=this.slots.get(card.slot);
+        if(retired){
+          if(card.expiresAt!==null&&card.expiresAt<=wallNow)this.release(card.slot,retired);
+          else if(retired.avatar.key!==undefined){retired.avatar.clear();retired.signature='';}
+        }
+        continue;
       }
       const slot=this.slots.get(card.slot)??this.allocate(card.slot);
       slot.avatar.set(card.avatarKey);
@@ -163,7 +171,7 @@ export class MisskeyCards {
     // Cards form the background: draw before people, retaining opaque depth.
     mesh.renderOrder=-1;mesh.matrixAutoUpdate=false;
     // A prior view's orientation must not cull this view before its callback.
-    // There are at most thirty two-triangle cards, each one FrontSide draw.
+    // Each visible slot contributes one two-triangle, FrontSide draw.
     mesh.frustumCulled=false;
     const slot:CardSlot={mesh,texture,context,card:null,signature:'',position:misskeyCardPosition(index,0),baseOpacity:0,avatar:new StaticMisskeyAvatar(()=>{if(!this.disposed)this.dirty=true;},this.avatarLoader)};
     mesh.onBeforeRender=(_renderer,_scene,camera)=>{
@@ -197,34 +205,36 @@ export class MisskeyCards {
     x.strokeStyle='#bed8d6';x.lineWidth=1.5;x.stroke();
     x.fillStyle='#24b7b2';x.beginPath();x.roundRect(20,18,4,38,2);x.fill();
     x.fillStyle='#e2f1e9';x.beginPath();x.arc(51,37,20,0,Math.PI*2);x.fill();
-    x.fillStyle='#1b6260';x.font=`700 23px ${font}`;x.textAlign='center';x.textBaseline='middle';
+    x.fillStyle='#1b6260';x.font=`900 23px ${font}`;x.textAlign='center';x.textBaseline='middle';
     const initial=graphemes.segment(card.authorName||card.username)[Symbol.iterator]().next().value?.segment??'?';
     if(slot.avatar.image){x.save();x.beginPath();x.arc(51,37,20,0,Math.PI*2);x.clip();x.drawImage(slot.avatar.image,31,17,40,40);x.restore();}
     else x.fillText(initial,51,38,33);
     x.textAlign='left';x.textBaseline='alphabetic';
-    x.fillStyle='#203936';x.font=`700 20px ${font}`;
+    x.fillStyle='#203936';x.font=`900 20px ${font}`;
     x.fillText(fitText(card.authorName||card.username,410,value=>x.measureText(value).width),82,32);
-    x.fillStyle='#687c7a';x.font=`500 14px ${font}`;
+    x.fillStyle='#687c7a';x.font=`700 14px ${font}`;
     x.fillText(fitText('@'+card.username,410,value=>x.measureText(value).width),82,53);
     x.fillStyle='#e3ebe4';x.fillRect(20,66,472,1);
-    x.font=`500 22px ${font}`;x.fillStyle='#172f2c';
+    x.font=`700 22px ${font}`;x.fillStyle='#172f2c';
     const content=card.truncated&&!card.text.endsWith('…')?card.text+'…':card.text;
     const layout=misskeyCardLines(content,value=>x.measureText(value).width,472);
     layout.lines.forEach((line,i)=>x.fillText(line,20,92+i*27));
-    x.font=`600 14px ${font}`;
+    x.font=`800 14px ${font}`;
     const tag=fitText('#'+hashtag,280,value=>x.measureText(value).width),width=x.measureText(tag).width+20;
     x.fillStyle='#e9f1d8';x.beginPath();x.roundRect(20,222,width,23,9);x.fill();
     x.fillStyle='#45602b';x.fillText(tag,30,239);
-    x.fillStyle='#899893';x.font=`600 11px ${font}`;x.textAlign='right';x.fillText('MISSKEY',490,239);x.textAlign='left';
+    x.fillStyle='#899893';x.font=`800 11px ${font}`;x.textAlign='right';x.fillText('MISSKEY',490,239);x.textAlign='left';
     slot.texture.needsUpdate=true;this.updates++;
+  }
+  private release(index:number,slot:CardSlot):void {
+    slot.avatar.clear();slot.mesh.onBeforeRender=()=>{};slot.mesh.material.dispose();slot.texture.dispose();
+    const canvas=slot.texture.image as HTMLCanvasElement;canvas.width=canvas.height=0;slot.card=null;
+    slot.mesh.removeFromParent();this.slots.delete(index);
   }
   dispose():void {
     if(this.disposed)return;
     this.disposed=true;this.state=null;this.active=0;this.root.visible=false;
-    for(const slot of this.slots.values()){
-      slot.avatar.clear();slot.mesh.onBeforeRender=()=>{};slot.mesh.material.dispose();slot.texture.dispose();
-      const canvas=slot.texture.image as HTMLCanvasElement;canvas.width=canvas.height=0;slot.card=null;
-    }
+    for(const [index,slot] of this.slots)this.release(index,slot);
     this.geometry.dispose();this.slots.clear();this.root.removeFromParent();this.root.clear();
   }
 }

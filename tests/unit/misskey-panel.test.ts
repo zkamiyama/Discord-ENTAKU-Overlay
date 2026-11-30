@@ -42,13 +42,13 @@ test('blocking a poster preserves the displayed settings baseline and cannot sil
  }
 });
 
-async function setupPanel(){
+async function setupPanel(initial:Partial<MisskeySettings>={}){
  const originalDocument=Object.getOwnPropertyDescriptor(globalThis,'document'),originalWindow=Object.getOwnPropertyDescriptor(globalThis,'window');
  const elements=new Map<string,Element>(),get=(id:string)=>{let element=elements.get('misskey-'+id);if(!element){element=new Element();elements.set('misskey-'+id,element);}return element;};
  const listeners=new Map<string,()=>void>();
  Object.defineProperty(globalThis,'document',{configurable:true,value:{getElementById:(id:string)=>get(id.replace(/^misskey-/,'')),createElement:()=>new Element()}});
  Object.defineProperty(globalThis,'window',{configurable:true,value:{addEventListener:(name:string,callback:()=>void)=>listeners.set(name,callback)}});
- let saved={generation:0,settings:{...structuredClone(DEFAULT_MISSKEY_SETTINGS),enabled:true}};
+ let saved={generation:0,settings:{...structuredClone(DEFAULT_MISSKEY_SETTINGS),enabled:true,...initial}};
  const writes:Array<{settings:MisskeySettings;generation:number}>=[],controls:Array<{action:'clear'|'pause';paused?:boolean}>=[];
  const client={watchMisskey:()=>{},onMisskey:(_state:ReturnType<typeof emptyMisskeyState>|null)=>{},misskeySettings:async()=>structuredClone(saved),
   setMisskeySettings:async(settings:MisskeySettings,generation:number)=>{
@@ -150,15 +150,56 @@ for(const outcome of ['success','failure'] as const)test(`a late ${outcome} from
  }finally{release();await settle();f.restore();}
 });
 
-test('Dock saves zero and rejects the gap below five seconds without a request',async()=>{
+test('Dock saves direct numeric values beyond slider bounds without clamping',async()=>{
  const f=await setupPanel();
  try{
-  for(const value of ['1','4']){
+  f.get('max').value='100';f.get('per-user').value='12';f.get('lifetime').value='3600';f.get('characters').value='4000';
+  f.get('form').onsubmit({preventDefault(){}});await settle();
+  expect(f.writes).toHaveLength(1);
+  expect(f.snapshot().settings).toMatchObject({maxCards:100,maxPerUser:12,lifetimeMs:3600000,maxCharacters:4000});
+  expect(f.get('max').value).toBe('100');expect(f.get('per-user').value).toBe('12');
+  expect(f.get('lifetime').value).toBe('3600');expect(f.get('characters').value).toBe('4000');
+ }finally{f.restore();}
+});
+
+test('Dock accepts zero and short durations and rejects invalid durations without a request',async()=>{
+ const f=await setupPanel();
+ try{
+  for(const value of ['-1','NaN','Infinity','0.0001','1.0000000000000000001','1e-20','9007199254740.992','1e999']){
    f.get('lifetime').value=value;f.get('form').onsubmit({preventDefault(){}});await settle();
    expect(f.writes).toHaveLength(0);expect(f.get('feedback').textContent).toContain('表示時間');
   }
-  f.get('lifetime').value='0';f.get('form').onsubmit({preventDefault(){}});await settle();
-  expect(f.writes).toHaveLength(1);expect(f.snapshot().settings.lifetimeMs).toBe(0);
-  expect(f.get('lifetime').value).toBe('0');
+  for(const [value,milliseconds,display] of [['0',0,'0'],['0.001',1,'0.001'],['1',1000,'1'],['4',4000,'4'],
+   ['1.001',1001,'1.001'],['2.007',2007,'2.007'],['1e-3',1,'0.001']] as const){
+   f.get('lifetime').value=value;f.get('form').onsubmit({preventDefault(){}});await settle();
+   expect(f.snapshot().settings.lifetimeMs).toBe(milliseconds);
+   expect(f.get('lifetime').value).toBe(display);
+  }
+  expect(f.writes).toHaveLength(7);
+ }finally{f.restore();}
+});
+
+for(const [milliseconds,display] of [[1001,'1.001'],[Number.MAX_SAFE_INTEGER,'9007199254740.991']] as const)
+test(`saving an unrelated field preserves the loaded ${milliseconds} millisecond lifetime exactly`,async()=>{
+ const f=await setupPanel({lifetimeMs:milliseconds});
+ try{
+  expect(f.get('lifetime').value).toBe(display);
+  f.get('characters').value='800';f.get('form').onsubmit({preventDefault(){}});await settle();
+  expect(f.writes).toHaveLength(1);expect(f.snapshot().settings.lifetimeMs).toBe(milliseconds);
+  expect(f.get('lifetime').value).toBe(display);
+ }finally{f.restore();}
+});
+
+test('Dock rejects invalid count domains before writing',async()=>{
+ const f=await setupPanel();
+ try{
+  for(const id of ['max','per-user','characters']){
+   const before=f.get(id).value;
+   for(const value of ['0','-1','1.5','NaN','Infinity']){
+    f.get(id).value=value;f.get('form').onsubmit({preventDefault(){}});await settle();
+    expect(f.writes).toHaveLength(0);expect(f.get('feedback').dataset.error).toBe('true');
+   }
+   f.get(id).value=before;
+  }
  }finally{f.restore();}
 });

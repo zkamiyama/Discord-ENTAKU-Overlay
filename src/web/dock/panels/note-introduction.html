@@ -10,14 +10,16 @@
  <p id="note-introduction-pending" class="metadata" hidden>取得中: <a id="note-introduction-pending-link" target="_blank" rel="noopener noreferrer"></a></p>
  <button id="note-introduction-dismiss" type="button" disabled>紹介を取り下げる</button>
  <details id="note-introduction-settings">
-  <summary>設定ファイル</summary>
-  <dl><div><dt>自動紹介</dt><dd id="note-introduction-enabled">接続待ち</dd></div><div><dt>公開範囲</dt><dd id="note-introduction-scope">—</dd></div></dl>
-  <p class="metadata">許可インスタンス</p>
-  <ul id="note-introduction-instances" aria-label="ノート紹介を許可するインスタンス"></ul>
-  <p id="note-introduction-instances-empty" class="metadata">設定を読み込みます。</p>
-  <div class="controls"><button id="note-introduction-import" type="button" disabled>JSONを読み込む</button><button id="note-introduction-export" type="button" disabled>JSONを書き出す</button></div>
-  <input id="note-introduction-file" type="file" accept=".json,application/json" hidden aria-label="ノート紹介の設定JSON">
-  <p class="metadata">許可先や有効・無効はJSONファイルで変更します。読み込んだ設定はこの環境に保存されます。上限32 KiB。</p>
+  <summary>紹介の設定</summary>
+  <form id="note-introduction-form">
+   <label class="note-introduction-check"><input id="note-introduction-enabled" type="checkbox" disabled>自動紹介を有効にする</label>
+   <label for="note-introduction-instances">許可インスタンス</label>
+   <textarea id="note-introduction-instances" rows="4" placeholder="例: otomad.site" spellcheck="false" autocapitalize="none" autocomplete="off" aria-describedby="note-introduction-instances-help" disabled></textarea>
+   <p id="note-introduction-instances-help" class="metadata">ホスト名、または https:// から始まるURLを1行に1つ入力します（最大8件）。自動紹介を有効にするときは1件以上指定してください。</p>
+   <label class="note-introduction-check"><input id="note-introduction-home" type="checkbox" disabled>ホーム公開のノートも含める</label>
+   <p class="metadata">通常はパブリックのみ。フォロワー限定・ダイレクト、CW付き・センシティブ指定のノートは紹介しません。</p>
+   <button id="note-introduction-save" type="submit" disabled>保存して反映</button>
+  </form>
  </details>
- <p id="note-introduction-feedback" class="metadata" role="status"></p>
+ <p id="note-introduction-feedback" class="metadata" role="status" aria-live="polite"></p>
 </details>

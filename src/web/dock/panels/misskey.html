@@ -12,18 +12,18 @@
   <p id="misskey-tag-help" class="metadata">タグは1つ指定します。先頭の #・＃ は付いていても使えます。</p>
   <button id="misskey-save" type="submit" disabled>保存して反映</button>
   <p id="misskey-feedback" class="metadata" role="status" aria-live="polite"></p>
-  <p class="metadata">保存すると新しい受信先・タグに切り替わります。一時停止中は、保存後も「表示を再開」を押すまで表示しません。</p>
+  <p class="metadata">表示設定は表示中のカードに反映します。受信先・タグを変えた場合は接続を切り替えます。一時停止中は、保存後も「表示を再開」を押すまで表示しません。</p>
   <details id="misskey-advanced" class="misskey-moderation"><summary>表示・除外の詳細設定</summary>
   <label class="misskey-check"><input id="misskey-local" type="checkbox" checked>このインスタンスの投稿者に限定</label>
   <label class="misskey-check"><input id="misskey-home" type="checkbox">ホーム公開のノートも含める</label>
   <p class="metadata">通常はパブリックのみ。ホーム公開は匿名でも閲覧できますが、公開タイムラインには載りません。フォロワー限定・ダイレクトは取得しません。</p>
   <div class="misskey-grid">
-   <label>同時表示の上限<input id="misskey-max" type="number" min="1" max="30" step="1" value="30" required></label>
-   <label>同じ投稿者の上限<input id="misskey-per-user" type="number" min="1" max="3" step="1" value="1" required></label>
-   <label>表示時間（秒）<input id="misskey-lifetime" type="number" min="0" max="120" step="1" value="0" required aria-describedby="misskey-lifetime-help"></label>
-   <label>本文の上限文字数<input id="misskey-characters" type="number" min="40" max="400" step="1" value="180" required></label>
+   <label>同時表示の上限<input id="misskey-max" type="number" min="1" data-slider-max="30" step="1" value="30" required></label>
+   <label>同じ投稿者の上限<input id="misskey-per-user" type="number" min="1" data-slider-max="3" step="1" value="3" required></label>
+   <label>表示時間（秒）<input id="misskey-lifetime" type="number" min="0" data-slider-max="120" data-slider-step="1" step="any" value="0" required aria-describedby="misskey-lifetime-help"></label>
+   <label>本文の上限文字数<input id="misskey-characters" type="number" min="1" data-slider-min="40" data-slider-max="400" step="1" value="400" required></label>
   </div>
-  <p id="misskey-lifetime-help" class="metadata">0秒（初期値）：起動・有効化時に直近の採用可能なノートを取得し、時間で消さず上限まで保持します。新着が来ると最古のカードを入れ替えます。同じ投稿者の上限に達した場合は、その人の最古カードを入れ替えます。時間指定は5〜120秒です。</p>
+  <p id="misskey-lifetime-help" class="metadata">0秒（初期値）：起動・有効化時に直近の採用可能なノートを取得し、時間で消さず上限まで保持します。新着が来ると最古のカードを入れ替えます。同じ投稿者の上限に達した場合は、その人の最古カードを入れ替えます。各数値はスライダーの範囲を超えて直接入力できます。</p>
   <details class="misskey-moderation"><summary>除外する語句・投稿者</summary>
    <label for="misskey-words">追加の除外語句（1行に1つ・最大128件）</label><textarea id="misskey-words" rows="5" spellcheck="false"></textarea>
    <p class="metadata">初期辞書の脅迫表現に加え、ここで指定した語句を部分一致で照合します。引用や否定文も該当する場合があります。画像・動画は読み込まず、CW付き・センシティブ指定のノートは表示しません。</p>

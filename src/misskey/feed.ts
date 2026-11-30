@@ -1,11 +1,11 @@
 import type {MisskeyAvatarSource} from './avatar-source.ts';
 import {emptyMisskeyState,MISSKEY_CARD_LIMIT,MISSKEY_QUEUE_LIMIT,type MisskeyCard,type MisskeyRejectReason,type MisskeySettings,type MisskeyState,type MisskeyStatus} from '../contracts/misskey.ts';
-import {MISSKEY_MAX_AGE_MS,moderateMisskeyNote,validMisskeyId,type MisskeyCandidate} from './moderation.ts';
+import {MISSKEY_MAX_AGE_MS,moderateMisskeyNote,reformatMisskeyNote,validMisskeyId,type MisskeyCandidate,type MisskeyRetainedContent} from './moderation.ts';
 import {validateMisskeySettings} from './settings.ts';
 
 const DEDUPE_TTL=600_000,DEDUPE_LIMIT=2048,USER_COOLDOWN=10_000,USER_LIMIT=4096;
 const PUBLISH_INTERVAL=250,PROMOTION_INTERVAL=500,INGRESS_BURST=40;
-interface QueuedNote {note:MisskeyCandidate;createdAtMs:number;fingerprint:string;avatarSource?:MisskeyAvatarSource}
+interface QueuedNote {note:MisskeyCandidate;content:MisskeyRetainedContent;createdAtMs:number;fingerprint:string;avatarSource?:MisskeyAvatarSource}
 
 /** One bounded owner for moderation and display lifetime. No raw note bodies,
  * network objects, timers, or external images survive ingestion. */
@@ -16,6 +16,7 @@ export class MisskeyFeed {
   // Active content remains deduplicated even after the short-term cache expires.
   private readonly activeFingerprints=new Map<string,string>();
   private readonly activeAvatars=new Map<string,MisskeyAvatarSource>();
+  private readonly activeContents=new Map<string,MisskeyRetainedContent>();
   private readonly seenIds=new Map<string,number>();
   private readonly seenContents=new Map<string,number>();
   private readonly users=new Map<string,number>();
@@ -53,8 +54,28 @@ export class MisskeyFeed {
   }
   private time():number {
     const value=this.now();
-    if(Number.isFinite(value))this.lastTime=Math.max(this.lastTime,Math.max(0,Math.min(Number.MAX_SAFE_INTEGER,Math.floor(value))));
+    if(Number.isFinite(value))this.lastTime=Math.max(this.lastTime,Math.max(0,Math.min(Number.MAX_SAFE_INTEGER-1,Math.floor(value))));
     return this.lastTime;
+  }
+  private expiresAt(now:number):number|null {
+    return this.configuration.lifetimeMs===0?null:now+Math.min(this.configuration.lifetimeMs,Number.MAX_SAFE_INTEGER-now);
+  }
+  private slotCount():number{return Math.max(MISSKEY_CARD_LIMIT,this.configuration.maxCards);}
+  private allocateSlot(occupied:Set<number>):number {
+    const count=this.slotCount();let slot=this.nextSlot%count;
+    // The count is operator-controlled. Search only actual occupants, never
+    // allocate or iterate through a potentially enormous configured capacity.
+    for(let i=0;i<=occupied.size;i++){
+      if(!occupied.has(slot)){
+        this.nextSlot=slot<count-1?slot+1:0;
+        return slot;
+      }
+      slot=slot<count-1?slot+1:0;
+    }
+    throw new Error('MISSKEY_SLOT_INVARIANT');
+  }
+  private forgetActive(id:string):void {
+    this.activeFingerprints.delete(id);this.activeAvatars.delete(id);this.activeContents.delete(id);
   }
   private applyScope():void {
     this.state.instanceUrl=this.configuration.instanceUrl;this.state.hashtag=this.configuration.hashtag;
@@ -83,12 +104,12 @@ export class MisskeyFeed {
     for(const [key,time] of cache){if(time>before)break;cache.delete(key);}
   }
   private discardAll():void {
-    this.queue=[];this.state.cards=[];this.activeFingerprints.clear();this.activeAvatars.clear();
+    this.queue=[];this.state.cards=[];this.activeFingerprints.clear();this.activeAvatars.clear();this.activeContents.clear();
   }
   private maintain(now:number):void {
     const live=this.state.cards.filter(card=>{
       if(card.expiresAt===null||card.expiresAt>now)return true;
-      this.activeFingerprints.delete(card.id);this.activeAvatars.delete(card.id);return false;
+      this.forgetActive(card.id);return false;
     });
     if(live.length!==this.state.cards.length){this.state.cards=live;this.dirty=true;}
     const queued=this.queue.filter(item=>{
@@ -117,24 +138,41 @@ export class MisskeyFeed {
       const evicted=own.length>=this.configuration.maxPerUser?own[0]:full?this.state.cards[0]:undefined;
       if(evicted){
         this.state.cards=this.state.cards.filter(card=>card.id!==evicted.id);
-        this.activeFingerprints.delete(evicted.id);this.activeAvatars.delete(evicted.id);
+        this.forgetActive(evicted.id);
         slot=evicted.slot;
       }
     }
-    if(slot===undefined){
-      const occupied=new Set(this.state.cards.map(card=>card.slot));
-      for(let i=0;i<MISSKEY_CARD_LIMIT;i++){
-        const candidate=(this.nextSlot+i)%MISSKEY_CARD_LIMIT;
-        if(!occupied.has(candidate)){slot=candidate;break;}
-      }
-    }
-    if(slot===undefined)throw new Error('MISSKEY_SLOT_INVARIANT');
+    if(slot===undefined)slot=this.allocateSlot(new Set(this.state.cards.map(card=>card.slot)));
     this.queue.shift();
-    const card:MisskeyCard={...next.note,shownAt:now,expiresAt:indefinite?null:now+this.configuration.lifetimeMs,slot};
+    const card:MisskeyCard={...next.note,shownAt:now,expiresAt:this.expiresAt(now),slot};
     this.activeFingerprints.set(card.id,next.fingerprint);
     if(next.avatarSource)this.activeAvatars.set(card.id,next.avatarSource);
-    this.state.cards.push(card);this.nextSlot=(slot+1)%MISSKEY_CARD_LIMIT;this.lastPromoted=now;this.dirty=true;
+    this.activeContents.set(card.id,next.content);
+    this.state.cards.push(card);this.nextSlot=slot<this.slotCount()-1?slot+1:0;this.lastPromoted=now;this.dirty=true;
     this.state.queued=this.queue.length;
+  }
+  private reconfigureDisplay(previous:MisskeySettings,now:number):void {
+    const counts=new Map<string,number>(),kept:MisskeyCard[]=[];
+    for(const card of [...this.state.cards].reverse()){
+      const content=this.activeContents.get(card.id),note=content&&reformatMisskeyNote(card,content,this.configuration);
+      const count=counts.get(card.userId)??0;
+      if(!note||kept.length>=this.configuration.maxCards||count>=this.configuration.maxPerUser){this.forgetActive(card.id);continue;}
+      counts.set(card.userId,count+1);
+      kept.push({...card,...note,expiresAt:previous.lifetimeMs===this.configuration.lifetimeMs?card.expiresAt:this.expiresAt(now)});
+    }
+    this.state.cards=kept.reverse();
+    const occupied=new Set(this.state.cards.filter(card=>card.slot<this.slotCount()).map(card=>card.slot));
+    for(const card of this.state.cards)if(card.slot>=this.slotCount()){
+      card.slot=this.allocateSlot(occupied);occupied.add(card.slot);
+    }
+    // Timed cards and waiting cards share an author allowance. Indefinite
+    // cards instead allow a bounded waiting replacement for the same author.
+    if(this.configuration.lifetimeMs===0)counts.clear();
+    this.queue=this.queue.flatMap(item=>{
+      const note=reformatMisskeyNote(item.note,item.content,this.configuration),count=counts.get(item.note.userId)??0;
+      if(!note||count>=this.configuration.maxPerUser)return [];
+      counts.set(item.note.userId,count+1);return [{...item,note}];
+    });
   }
   configure(settings:MisskeySettings):void {
     if(this.stopped)return;
@@ -142,7 +180,9 @@ export class MisskeyFeed {
     if(JSON.stringify(clean)===JSON.stringify(previous))return;
     const newInstance=clean.instanceUrl!==previous.instanceUrl;
     const newScope=newInstance||clean.hashtag!==previous.hashtag;
-    this.historyEpoch++;this.configuration=clean;this.discardAll();
+    const now=this.time();this.maintain(now);this.configuration=clean;
+    if(newScope||!clean.enabled||!previous.enabled){this.historyEpoch++;this.discardAll();this.lastPromoted=-Infinity;this.nextSlot=0;}
+    else this.reconfigureDisplay(previous,now);
     if(newScope){this.seenIds.clear();this.seenContents.clear();this.users.clear();this.resumeAfter=0;}
     if(newScope){
       const revision=this.state.revision;
@@ -153,7 +193,7 @@ export class MisskeyFeed {
     this.applyScope();this.state.paused=wasPaused;
     if(!clean.enabled){this.state.status='disabled';this.state.errorCode=null;this.state.retryAt=null;}
     else if(newScope||!previous.enabled){this.state.status='connecting';this.state.errorCode=null;this.state.retryAt=null;}
-    this.lastPromoted=-Infinity;this.nextSlot=0;this.changed(true);
+    this.changed(true);
   }
   ingest(raw:unknown,source:'live'|'recovery'='live'):boolean {
     if(this.stopped||!this.configuration.enabled||this.state.paused)return false;
@@ -177,7 +217,7 @@ export class MisskeyFeed {
     }
     const result=moderateMisskeyNote(raw,this.configuration,now);
     if(!result.ok)return this.count(result.reason);
-    const {note,fingerprint,createdAtMs,avatarSource}=result;
+    const {note,content,fingerprint,createdAtMs,avatarSource}=result;
     if(createdAtMs<this.resumeAfter)return this.count('too-old');
     const duplicate=this.seenContents.get(fingerprint);
     if(duplicate!==undefined&&now-duplicate<DEDUPE_TTL||
@@ -196,7 +236,7 @@ export class MisskeyFeed {
     this.remember(this.seenIds,note.id,now,DEDUPE_LIMIT);
     this.seenContents.delete(fingerprint);this.remember(this.seenContents,fingerprint,now,DEDUPE_LIMIT);
     this.users.delete(note.userId);this.remember(this.users,note.userId,now,USER_LIMIT);
-    this.queue.push({note,createdAtMs,fingerprint,avatarSource});this.state.accepted=Math.min(Number.MAX_SAFE_INTEGER,this.state.accepted+1);
+    this.queue.push({note,content,createdAtMs,fingerprint,avatarSource});this.state.accepted=Math.min(Number.MAX_SAFE_INTEGER,this.state.accepted+1);
     this.promote(now);this.changed();return true;
   }
   /** Initial pages arrive newest first. Admit only enough older notes to fill
@@ -216,16 +256,14 @@ export class MisskeyFeed {
       this.state.received=Math.min(Number.MAX_SAFE_INTEGER,this.state.received+1);
       const result=moderateMisskeyNote(item,this.configuration,now,true);
       if(!result.ok){this.state.rejected[result.reason]=Math.min(Number.MAX_SAFE_INTEGER,(this.state.rejected[result.reason]??0)+1);continue;}
-      const {note,fingerprint,createdAtMs,avatarSource}=result;
+      const {note,content,fingerprint,createdAtMs,avatarSource}=result;
       if(createdAtMs<this.resumeAfter||ids.has(note.id)||this.seenIds.has(note.id)||fingerprints.has(fingerprint)||this.seenContents.has(fingerprint))continue;
       if((users.get(note.userId)??0)>=this.configuration.maxPerUser)continue;
-      let slot=this.nextSlot;
-      for(let i=0;i<MISSKEY_CARD_LIMIT&&occupied.has(slot);i++)slot=(slot+1)%MISSKEY_CARD_LIMIT;
-      if(occupied.has(slot))break;
-      occupied.add(slot);this.nextSlot=(slot+1)%MISSKEY_CARD_LIMIT;
+      const slot=this.allocateSlot(occupied);occupied.add(slot);
       historical.push({...note,shownAt:now,expiresAt:null,slot});
       ids.add(note.id);fingerprints.add(fingerprint);users.set(note.userId,(users.get(note.userId)??0)+1);
       this.activeFingerprints.set(note.id,fingerprint);if(avatarSource)this.activeAvatars.set(note.id,avatarSource);
+      this.activeContents.set(note.id,content);
       this.remember(this.seenIds,note.id,now,DEDUPE_LIMIT);
       this.remember(this.seenContents,fingerprint,now,DEDUPE_LIMIT);
       this.state.accepted=Math.min(Number.MAX_SAFE_INTEGER,this.state.accepted+1);
@@ -243,7 +281,7 @@ export class MisskeyFeed {
     this.remember(this.seenIds,id,this.time(),DEDUPE_LIMIT);
     const cards=this.state.cards.filter(card=>card.id!==id),queue=this.queue.filter(item=>item.note.id!==id);
     if(cards.length===this.state.cards.length&&queue.length===this.queue.length)return;
-    this.activeFingerprints.delete(id);this.activeAvatars.delete(id);this.state.cards=cards;this.queue=queue;this.changed(true);
+    this.forgetActive(id);this.state.cards=cards;this.queue=queue;this.changed(true);
   }
   /** Keep deduplication history: reconnect recovery must not resurrect cards
    * which an operator cleared or which disappeared during a connection gap. */

@@ -42,7 +42,7 @@ test('ID and normalized body deduplication survive deletion, clear and recovery,
 });
 
 test('accepted cheers still obey content deduplication, user limits, cooldown and threat filtering in timed mode',()=>{
-  const f=fixture({lifetimeMs:45000});
+  const f=fixture({lifetimeMs:45000,maxPerUser:1});
   expect(f.feed.ingest(f.note('1','a','w'.repeat(20)+' #音朝生'))).toBe(true);
   expect(f.feed.ingest(f.note('2','b','ｗ'.repeat(20)+' #音朝生'))).toBe(false);
   const cheer=f.note('3','a','きた'+'あ'.repeat(30)+'！ #音朝生');
@@ -95,7 +95,7 @@ for(const change of ['hashtag','instance','disable-enable'] as const)test(`opera
   expect(f.feed.snapshot().paused).toBe(false);expect(f.feed.ingest(note)).toBe(true);
 });
 
-test('runtime reconfiguration rechecks policy by clearing active notes and keeps same-instance dedupe',()=>{
+test('runtime reconfiguration removes disallowed notes and keeps same-instance dedupe',()=>{
   const f=fixture();f.feed.ingest(f.note('1'));f.feed.configure({...f.settings,blockedWords:['場面']});
   expect(f.feed.trackedNoteIds).toEqual([]);expect(f.feed.ingest(f.note('2'))).toBe(false);
   expect(f.feed.snapshot().rejected['blocked-word']).toBe(1);
@@ -103,7 +103,7 @@ test('runtime reconfiguration rechecks policy by clearing active notes and keeps
   expect(f.feed.ingest(f.note('1'))).toBe(false);
   f.feed.configure({...f.settings,instanceUrl:'https://misskey.example.com'});expect(f.feed.ingest(f.note('1'))).toBe(true);
   expect(f.feed.snapshot().cards[0]?.url).toBe('https://misskey.example.com/notes/1');
-  const before=f.feed.settings;expect(()=>f.feed.configure({...before,maxCards:31})).toThrow();expect(f.feed.settings).toEqual(before);
+  const before=f.feed.settings;expect(()=>f.feed.configure({...before,maxCards:0})).toThrow();expect(f.feed.settings).toEqual(before);
 });
 
 test('scope changes re-evaluate previous rejections while clear and edit tombstones survive policy changes',()=>{
@@ -258,12 +258,12 @@ test('a waiting replacement is bounded and deletion never removes the still-visi
   f.feed.clear();expect(f.feed.trackedNoteIds).toEqual([]);
 });
 
-test('changing lifetime or moderation keeps the existing clear-on-settings-change policy',()=>{
+test('changing lifetime preserves existing cards and gives them the new duration from the saved change',()=>{
   const f=fixture({lifetimeMs:0});
   f.feed.ingest(f.note('1'));
+  const shownAt=f.feed.snapshot().cards[0]!.shownAt;f.advance(3_600_000);
   f.feed.configure({...f.settings,lifetimeMs:5000});
-  expect(f.feed.snapshot().cards).toEqual([]);
-  f.feed.ingest(f.note('2'));expect(f.feed.snapshot().cards[0]?.expiresAt).toBe(f.now+5000);
+  expect(f.feed.snapshot().cards[0]).toMatchObject({id:'1',shownAt,expiresAt:f.now+5000});
   f.advance(5000);expect(f.feed.snapshot().cards).toEqual([]);
   f.feed.configure(f.settings);f.feed.ingest(f.note('3'));
   f.feed.configure({...f.settings,blockedWords:['場面']});
@@ -284,7 +284,7 @@ test('initial history fills thirty slots immediately with newest eligible notes 
  expect(f.feed.snapshot().cards.map(c=>c.id)).toEqual([...Array.from({length:28},(_,i)=>String(27-i)),'live','new']);
 });
 test('initial history applies author, visibility, block and tombstone rules and cannot return after clear or pause',()=>{
- const f=fixture({lifetimeMs:0,maxCards:3,blockedUsers:['blocked']});
+ const f=fixture({lifetimeMs:0,maxCards:3,maxPerUser:1,blockedUsers:['blocked']});
  const old=(id:string,userId?:string)=>({...f.note(id,userId),createdAt:new Date(f.now-86400000).toISOString()});
  const generation=f.feed.historyGeneration;f.feed.remove('deleted');
  expect(f.feed.seedLatest([old('deleted'),old('blocked','blocked'),{...old('home'),visibility:'home'},old('newest','same'),old('older','same'),old('another')],generation)).toBe('more');
@@ -296,7 +296,7 @@ test('initial history applies author, visibility, block and tombstone rules and 
 });
 
 test('indefinite mode still filters cheers and cooldown, then replaces only the oldest card of that author',()=>{
-  const f=fixture({lifetimeMs:0});
+  const f=fixture({lifetimeMs:0,maxPerUser:1});
   expect(f.feed.ingest(f.note('1','a','w'.repeat(20)+' #音朝生'))).toBe(true);
   expect(f.feed.ingest(f.note('2','b','ｗ'.repeat(20)+' #音朝生'))).toBe(false);
   const cheer=f.note('3','a','きた'+'あ'.repeat(30)+'！ #音朝生');
@@ -322,4 +322,77 @@ test('initial history and live replacement both authorize only visible avatar re
  const current=f.feed.snapshot().cards[0]!.avatarKey!;
  expect(f.feed.avatarSource(current)?.url).toBe('https://cdn.example.com/new.gif');
  f.feed.clear();expect(f.feed.avatarSource(current)).toBeUndefined();
+});
+
+test('saving display settings keeps cards, queued notes, avatars and pending history while expanding full sanitized text',()=>{
+ const f=fixture({maxCharacters:40,lifetimeMs:0});
+ const full='w'.repeat(3000)+' #音朝生',raw=f.note('visible','a',full);
+ f.feed.ingest({...raw,user:{...raw.user,avatarUrl:'https://cdn.example.com/avatar.gif'}});
+ f.feed.ingest(f.note('queued','b'));
+ const before=f.feed.snapshot(),generation=f.feed.historyGeneration,first=before.cards[0]!;
+ expect(first.text).toHaveLength(40);expect(first.truncated).toBe(true);
+ f.feed.configure({...f.settings,maxCards:50,maxCharacters:4000,maxPerUser:5});
+ const after=f.feed.snapshot();
+ expect(after).toMatchObject({status:before.status,queued:1,received:before.received,accepted:before.accepted});
+ expect(after.cards[0]).toEqual({...first,text:full,truncated:false});
+ expect(f.feed.historyGeneration).toBe(generation);expect(f.feed.avatarSource(first.avatarKey!)?.url).toBe('https://cdn.example.com/avatar.gif');
+ expect(f.feed.seedLatest([f.note('history','c')],generation)).toBe('more');
+ f.advance(500);expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['history','visible','queued']);
+ expect(parseMisskeyState(f.feed.snapshot())).not.toBeNull();
+});
+
+test('policy saves remove only newly disallowed cards and inspect full text beyond the displayed preview',()=>{
+ const f=fixture({maxCharacters:40,includeHome:true,localOnly:false});
+ const remote=f.note('remote');
+ f.feed.seedLatest([
+  f.note('keep'),{...f.note('home'),visibility:'home'},
+  {...remote,user:{...remote.user,host:'other.example.com'}},
+  f.note('blocked-user','blocked'),f.note('blocked-text','other','w'.repeat(100)+' secret-marker #音朝生'),
+ ],f.feed.historyGeneration);
+ const keep=f.feed.snapshot().cards.find(card=>card.id==='keep')!;
+ expect(f.feed.snapshot().cards).toHaveLength(5);
+ f.feed.configure({...f.settings,includeHome:false,localOnly:true,blockedUsers:['blocked'],blockedWords:['secret marker']});
+ expect(f.feed.snapshot().cards).toEqual([keep]);expect(f.feed.trackedNoteIds).toEqual(['keep']);
+ f.feed.configure({...f.settings,maxCharacters:100});
+ expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['keep']);
+ expect(f.feed.ingest(f.note('blocked-text','other','w'.repeat(100)+' secret-marker #音朝生'),'recovery')).toBe(false);
+});
+
+test('reducing display and author limits retains the newest eligible cards without changing retained identity',()=>{
+ const f=fixture({maxCards:40,maxPerUser:3});
+ const notes=Array.from({length:40},(_,i)=>f.note(String(i),i<6?'same':'u'+i));
+ f.feed.seedLatest(notes,f.feed.historyGeneration);
+ const prior=f.feed.snapshot().cards;
+ expect(prior).toHaveLength(37);
+ f.feed.configure({...f.settings,maxCards:30,maxPerUser:1});
+ const after=f.feed.snapshot().cards;
+ expect(after).toHaveLength(30);expect(after.filter(card=>card.userId==='same')).toHaveLength(1);
+ expect(after.map(card=>card.id)).toEqual(prior.filter(card=>card.userId!=='same'||card.id==='0').slice(-30).map(card=>card.id));
+ expect(new Set(after.map(card=>card.slot)).size).toBe(30);expect(after.every(card=>card.slot<30)).toBe(true);
+ expect(parseMisskeyState(f.feed.snapshot())).not.toBeNull();
+});
+
+test('manual display counts beyond thirty allocate distinct slots and replace the oldest at the configured capacity',()=>{
+ const f=fixture({maxCards:105,maxPerUser:10});
+ expect(f.feed.seedLatest(Array.from({length:100},(_,i)=>f.note(String(i))),f.feed.historyGeneration)).toBe('more');
+ for(let i=100;i<105;i++){f.feed.ingest(f.note(String(i)));f.advance(500);}
+ let cards=f.feed.snapshot().cards;
+ expect(cards).toHaveLength(105);expect(new Set(cards.map(card=>card.slot)).size).toBe(105);
+ expect(cards.some(card=>card.slot===104)).toBe(true);
+ const oldest=cards[0]!;
+ f.feed.ingest(f.note('replacement'));cards=f.feed.snapshot().cards;
+ expect(cards).toHaveLength(105);expect(cards.some(card=>card.id===oldest.id)).toBe(false);
+ expect(cards.at(-1)).toMatchObject({id:'replacement',slot:oldest.slot});
+ expect(parseMisskeyState(f.feed.snapshot())).not.toBeNull();
+});
+
+test('very large capacity allocates only occupied slots and long display durations keep safe finite timestamps',()=>{
+ const f=fixture({maxCards:Number.MAX_SAFE_INTEGER,maxPerUser:Number.MAX_SAFE_INTEGER,lifetimeMs:Number.MAX_SAFE_INTEGER});
+ f.feed.ingest(f.note('1'));f.advance(500);f.feed.ingest(f.note('2'));
+ expect(f.feed.snapshot().cards.map(card=>card.slot)).toEqual([0,1]);
+ expect(f.feed.snapshot().cards.every(card=>card.expiresAt===Number.MAX_SAFE_INTEGER)).toBe(true);
+ expect(parseMisskeyState(f.feed.snapshot())).not.toBeNull();
+ f.feed.configure({...f.feed.settings,maxCards:1,lifetimeMs:1});
+ expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['2']);
+ f.advance(1);expect(f.feed.snapshot().cards).toEqual([]);
 });

@@ -1,10 +1,10 @@
 import {expect,test} from 'bun:test';
 import {DEFAULT_MISSKEY_SETTINGS,normalizeMisskeyInstance,validateMisskeySettings} from '../../src/misskey/settings.ts';
 
-test('Misskey defaults are public, local, disabled and bounded; input normalization retains hashtag case',()=>{
+test('Misskey defaults use the selected display values; input normalization retains hashtag case',()=>{
   expect(validateMisskeySettings(DEFAULT_MISSKEY_SETTINGS)).toMatchObject({
     enabled:false,instanceUrl:'https://otomad.site',hashtag:'音朝生',localOnly:true,includeHome:false,
-    maxCards:30,maxPerUser:1,lifetimeMs:0,maxCharacters:180,
+    maxCards:30,maxPerUser:3,lifetimeMs:0,maxCharacters:400,
   });
   const value=validateMisskeySettings({...DEFAULT_MISSKEY_SETTINGS,instanceUrl:' HTTPS://OTOMAD.SITE/ ',hashtag:' #音朝生 ',blockedWords:['禁止','禁止'],blockedUsers:['user-1','user-1']});
   expect(value.instanceUrl).toBe('https://otomad.site');expect(value.hashtag).toBe('音朝生');
@@ -24,10 +24,11 @@ test('Misskey instance rejects credentials, explicit ports, paths, local address
   expect(normalizeMisskeyInstance('https://misskey.example.com')).toBe('https://misskey.example.com');
 });
 
-test('Misskey settings reject missing fields, unknown keys, wrong types, and all documented limits',()=>{
+test('Misskey settings reject missing fields, unknown keys, wrong types, and invalid numeric domains',()=>{
   for(const patch of [
-    {enabled:1},{localOnly:'true'},{includeHome:undefined},{extra:true},{maxCards:0},{maxCards:31},
-    {maxPerUser:0},{maxPerUser:4},{lifetimeMs:4999},{lifetimeMs:120001},{maxCharacters:39},{maxCharacters:401},
+    {enabled:1},{localOnly:'true'},{includeHome:undefined},{extra:true},{maxCards:0},{maxCards:-1},
+    {maxPerUser:0},{maxPerUser:1.5},{lifetimeMs:-1},{lifetimeMs:1.5},{maxCharacters:0},{maxCharacters:1.5},
+    {maxCards:Number.MAX_SAFE_INTEGER+1},{maxPerUser:Infinity},{maxCharacters:NaN},{lifetimeMs:Number.MAX_SAFE_INTEGER+1},
     {maxCards:1.5},{maxCards:NaN},{hashtag:''},{hashtag:'two tags'},{hashtag:'x\u200by'},{hashtag:'a'.repeat(129)},
     {blockedWords:['']},{blockedWords:['a'.repeat(65)]},{blockedWords:Array(129).fill('x')},{blockedWords:['x\ny']},
     {blockedUsers:['@someone']},{blockedUsers:Array(257).fill('1')},{blockedUsers:['a'.repeat(129)]},
@@ -41,10 +42,22 @@ test('validated lists are independent from caller mutations',()=>{
   expect(output.blockedWords).toEqual(['禁止']);expect(output.blockedUsers).toEqual(['user1']);
 });
 
-test('zero is the only no-expiry setting and the existing timed range remains valid',()=>{
-  for(const lifetimeMs of [0,5000,45000,120000])expect(validateMisskeySettings({...DEFAULT_MISSKEY_SETTINGS,lifetimeMs}).lifetimeMs).toBe(lifetimeMs);
-  for(const lifetimeMs of [-1,1,1000,4999,120001,NaN,Infinity,null,'0'])
+test('all nonnegative millisecond durations are accepted independently of slider bounds',()=>{
+  for(const lifetimeMs of [0,1,1000,4999,5000,45000,120000,120001,3600000,Number.MAX_SAFE_INTEGER])
+    expect(validateMisskeySettings({...DEFAULT_MISSKEY_SETTINGS,lifetimeMs}).lifetimeMs).toBe(lifetimeMs);
+  for(const lifetimeMs of [-1,0.5,NaN,Infinity,null,'0',Number.MAX_SAFE_INTEGER+1])
     expect(()=>validateMisskeySettings({...DEFAULT_MISSKEY_SETTINGS,lifetimeMs})).toThrow('MISSKEY_SETTINGS_INVALID');
+});
+
+test('saved numeric values can exceed slider bounds or use positive text limits below the slider range',()=>{
+  for(const values of [
+    {maxCards:100,maxPerUser:10,maxCharacters:4000},
+    {maxCards:1,maxPerUser:1,maxCharacters:1},
+    {maxCards:Number.MAX_SAFE_INTEGER,maxPerUser:Number.MAX_SAFE_INTEGER,maxCharacters:Number.MAX_SAFE_INTEGER},
+  ])expect(validateMisskeySettings({...DEFAULT_MISSKEY_SETTINGS,...values})).toMatchObject(values);
+  // Updating defaults never rewrites settings the operator already saved.
+  expect(validateMisskeySettings({...DEFAULT_MISSKEY_SETTINGS,maxPerUser:1,maxCharacters:180}))
+    .toMatchObject({maxPerUser:1,maxCharacters:180});
 });
 test('Japanese default and explicitly saved old hashtag remain independent',()=>{
  expect(DEFAULT_MISSKEY_SETTINGS.hashtag).toBe('音朝生');

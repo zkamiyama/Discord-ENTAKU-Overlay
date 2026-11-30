@@ -84,6 +84,30 @@ test('Dock pause and clear remain available while a source change is awaiting sa
 
 test.describe('Dock source configuration without external connections',()=>{
  test.use({misskeyFixture:false});
+ test('numerical defaults and manual values are independent of slider bounds',async({page,request})=>{
+  await page.goto('/dock');await expect(page.locator('#misskey-save')).toBeEnabled();
+  await page.locator('#misskey-advanced > summary').click();
+  const fields=[['max','30','45','30'],['per-user','3','8','3'],['lifetime','0','240','120'],['characters','400','1200','400']] as const;
+  for(const [id,initial,value,sliderMax] of fields){
+   const input=page.locator('#misskey-'+id);
+   await expect(input).toHaveValue(initial);
+   expect(await input.getAttribute('max')).toBeNull();
+   await expect(page.locator('#misskey-'+id+'-slider')).toHaveAttribute('max',sliderMax);
+   await input.fill(value);
+  }
+  await page.locator('#misskey-save').click();
+  await expect(page.locator('#misskey-feedback')).toContainText('保存しました');
+  expect((await (await request.get('/api/misskey/settings')).json()).settings).toMatchObject({
+   maxCards:45,maxPerUser:8,lifetimeMs:240_000,maxCharacters:1200,
+  });
+  await page.reload();await expect(page.locator('#misskey-save')).toBeEnabled();
+  for(const [id,,value] of fields)await expect(page.locator('#misskey-'+id)).toHaveValue(value);
+  await page.locator('#misskey-advanced > summary').click();
+  await page.locator('#misskey-lifetime').fill('1');await page.locator('#misskey-characters').fill('12');
+  await page.locator('#misskey-save').click();
+  await expect(page.locator('#misskey-feedback')).toContainText('保存しました');
+  expect((await (await request.get('/api/misskey/settings')).json()).settings).toMatchObject({lifetimeMs:1000,maxCharacters:12});
+ });
  test('instance and hashtag inputs normalize, persist across reload, and reject invalid sources without changing settings',async({page,request})=>{
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto('/dock');await expect(page.locator('#transport')).toHaveText('接続済み');
@@ -139,6 +163,41 @@ test.describe('Dock source configuration without external connections',()=>{
   await expect(page.locator('#misskey-tag')).toHaveValue(saved.settings.hashtag);
   await expect(page.locator('#misskey-status')).toContainText('停止中');expect(errors).toEqual([]);
  });
+});
+
+test('saving display settings preserves visible cards and supports more than thirty cards',async({page,request,context})=>{
+ test.setTimeout(90000);
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/dock');await expect(page.locator('#misskey-save')).toBeEnabled();
+ await page.locator('#misskey-advanced > summary').click();
+ await page.locator('#misskey-lifetime').fill('0');await page.locator('#misskey-save').click();
+ await expect(page.locator('#misskey-feedback')).toContainText('保存しました');
+ const overlay=await context.newPage();overlay.on('pageerror',error=>errors.push(error.message));
+ await overlay.goto('/overlay');const scene=overlay.locator('#scene');
+ await expect(scene).toHaveAttribute('data-studio-status','READY');
+ await request.post('http://127.0.0.1:31341/',{data:{action:'seed',count:5}});
+ await expect(scene).toHaveAttribute('data-misskey-cards','5');
+ const before=(await (await request.get('/api/misskey')).json()).cards;
+ await page.locator('#misskey-max').fill('45');await page.locator('#misskey-per-user').fill('8');
+ await page.locator('#misskey-characters').fill('800');await page.locator('#misskey-lifetime').fill('240');
+ const saved=page.waitForResponse(response=>response.url().endsWith('/api/misskey/settings')&&response.request().method()==='POST');
+ await page.locator('#misskey-save').click();expect((await saved).ok()).toBe(true);
+ await expect(page.locator('#misskey-status')).toContainText('受信中');
+ await expect(scene).toHaveAttribute('data-misskey-cards','5');
+ const after=(await (await request.get('/api/misskey')).json()).cards;
+ expect(after.map((card:{id:string})=>card.id)).toEqual(before.map((card:{id:string})=>card.id));
+ expect(after.every((card:{expiresAt:number|null})=>card.expiresAt!==null)).toBe(true);
+ await request.post('http://127.0.0.1:31341/',{data:{action:'seed',count:30}});
+ await expect(scene).toHaveAttribute('data-misskey-cards','35');
+ await expect(scene).toHaveAttribute('data-misskey-allocated','35');
+ const expanded=(await (await request.get('/api/misskey')).json()).cards;
+ expect(new Set(expanded.map((card:{slot:number})=>card.slot)).size).toBe(35);
+ await overlay.screenshot({path:'.work/misskey-settings-retained.png'});
+ await page.locator('#misskey-max').fill('2');await page.locator('#misskey-save').click();
+ await expect(scene).toHaveAttribute('data-misskey-cards','2');
+ const retained=(await (await request.get('/api/misskey')).json()).cards;
+ expect(retained.map((card:{id:string})=>card.id)).toEqual(expanded.slice(-2).map((card:{id:string})=>card.id));
+ expect(errors).toEqual([]);
 });
 
 test('zero seconds is saved and oldest cards are replaced at the configured capacity',async({page,request,context})=>{

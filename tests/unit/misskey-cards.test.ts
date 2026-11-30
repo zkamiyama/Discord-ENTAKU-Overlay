@@ -82,13 +82,34 @@ test('30-slot churn shares one plane and dispose releases it plus every material
   expect(view.stats.allocated).toBe(0);expect(view.root.children).toHaveLength(0);
 });
 
+test('more than thirty cards render and shrinking or clearing the set releases unused slot resources',()=>{
+  const view=new MisskeyCards(canvasFactory),cards=Array.from({length:48},(_,slot)=>({...card(slot),text:'本文を十分に長くしたカードです。'.repeat(50)}));
+  view.setState(state(cards));view.prepare(6,0,true,2000);
+  expect(view.stats.visible).toBe(48);expect(view.stats.allocated).toBe(48);expect(view.stats.textureUpdates).toBe(48);
+  const retained=view.root.children.filter(mesh=>mesh.name==='Misskey card slot 0'||mesh.name==='Misskey card slot 40') as CardMesh[];
+  const images=(view.root.children as CardMesh[]).map(mesh=>mesh.material.map!.image as HTMLCanvasElement);
+  const geometries=new Set((view.root.children as CardMesh[]).map(mesh=>mesh.geometry));
+  let disposedTextures=0,disposedMaterials=0;
+  for(const mesh of view.root.children as CardMesh[]){mesh.material.map!.addEventListener('dispose',()=>disposedTextures++);mesh.material.addEventListener('dispose',()=>disposedMaterials++);}
+  view.setState(state([cards[0]!,cards[40]!]));view.prepare(6,0,true,2100);
+  expect(view.stats.visible).toBe(2);expect(view.stats.allocated).toBe(2);expect(view.stats.textureBytes).toBe(2*MISSKEY_TEXTURE_BYTES);
+  expect(disposedTextures).toBe(46);expect(disposedMaterials).toBe(46);
+  expect(view.root.children).toEqual(retained);expect(images.filter(canvas=>canvas.width===0&&canvas.height===0)).toHaveLength(46);
+  expect(geometries.size).toBe(1);expect(view.stats.textureUpdates).toBe(48);
+  view.setState(state([]));view.prepare(6,0,true,2200);
+  expect(view.stats.allocated).toBe(0);expect(view.stats.visible).toBe(0);expect(view.root.children).toHaveLength(0);
+  expect(disposedTextures).toBe(48);expect(disposedMaterials).toBe(48);
+  expect(images.every(canvas=>canvas.width===0&&canvas.height===0)).toBe(true);
+  view.dispose();
+});
+
 test('wall time expires cards even without more network data; stale, clear, and pause hide immediately',()=>{
   const view=new MisskeyCards(canvasFactory),initial=state([card()]);view.setState(initial);view.prepare(6,0,true,2000);
   expect(view.stats.visible).toBe(1);
   view.prepare(6,0,false,2100);expect(view.root.visible).toBe(false);expect(view.stats.visible).toBe(0);
   view.prepare(6,0,true,2200);expect(view.stats.visible).toBe(1);
   view.setState({...initial,paused:true});expect(view.root.visible).toBe(false);
-  view.setState(initial);view.prepare(6,0,true,31000);expect(view.stats.visible).toBe(0);
+  view.setState(initial);view.prepare(6,0,true,31000);expect(view.stats.visible).toBe(0);expect(view.stats.allocated).toBe(0);
   view.setState(null);expect(view.root.visible).toBe(false);expect(view.stats.visible).toBe(0);
   view.dispose();
 });

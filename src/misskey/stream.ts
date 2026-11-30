@@ -400,7 +400,9 @@ export class MisskeyStream {
 
   private reconcileCaptures(): void {
     if (!this.acknowledged || !this.socket || !this.current(this.epoch)) return;
-    const wanted = new Set(this.feed.trackedNoteIds.slice(0, 90).filter(noteId));
+    // Every displayed card needs deletion/edit notifications, including
+    // cards beyond the slider's suggested range.
+    const wanted = new Set(this.feed.trackedNoteIds.filter(noteId));
     const epoch = this.epoch;
     for (const id of this.captured) if (!wanted.has(id)) {
       this.captured.delete(id);
