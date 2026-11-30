@@ -2,7 +2,7 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {AvatarStore} from '../assets/store.ts';
-import {isGaussianProfile} from '../assets/avatar-profile.ts';
+import {isGaussianProfile,isMeshProfile} from '../assets/avatar-profile.ts';
 import {safeGaussianPath,gaussianFileByteLimit} from '../assets/gaussian-profile.ts';
 import {StudioStore} from '../studio/store.ts';
 import {safeStudioPath} from '../studio/manifest.ts';
@@ -33,6 +33,7 @@ function references(value:EnvironmentConfiguration) {
   for(const object of value.preset.studio.objects)if(object.kind==='model')studios.add(object.bundleId);
   for(const profile of value.preset.avatarProfiles){
     if(isGaussianProfile(profile))gaussians.add(profile.assetId);
+    else if(isMeshProfile(profile))studios.add(profile.assetId);
     else{images.add(profile.assetId);if(profile.back)images.add(profile.back.assetId);}
   }
   for(const person of value.people.identities)if(person.iconAssetId)images.add(person.iconAssetId);
@@ -129,10 +130,10 @@ async function validateStored(content:EnvironmentContent,stores:EnvironmentStore
   await stores.studios.validateDraft(m.preset.studio);
   const profiles=[];
   for(const profile of m.preset.avatarProfiles){
-    const checked=await stores.avatars.validateDraft(profile);
+    const checked=await stores.avatars.validateDraft(profile,stores.studios);
     if(JSON.stringify(checked)!==JSON.stringify(profile))return fail('PROFILE_ASSET_MISMATCH');profiles.push(checked);
   }
-  await stores.avatars.validateProfiles(profiles);
+  await stores.avatars.validateProfiles(profiles,stores.studios);
 }
 async function validateDetached(content:EnvironmentContent):Promise<void> {
   // Disk-backed validation uses the production quotas (the safe-mode memory

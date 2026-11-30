@@ -17,6 +17,12 @@ const world=new OverlayScene(client,renderer);
 const metrics=new FrameMetrics(),gpu=new GpuFrameSampler(renderer.getContext() as WebGL2RenderingContext,metrics.gpu);
 const program=new ProgramRenderer(renderer,world.scene,world.stage,world.camera,world.roster.avatars,world.gaussian);
 (window as unknown as {entakuGaussianDiagnostics:()=>ReturnType<GaussianRuntime['diagnostics']>}).entakuGaussianDiagnostics=()=>world.gaussian.diagnostics();
+(window as unknown as {entakuMeshDiagnostics:()=>unknown}).entakuMeshDiagnostics=()=>({
+ assets:world.meshModels.diagnostics(),
+ instances:[...world.roster.avatars.values()].filter(a=>a.mesh).map(a=>({userId:a.user.userId,...a.mesh!.status,
+  visible:a.root.visible&&a.mesh!.root.visible&&!!a.mesh!.geometryRoot,iconVisible:a.body.visible,
+  position:a.root.position.toArray(),yaw:a.root.rotation.y,geometryId:a.mesh!.geometryRoot?.uuid??null})),
+});
 client.onState=next=>world.apply(next);
 client.onMisskey=state=>world.setMisskey(state);client.watchMisskey();
 client.onNoteIntroduction=state=>noteIntroduction.update(state);client.watchNoteIntroduction();
@@ -56,6 +62,7 @@ function frame(time:number):void{
   publish({...debug,cameraNear:String(near),studioStatus,gaussianRenderStatus:world.gaussian.renderFailed?'FAILED':'READY',gaussianInstances:String(summary.instances),
    gaussianAssets:String(summary.assets),gaussianSelectedSplats:String(summary.selectedSplats),
    meshSpeakerCount:String(world.studio.meshSpeechCount),meshSpeaking:String(world.studio.activeMeshSpeakers),
+   meshAvatarCount:String([...world.roster.avatars.values()].filter(a=>a.mesh).length),
    misskeyCards:String(cards.visible),misskeyAllocated:String(cards.allocated),misskeyTextureBytes:String(cards.textureBytes),misskeyTextureUpdates:String(cards.textureUpdates),misskeyAvatarCount:String(world.misskey.readyAvatars),
    renderCalls:String(renderer.info.render.calls),renderTextures:String(renderer.info.memory.textures)});
   if(state)publish({studioRevision:String(state.studio.revision),composition:state.camera.composition??state.camera.shot.kind,
@@ -64,6 +71,7 @@ function frame(time:number):void{
   if(time>=nextDetailedStatus){
    nextDetailedStatus=time+100;
    publish({gaussianStatus:JSON.stringify([...world.roster.avatars.values()].filter(a=>a.gaussian).map(a=>({userId:a.user.userId,...a.gaussian!.status})))});
+   publish({meshAvatarStatus:JSON.stringify([...world.roster.avatars.values()].filter(a=>a.mesh).map(a=>({userId:a.user.userId,...a.mesh!.status})))});
   }
  }catch(error){
   frameFailed=true;

@@ -41,13 +41,17 @@ export class ProgramRenderer {
     if(split!==this.wasSplit){if(split)exposureRenderer.releaseQuality();else splitRenderer.dispose();this.wasSplit=split;}
     const exposure=state?.studio.exposure??DEFAULT_EXPOSURE,quality=state?.studio.quality??DEFAULT_QUALITY;
     const meterSource=String(visual.renderGeneration);
-    const source=[visual.renderGeneration,visual.meshVisibilityRevision,this.gaussian.membershipRevision,length,offsetZ,visual.root.visible,state?.session.revision??0,state?.studio.tableAnchor.position.join(',')??'',state?.studio.tableAnchor.yawDeg??0,visibleCasterKey([...avatars.values()].map(a=>a.plate))].join('|'),lights=visual.root.visible?visual.authoredLights:0;
+    const meshes=[...avatars.values()].filter(a=>a.root.visible&&a.mesh?.root.visible&&a.mesh.geometryRoot);
+    // A finished asynchronous mesh load and seat/placement changes also change
+    // world shadows and reflection receivers, independently of the studio.
+    const meshKey=meshes.map(a=>[a.mesh!.geometryRoot!.uuid,a.customVersion,a.root.position.toArray().join(','),a.root.rotation.y,Number(a.opacity>=.999)].join(':')).join(';');
+    const source=[visual.renderGeneration,visual.meshVisibilityRevision,this.gaussian.membershipRevision,meshKey,length,offsetZ,visual.root.visible,state?.session.revision??0,state?.studio.tableAnchor.position.join(',')??'',state?.studio.tableAnchor.yawDeg??0,visibleCasterKey([...avatars.values()].map(a=>a.plate))].join('|'),lights=visual.root.visible?visual.authoredLights:0;
     // World-space selection and shadow invalidation are shared by all cameras.
     // Per-view targets remain independent. A moving desk must not reset the
     // retry budget for a persistent GPU/driver failure.
     const measured=exposureRenderer.prepare(scene,camera,exposure,meterSource,lights,time);
     const effectsSource=source+'|'+measured.fallbackLights;
-    const recoverySource=[visual.renderGeneration,this.gaussian.membershipRevision].join('|');
+    const recoverySource=[visual.renderGeneration,this.gaussian.membershipRevision,meshes.map(a=>a.mesh!.geometryRoot!.uuid).join(',')].join('|');
     this.effectsIndex.update(this.renderer,scene,quality,effectsSource,1);
     let report;
     if(split&&panels){

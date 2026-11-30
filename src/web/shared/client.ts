@@ -315,13 +315,13 @@ export class StudioClient {
       return result as T;
     },url.endsWith('/import'),init.method==='POST'?this.transferTimeoutMs:this.requestTimeoutMs);
   }
-  async importStudio(files:readonly File[],entry?:string):Promise<StudioBundle>{
+  async importStudio(files:readonly File[],entry?:string,signal?:AbortSignal):Promise<StudioBundle>{
     this.assertEditable();
     const form=new FormData();
     if(entry)form.set('entry',entry);
     if(files.length===1&&/\.zip$/i.test(files[0]!.name))form.set('archive',files[0]!);
     else for(const file of files)form.append('file:'+(file.webkitRelativePath||file.name),file,file.name);
-    return this.request('/api/studio/import',{method:'POST',body:form},async response=>{
+    return this.request('/api/studio/import',{method:'POST',body:form,signal},async response=>{
       const value=await response.json();if(!response.ok)throw new Error(value.error??'REQUEST_FAILED');return value;
     },true,this.transferTimeoutMs);
   }

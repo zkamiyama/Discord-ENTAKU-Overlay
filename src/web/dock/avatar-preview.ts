@@ -28,8 +28,10 @@ export class AvatarPreview {
   this.stage=deps.stage(canvas);
   // Calibration needs shape, desk clearance and back art, not a second full
   // SSR/GTAO/SSGI pipeline alongside OBS. Native renderer antialiasing stays on.
+  // Display-layer images need no exposure metering or synchronous GPU readback.
   this.stage.qualitySettings={...this.stage.qualitySettings,shadows:'off',ao:'off',reflections:false,gi:'off',fxaa:false,msaa:0};
   this.stage.postSettings={...this.stage.postSettings,enabled:false};
+  this.stage.exposureSettings={...this.stage.exposureSettings,mode:'manual'};
   this.stage.controls.target.set(0,1.25,3.4);this.stage.camera.position.set(0,1.7,1.5);this.stage.controls.update();
   this.stage.onFrame=()=>this.visual?.update(1,.85+.15*Math.sin(performance.now()*.006),0,glowScale());
  }

@@ -1,6 +1,7 @@
 import {Box3,Matrix4,Quaternion,Vector3} from 'three';
-import {avatarEnvelopeBounds,isGaussianProfile,type AvatarProfile} from '../assets/avatar-profile.ts';
+import {avatarEnvelopeBounds,isGaussianProfile,isMeshProfile,type AvatarProfile} from '../assets/avatar-profile.ts';
 import {gaussianBounds} from '../assets/gaussian-profile.ts';
+import {meshBounds} from '../assets/mesh-profile.ts';
 import type {SeatTransform,Vec3} from '../contracts/domain.ts';
 import type {StudioScene} from './manifest.ts';
 
@@ -29,7 +30,7 @@ export function studioAvatarColliders(scene:StudioScene,straightLength:number):B
 }
 export function desiredAvatarAnchor(seat:SeatTransform,profile?:AvatarProfile):Vec3{
  if(!profile)return [...seat.faceAnchor];
- const yaw=seat.baseYawRad,z=isGaussianProfile(profile)?profile.offsetZ:0;
+ const yaw=seat.baseYawRad,z=isGaussianProfile(profile)||isMeshProfile(profile)?profile.offsetZ:0;
  return [seat.faceAnchor[0]+Math.cos(yaw)*profile.offsetX+Math.sin(yaw)*z,seat.faceAnchor[1]+profile.offsetY,seat.faceAnchor[2]-Math.sin(yaw)*profile.offsetX+Math.cos(yaw)*z];
 }
 /** A conservative avatar envelope in table axes, relative to its face anchor.
@@ -37,8 +38,8 @@ export function desiredAvatarAnchor(seat:SeatTransform,profile?:AvatarProfile):V
 export function avatarCollisionBounds(seat:SeatTransform,profile?:AvatarProfile):Box3{
  if(!profile)return new Box3(new Vector3(-.28,-.28,-.28),new Vector3(.28,.28,.28));
  const bounds=avatarEnvelopeBounds(profile);
- if(isGaussianProfile(profile)){
-  const body=gaussianBounds(profile);
+ if(isGaussianProfile(profile)||isMeshProfile(profile)){
+  const body=isGaussianProfile(profile)?gaussianBounds(profile):meshBounds(profile);
   return new Box3(new Vector3(body.left,body.bottom,body.back),new Vector3(body.right,body.top,body.front)).applyMatrix4(new Matrix4().makeRotationY(seat.baseYawRad));
  }
  const radius=Math.max(-bounds.left,bounds.right);

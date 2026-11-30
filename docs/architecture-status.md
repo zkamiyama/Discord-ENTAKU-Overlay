@@ -19,6 +19,7 @@
 | 素材 | AvatarStore、StudioStore、PresetStore | 内容で識別する素材、named preset、インポート検査を扱う |
 | 状態通信 | StatePublisher、StateReceiver、StudioClient | 全状態と差分を検証し、欠落時に再同期する。古い接続からの応答を反映しない |
 | 表示状態 | OverlayScene、ScenePresentation、StudioVisual | 完成済みのスタジオとカメラを組み合わせ、参加者・発話を継続更新する |
+| Meshアバター | MeshAvatarEditor、MeshPreview、MeshAvatarVisual | StudioBundleを参加者へ割り当て、元の階層・PBRを保ち、顔位置を基準に席へ配置する。同じ素材を共有し、個別の材質で透明度・発話表示を更新する |
 | 資源 | ResourceCache、StudioModelRegistry、AlphaFieldQueue | 共有参照、所有者による取り消し、遅れて完了した資源の破棄を扱う |
 | 描画 | ProgramRenderer、GaussianRuntime | 世界座標の影・反射対象を共有し、視点ごとのLoD・ソート・描画先を管理する |
 
@@ -37,6 +38,8 @@ Dockの変更操作、設定・診断・一覧の取得はHTTP本文の読み取
 スタジオの候補が失敗しても、完成済みの表示とカメラ計画を保持する。同じ設定のスタジオ読み込みと画質処理は500ms、2,000ms後に最大2回再試行する。画像workerは64件の受付上限と15秒のタイムアウトを持ち、実行中の処理を取り消した場合はworkerを終了する。画像の取得・デコードとプレビューのコピーにも15秒の期限を設け、遅れて完成したbitmapを閉じる。GLTFLoaderのデコード待ちは120秒または取消で終了し、標準manager・decoderの終了処理と遅れて完成したモデルの破棄を行う。
 
 モデル素材のURL変換と固定codecの取得先を区別し、外部KTX2テクスチャも取得済みの素材へ解決する。テクスチャ参照の拒否や読込失敗を候補モデル全体の失敗として扱う。Dracoは公開preloadを遅延し、native decodeが初期化Promiseの取消と失敗を受け取る。[追加監査](edge-case-audit-2026-11-29.md)に標準APIの制約と回帰試験を記録した。
+
+参加者のMeshアバターは同じGLTFLoaderとStudioModelRegistryを使う。読み込み中・失敗時はアイコンへ戻し、500ms、2,000ms後に最大2回再試行する。操作によるAppSnapshot.revisionの変更で再試行回数をリセットするため、同じ素材の修復後に再適用できる。発話によるseq更新ではリセットしない。PBR本体はスタジオと同じ照明・影・反射・ポスト処理の対象にする。[利用手順](mesh-avatars.md)と[ADR 0035](adr/0035-gltf-pbr-mesh-avatars.md)を参照する。
 
 3DGSは元の大きさのSplatから発話マスクを作り、画面上の距離計算で外側グローを生成する。新しい視点はLoDとソートの準備を進め、初回から描画予算内の選択を使う。分割画面では各描画先の実画素viewportを復元する。[描画パイプライン](render-pipeline.md)と[発話グロー](gaussian-speech-glow.md)に詳細を記載する。
 
@@ -79,6 +82,7 @@ VCチャットのURLによる紹介は独立したDOMカードで、画面幅80%
 | Misskey | 範囲・MFM・重複・歓声とフレーズ反復・投稿者上限・期限、再接続と429、長いRetry-After、型不正なvisibility、補完cursor、遅延応答、削除と反復過負荷、新着順の重なりと奥行き補間・スロット再利用・描画時刻の変化、50枚・100枚のWebGL全景、実Overlayの30枚とSPLIT、画面端の辺の水平・垂直、カメラ移動・roll・左右描画順・非一様scale、3DGS人物との描画順序 |
 | ノート紹介 | URL許可先、匿名公開範囲、全文と寸法、遅延応答、紹介元URLを戻したときの取り消し、取り下げと古いrevision、独立購読、フォーム設定、複数Dock間の設定更新と競合、計測が完了する前の表示防止、保存失敗、再起動、環境パッケージとの往復 |
 | 資源と非同期処理 | 最後の参照解放、古い候補の取り消し、遅れた成功・失敗、worker異常・タイムアウト、描画状態の復元 |
+| Meshアバター | GLBと外部glTF、PBRマップ、スキン・モーフ、顔位置と座席、複数人の材質分離、取消・再試行、保存・プリセット・環境パッケージ |
 | 長時間のドメイン更新 | 16話者、仮想2時間の更新。有限のカメラ値、席予約、診断履歴の上限 |
 | ブラウザ描画 | 初期状態待機、GLB発話停止、Gaussianの発話・遮蔽・複数話者、分割の逆向き視点、CUT、リサイズ、描画予算、ポストエフェクト |
 | 配布 | Linux／Windowsで型検査・単体結合・実行ファイルビルド・起動確認。WindowsでZIP作成と内容検証 |
