@@ -1,7 +1,7 @@
-import {expect,test} from './fixtures.ts';
+import type {APIRequestContext,BrowserContext} from '@playwright/test';
+import {expect,test,type Page} from './fixtures.ts';
 test.use({misskeyFixture:true});
-test('public hashtag cards render in bounded resources, survive split views, and disappear on edits, pause and loss',async({page,request,context})=>{
- test.setTimeout(90000);
+async function thirtyCards(page:Page,request:APIRequestContext,context:BrowserContext){
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/dock');
  await page.locator('#misskey-panel').evaluate((el:HTMLDetailsElement)=>el.open=true);
  await expect(page.locator('#misskey-status')).toContainText('受信中');
@@ -9,10 +9,27 @@ test('public hashtag cards render in bounded resources, survive split views, and
  const scene=overlay.locator('#scene');await expect(scene).toHaveAttribute('data-studio-status','READY');
  await request.post('http://127.0.0.1:31341/',{data:{action:'seed',count:30}});
  await expect(scene).toHaveAttribute('data-misskey-cards','30');await expect(scene).toHaveAttribute('data-misskey-allocated','30');
+ return {errors,overlay,scene};
+}
+// These are separate rendering and lifecycle contracts. Each gets a fresh
+// server/page and the same 90-second budget: slow software rendering must not
+// consume the time reserved for unrelated edits, pause and disconnect checks.
+test('thirty public hashtag cards use bounded resources and retain their textures across rendered frames',async({page,request,context})=>{
+ test.setTimeout(90000);
+ const {errors,overlay,scene}=await thirtyCards(page,request,context);
  expect(Number(await scene.getAttribute('data-misskey-texture-bytes'))).toBe(30*512*256*4);
  const updates=await scene.getAttribute('data-misskey-texture-updates');
- await overlay.waitForTimeout(400);expect(await scene.getAttribute('data-misskey-texture-updates')).toBe(updates);
+ // The production render loop completes before the next rAF boundary. Observe
+ // two rendered frames instead of assuming a fixed sleep produced any frames.
+ await overlay.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+ expect(await scene.getAttribute('data-misskey-texture-updates')).toBe(updates);
  await overlay.screenshot({path:'.work/misskey-cards-overlay.png'});
+ expect(errors).toEqual([]);
+});
+test('thirty public hashtag cards keep their textures when entering and leaving split views',async({page,request,context})=>{
+ test.setTimeout(90000);
+ const {errors,scene}=await thirtyCards(page,request,context);
+ const updates=await scene.getAttribute('data-misskey-texture-updates');
  await page.locator('#camera-settings > summary').click();await page.locator('#camera-split').check();
  const people=page.locator('.person');for(const i of [1,2])await people.nth(i).getByRole('button',{name:'発話 ON',exact:true}).click();
  await expect(scene).toHaveAttribute('data-split-count','2',{timeout:20000});await expect(scene).toHaveAttribute('data-misskey-cards','30');
@@ -20,6 +37,12 @@ test('public hashtag cards render in bounded resources, survive split views, and
  await scene.screenshot({path:'.work/misskey-cards-split.png',omitBackground:true});
  await page.locator('#camera-split').uncheck();
  await expect(scene).toHaveAttribute('data-split-count','1',{timeout:20000});
+ expect(await scene.getAttribute('data-misskey-texture-updates')).toBe(updates);
+ expect(errors).toEqual([]);
+});
+test('public hashtag cards leave diagnostics private and disappear on edits, pause and connection loss',async({page,request,context})=>{
+ test.setTimeout(90000);
+ const {errors,scene}=await thirtyCards(page,request,context);
  const state=await (await request.get('/api/diagnostics')).json();expect(JSON.stringify(state)).not.toContain('音朝生');
  await request.post('http://127.0.0.1:31341/',{data:{action:'edit',id:'1',text:'changed'}});await expect(scene).toHaveAttribute('data-misskey-cards','29');
  await request.post('http://127.0.0.1:31341/',{data:{action:'delete',id:'2'}});await expect(scene).toHaveAttribute('data-misskey-cards','28');

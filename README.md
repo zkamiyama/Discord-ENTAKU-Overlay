@@ -4,7 +4,7 @@ Discordのボイスチャット（VC）参加者を、討論番組のような3D
 
 **まずはDiscordに接続せず、デモで試せます。** Windows版はBunやNode.jsのインストール不要です。
 
-> **v0.1.0（正式版）**：Discordの認可やOBS本体との組み合わせは環境によって動作が異なり、実通話・OBS本体での受け入れ試験と長時間運転の検証は未完了です。最初は配信せずプレビューで確認してください。
+> **v0.1.1（正式版）**：Discordの認可やOBS本体との組み合わせは環境によって動作が異なり、実通話・OBS本体での受け入れ試験と長時間運転の検証は未完了です。最初は配信せずプレビューで確認してください。
 
 ## どんなことができる？
 
@@ -16,13 +16,13 @@ Discordのボイスチャット（VC）参加者を、討論番組のような3D
 - ステージ・描画設定・人物への素材の割り当てを、必要な画像やモデルごと1つのZIPで渡せます。受け取り側はDiscordに接続せず、保存時の出演者で確認できます。[環境パッケージ](docs/environment-package.md)を参照してください。
 - 操作ページの「VC-CHAT」で、参加中のサーバーVCのテキスト投稿を読み取って表示します。本文一覧はDockで確認でき、投稿・送信はしません。
 - 許可したMisskeyインスタンスのノートURLをVCチャットへ貼ると、映像の下から紹介カードが現れます。次のURLで差し替え、Dockから取り下げられます。[ノート紹介](docs/note-introduction.md)でDockからの設定と表示範囲を説明しています。
-- 操作ページの「Misskey」で公開ハッシュタグを購読し、人物の背後に最大30件のカードを浮かべられます。初期接続先はotomad.siteの`#音朝生`、受信は初期状態では無効です。[設定・荒らし対策・検証範囲](docs/misskey-hashtag-cards.md)を参照してください。
+- 操作ページの「Misskey」で公開ハッシュタグを購読し、人物の背後にカードを浮かべられます。表示上限の初期値は30件で、Dockから変更できます。初期接続先はotomad.siteの`#音朝生`、受信は初期状態では無効です。[設定・荒らし対策・検証範囲](docs/misskey-hashtag-cards.md)を参照してください。
 
 ## 1. Windows版を入手する
 
 必要なのはWindows x64のPCです。実際のDiscord通話と連携するときは、同じPCでDiscordデスクトップアプリを起動してください。OBSは配信画面を使う段階で必要です。
 
-v0.1.0の正式版は[最新の正式版](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases/latest)から入手できます。
+v0.1.1の正式版は[最新の正式版](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases/latest)から入手できます。
 
 [GitHub Releases](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases)では、mainへのpushに対する全CIが成功したコミットの開発版をプレリリースとして自動公開します。正式なインストーラーではなく、Bunを内包するZIPです。
 

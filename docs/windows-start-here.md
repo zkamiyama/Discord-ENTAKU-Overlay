@@ -1,6 +1,6 @@
 # ENTAKU Overlay — Windows x64
 
-v0.1.0の正式版です。更新版は[最新の正式版](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases/latest)から取得できます。
+v0.1.1の正式版です。更新版は[最新の正式版](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases/latest)から取得できます。
 
 ## 起動する
 
@@ -15,7 +15,7 @@ OBSのブラウザソースに `http://127.0.0.1:31337/overlay`、カスタム�
 
 ## 配布物と確認事項
 
-このZIPには実行ファイル、起動用CMD、利用案内、ライセンスと整合性検査用ファイルを収録しています。Web素材とランタイムは実行ファイルに内蔵しています。ソースコード、開発資料、サンプル素材はGitHub側にあります。ノート紹介の設定JSONはDockから書き出せます。
+このZIPには実行ファイル、起動用CMD、利用案内、ライセンスと整合性検査用ファイルを収録しています。Web素材とランタイムは実行ファイルに内蔵しています。ソースコード、開発資料、サンプル素材はGitHub側にあります。ノート紹介はDockの「紹介の設定」から編集し、「保存して反映」で保存できます。
 
 [GitHub Releases](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases) の該当リリースにある Source code から、この配布物のソースを取得できます。コミットは `BUILD-INFO.json` に記録されています。ビルド手順と詳しい使い方はソースの `README.md` と `docs/getting-started.md` を参照してください。
 
