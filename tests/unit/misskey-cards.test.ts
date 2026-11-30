@@ -1,8 +1,8 @@
 import {expect,test} from 'bun:test';
 import * as THREE from 'three';
-import {emptyMisskeyState,type MisskeyCard,type MisskeyState} from '../../src/contracts/misskey.ts';
+import {MISSKEY_MAX_TEXT_UNITS,emptyMisskeyState,type MisskeyCard,type MisskeyState} from '../../src/contracts/misskey.ts';
 import {MISSKEY_CARD_WIDTH,misskeyCardPosition} from '../../src/geometry/misskey-card-layout.ts';
-import {MisskeyCards,MISSKEY_CARD_MAX_LINES,MISSKEY_TEXTURE_WIDTH,MISSKEY_TEXTURE_MIN_HEIGHT,MISSKEY_TEXTURE_MAX_HEIGHT,MISSKEY_TEXTURE_MAX_BYTES,misskeyCardLines} from '../../src/web/overlay/misskey-cards.ts';
+import {MisskeyCards,MISSKEY_TEXTURE_WIDTH,MISSKEY_TEXTURE_MIN_HEIGHT,MISSKEY_TEXTURE_MAX_HEIGHT,MISSKEY_TEXTURE_MAX_BYTES,misskeyCardLines} from '../../src/web/overlay/misskey-cards.ts';
 
 const measure=(text:string)=>[...new Intl.Segmenter('ja',{granularity:'grapheme'}).segment(text)].length*20;
 type CardMesh=THREE.Mesh<THREE.PlaneGeometry,THREE.MeshBasicMaterial>;
@@ -34,17 +34,27 @@ function card(slot=0,now=1000):MisskeyCard {
 }
 function state(cards:MisskeyCard[]):MisskeyState{return {...emptyMisskeyState(),status:'live',cards};}
 
-test('line wrapping preserves Japanese combining characters and emoji sequences with a bounded ellipsis',()=>{
+test('line wrapping preserves the complete body, Japanese combining characters, and emoji sequences',()=>{
   const family='👩‍👩‍👧‍👦',kana='か\u3099';
-  expect(misskeyCardLines(family.repeat(3)+kana.repeat(3),measure,60,3)).toEqual({lines:[family.repeat(3),kana.repeat(3)],truncated:false});
-  const long=misskeyCardLines('あいうえおかきくけこさしすせそ',measure,60,2);
-  expect(long).toEqual({lines:['あいう','えお…'],truncated:true});
-  expect(long.lines.every(line=>measure(line)<=60)).toBe(true);
-  expect(misskeyCardLines('あ\nい\n',measure,60,2)).toEqual({lines:['あ','い'],truncated:false});
-  expect(misskeyCardLines('あ\nい\nう',measure,60,2)).toEqual({lines:['あ','い…'],truncated:true});
-  expect(misskeyCardLines('A shared room',measure,120,3)).toEqual({lines:['A','shared','room'],truncated:false});
-  expect(misskeyCardLines('あいう。え',measure,60,3)).toEqual({lines:['あい','う。え'],truncated:false});
-  expect(misskeyCardLines('あい（う',measure,60,3)).toEqual({lines:['あい','（う'],truncated:false});
+  expect(misskeyCardLines(family.repeat(3)+kana.repeat(3),measure,60)).toEqual([family.repeat(3),kana.repeat(3)]);
+  const long=misskeyCardLines('あいうえおかきくけこさしすせそ',measure,60);
+  expect(long).toEqual(['あいう','えおか','きくけ','こさし','すせそ']);
+  expect(long.every(line=>measure(line)<=60)).toBe(true);
+  expect(misskeyCardLines('あ\nい\n',measure,60)).toEqual(['あ','い']);
+  expect(misskeyCardLines('あ\nい\nう',measure,60)).toEqual(['あ','い','う']);
+  expect(misskeyCardLines('A shared room',measure,120)).toEqual(['A','shared','room']);
+  expect(misskeyCardLines('あいう。え',measure,60)).toEqual(['あい','う。え']);
+  expect(misskeyCardLines('あい（う',measure,60)).toEqual(['あい','（う']);
+});
+
+test('a 500-character body is not silently cut by an independent twenty-line limit',()=>{
+  const text='あ'.repeat(500);
+  const wrapped=misskeyCardLines(text,measure,472);
+  expect(wrapped.length).toBeGreaterThan(20);
+  expect(wrapped.join('')).toBe(text);
+  const manyLines=Array.from({length:100},(_,i)=>String(i)).join('\n');
+  expect(manyLines.length).toBeLessThan(500);
+  expect(misskeyCardLines(manyLines,measure,472)).toEqual(manyLines.split('\n'));
 });
 
 test('animation and counter-only updates never redraw text; equal-height content reuses its texture',()=>{
@@ -90,15 +100,38 @@ test('short, medium, and long bodies determine card height while text and header
   expect(view.stats.textures).toBe(3);expect(view.stats.textureUpdates).toBe(3);view.dispose();
 });
 
-test('twenty wrapped lines remain readable and further content ends with a single complete ellipsis',()=>{
-  const twenty=Array.from({length:MISSKEY_CARD_MAX_LINES},()=> '長い本文');
-  expect(misskeyCardLines(twenty.join('\n'),measure,472)).toEqual({lines:twenty,truncated:false});
+test('line breaks preserve all content and boundary whitespace does not add empty card height',()=>{
+  const twenty=Array.from({length:20},()=> '長い本文');
+  expect(misskeyCardLines(twenty.join('\n'),measure,472)).toEqual(twenty);
   const result=misskeyCardLines([...twenty,'続きの本文'].join('\n'),measure,472);
-  expect(result.lines).toHaveLength(20);expect(result.truncated).toBe(true);expect(result.lines.at(-1)).toBe('長い本文…');
+  expect(result).toHaveLength(21);expect(result.at(-1)).toBe('続きの本文');
+  expect(misskeyCardLines('\n\n 短い本文 \n\n\n',measure,472)).toEqual(['短い本文']);
+  expect(misskeyCardLines('話題1\n\n話題2',measure,472)).toEqual(['話題1','','話題2']);
   const wrapped=misskeyCardLines('あ'.repeat(400),measure,472);
-  expect(wrapped.lines.length).toBeGreaterThan(5);expect(wrapped.lines.length).toBeLessThanOrEqual(20);
-  expect(wrapped.lines.join('')).toBe('あ'.repeat(400));expect(wrapped.truncated).toBe(false);
-  for(const limit of [0,21,Infinity,NaN])expect(()=>misskeyCardLines('本文',measure,472,limit)).toThrow('MISSKEY_TEXT_LAYOUT_INVALID');
+  expect(wrapped.length).toBeGreaterThan(5);
+  expect(wrapped.join('')).toBe('あ'.repeat(400));
+  for(const width of [0,-1,Infinity,NaN])expect(()=>misskeyCardLines('本文',measure,width)).toThrow('MISSKEY_TEXT_LAYOUT_INVALID');
+  expect(()=>misskeyCardLines('a'.repeat(MISSKEY_MAX_TEXT_UNITS+1),measure,472)).toThrow('MISSKEY_TEXT_LAYOUT_INVALID');
+});
+
+test('extreme multiline input keeps every body line while bounding raster memory and retaining the content aspect ratio',()=>{
+  const drawn:string[]=[],scales:Array<[number,number]>=[];
+  const source={font:'',measureText:(value:string)=>({width:measure(value)}),
+    fillText(text:string,x:number){if(x===20&&this.font.includes('22px'))drawn.push(text);},
+    scale(x:number,y:number){scales.push([x,y]);}};
+  const context=new Proxy(source,{get:(target,key)=>Reflect.get(target,key)??(()=>{})});
+  const factory=()=>({width:0,height:0,getContext:()=>context} as unknown as HTMLCanvasElement);
+  const view=new MisskeyCards(factory),text='あ\n'.repeat(MISSKEY_MAX_TEXT_UNITS/2-1)+'終';
+  view.setState(state([{...card(),text}]));view.prepare(6,0,true,2000);
+  const mesh=view.root.children[0] as CardMesh,canvas=mesh.material.map!.image as HTMLCanvasElement;
+  expect(drawn.join('\n')).toBe(text);expect(drawn.at(-1)).toBe('終');
+  expect(canvas.width).toBe(MISSKEY_TEXTURE_WIDTH);expect(canvas.height).toBe(MISSKEY_TEXTURE_MAX_HEIGHT);
+  expect(view.stats.textureBytes).toBe(MISSKEY_TEXTURE_MAX_BYTES);
+  expect(mesh.scale.x).toBe(MISSKEY_CARD_WIDTH);
+  const logicalHeight=121+27*drawn.length;
+  expect(mesh.scale.y).toBeCloseTo(MISSKEY_CARD_WIDTH*logicalHeight/MISSKEY_TEXTURE_WIDTH,8);
+  expect(scales.at(-1)).toEqual([1,MISSKEY_TEXTURE_MAX_HEIGHT/logicalHeight]);
+  view.dispose();expect(view.stats.textureBytes).toBe(0);
 });
 
 test('growing and shrinking replace and dispose only the differently sized texture, retaining bounded slot resources',()=>{
@@ -113,11 +146,15 @@ test('growing and shrinking replace and dispose only the differently sized textu
   const longTexture=mesh.material.map!;longTexture.addEventListener('dispose',()=>longDisposed++);
   expect(shortDisposed).toBe(1);expect(longTexture).not.toBe(shortTexture);expect(longTexture.image).toBe(canvas);
   expect(canvas.height).toBe(MISSKEY_TEXTURE_MAX_HEIGHT);expect(view.stats.textureBytes).toBe(MISSKEY_TEXTURE_MAX_BYTES);
+  const longHeight=mesh.scale.y;
+  view.setState(state([{...short,text:'長い本文\n'.repeat(200)}]));view.prepare(6,0,true,2150);
+  expect(mesh.material.map).toBe(longTexture);expect(longDisposed).toBe(0);
+  expect(mesh.scale.y).toBeGreaterThan(longHeight);expect(view.stats.textureBytes).toBe(MISSKEY_TEXTURE_MAX_BYTES);
   view.setState(state([{...short,text:'別の短文'}]));view.prepare(6,0,true,2200);
   expect(longDisposed).toBe(1);expect(mesh.material.map).not.toBe(longTexture);expect(mesh.material.map!.image).toBe(canvas);
   expect(mesh.material).toBe(material);expect(mesh.geometry).toBe(geometry);expect(materialDisposed).toBe(0);
   expect(canvas.height).toBe(MISSKEY_TEXTURE_MIN_HEIGHT);
-  expect(view.stats).toEqual({visible:1,allocated:1,textures:1,textureBytes:512*148*4,textureUpdates:3});
+  expect(view.stats).toEqual({visible:1,allocated:1,textures:1,textureBytes:512*148*4,textureUpdates:4});
   let finalDisposed=0;mesh.material.map!.addEventListener('dispose',()=>finalDisposed++);
   view.dispose();expect(finalDisposed).toBe(1);expect(shortDisposed).toBe(1);expect(longDisposed).toBe(1);expect(materialDisposed).toBe(1);
   expect(canvas.width).toBe(0);expect(canvas.height).toBe(0);expect(view.stats.textureBytes).toBe(0);
@@ -151,7 +188,9 @@ test('more than thirty cards render and shrinking or clearing the set releases u
   let disposedTextures=0,disposedMaterials=0;
   for(const mesh of view.root.children as CardMesh[]){mesh.material.map!.addEventListener('dispose',()=>disposedTextures++);mesh.material.addEventListener('dispose',()=>disposedMaterials++);}
   view.setState(state([cards[0]!,cards[40]!]));view.prepare(6,0,true,2100);
-  expect(view.stats.visible).toBe(2);expect(view.stats.allocated).toBe(2);expect(view.stats.textureBytes).toBe(2*MISSKEY_TEXTURE_MAX_BYTES);
+  expect(view.stats.visible).toBe(2);expect(view.stats.allocated).toBe(2);
+  expect(view.stats.textureBytes).toBeGreaterThan(2*MISSKEY_TEXTURE_WIDTH*MISSKEY_TEXTURE_MIN_HEIGHT*4);
+  expect(view.stats.textureBytes).toBeLessThanOrEqual(2*MISSKEY_TEXTURE_MAX_BYTES);
   expect(disposedTextures).toBe(46);expect(disposedMaterials).toBe(46);
   expect(view.root.children).toEqual(retained);expect(images.filter(canvas=>canvas.width===0&&canvas.height===0)).toHaveLength(46);
   expect(geometries.size).toBe(1);expect(view.stats.textureUpdates).toBe(48);

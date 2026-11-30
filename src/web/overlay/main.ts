@@ -3,10 +3,12 @@ import {ProgramRenderer} from './program-renderer.ts';
 import {FrameMetrics,GpuFrameSampler} from './frame-metrics.ts';
 import {OverlayScene} from './scene.ts';
 import {StudioClient} from '../shared/client.ts';
+import {reloadWebBuild} from '../shared/web-build.ts';
 import type {GaussianRuntime} from '../gaussian/runtime.ts';
 import {NoteIntroductionOverlay} from './note-introduction.ts';
 
 const client=new StudioClient();
+client.onWebUpdate=build=>{if(build)reloadWebBuild(build);};
 const noteIntroduction=new NoteIntroductionOverlay(document.querySelector<HTMLElement>('#note-introduction-layer')!);
 const canvas=document.querySelector<HTMLCanvasElement>('#scene')!;
 // World MSAA and final FXAA belong to QualityRenderer. Spark's alpha-blended

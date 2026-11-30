@@ -22,6 +22,8 @@ export class MisskeyFeed {
   private readonly activeContents=new Map<string,MisskeyRetainedContent>();
   private readonly seenIds=new Map<string,number>();
   private readonly seenContents=new Map<string,number>();
+  // Explicit resume may replay admitted notes, but never a revoked note.
+  private readonly removedIds=new Map<string,number>();
   private readonly users=new Map<string,number>();
   private readonly listeners=new Set<(state:MisskeyState)=>void>();
   private stopped=false;
@@ -33,9 +35,9 @@ export class MisskeyFeed {
   private ingressTokens=INGRESS_BURST;
   private ingressAt=0;
   private nextSlot=0;
-  private resumeAfter=0;
   private historyEpoch=0;
   get historyGeneration():number{return this.historyEpoch;}
+  get paused():boolean{return this.state.paused;}
 
   constructor(settings:MisskeySettings,private readonly now:()=>number=Date.now){
     this.configuration=validateMisskeySettings(settings);
@@ -135,7 +137,7 @@ export class MisskeyFeed {
     });
     if(queued.length!==this.queue.length){this.queue=queued;this.dirty=true;}
     if(now-this.lastPruned>=1000){
-      this.prune(this.seenIds,now-DEDUPE_TTL);this.prune(this.seenContents,now-DEDUPE_TTL);this.prune(this.users,now-USER_COOLDOWN);
+      this.prune(this.seenIds,now-DEDUPE_TTL);this.prune(this.seenContents,now-DEDUPE_TTL);this.prune(this.removedIds,now-DEDUPE_TTL);this.prune(this.users,now-USER_COOLDOWN);
       this.lastPruned=now;
     }
     this.state.queued=this.queue.length;
@@ -213,7 +215,7 @@ export class MisskeyFeed {
     const now=this.time();this.maintain(now);this.configuration=clean;
     if(newScope||!clean.enabled||!previous.enabled){this.historyEpoch++;this.discardAll();this.lastPromoted=-Infinity;this.nextSlot=0;}
     else this.reconfigureDisplay(previous,now);
-    if(newScope){this.clearRejections();this.seenIds.clear();this.seenContents.clear();this.users.clear();this.resumeAfter=0;}
+    if(newScope){this.clearRejections();this.seenIds.clear();this.seenContents.clear();this.removedIds.clear();this.users.clear();}
     if(newScope){
       const revision=this.state.revision;
       this.state={...emptyMisskeyState(),revision};
@@ -232,6 +234,7 @@ export class MisskeyFeed {
     if(source==='live')this.state.lastEventAt=now;
     const rawId=raw&&typeof raw==='object'&&!Array.isArray(raw)?(raw as Record<string,unknown>).id:undefined;
     if(validMisskeyId(rawId)){
+      if(this.removedIds.has(rawId))return this.count('duplicate',raw,now);
       if(this.activeFingerprints.has(rawId)||this.queue.some(item=>item.note.id===rawId))return this.count('duplicate',raw,now);
       const prior=this.seenIds.get(rawId);
       if(prior!==undefined&&now-prior<DEDUPE_TTL)return this.count('duplicate',raw,now);
@@ -248,7 +251,6 @@ export class MisskeyFeed {
     const result=moderateMisskeyNote(raw,this.configuration,now);
     if(!result.ok)return this.count(result.reason,raw,now);
     const {note,content,fingerprint,createdAtMs,avatarSource}=result;
-    if(createdAtMs<this.resumeAfter)return this.count('too-old',raw,now);
     const duplicate=this.seenContents.get(fingerprint);
     if(duplicate!==undefined&&now-duplicate<DEDUPE_TTL||
       [...this.activeFingerprints.values()].includes(fingerprint)||this.queue.some(item=>item.fingerprint===fingerprint))return this.count('duplicate',raw,now);
@@ -263,7 +265,7 @@ export class MisskeyFeed {
     // If the display cadence is not ready, leave all existing content intact.
     const showImmediately=queueFull&&replacedIndex<0&&visibleByUser>=this.configuration.maxPerUser&&now-this.lastPromoted>=PROMOTION_INTERVAL;
     if(queueFull&&replacedIndex<0&&!showImmediately)return this.count('queue-full',raw,now);
-    // Only admitted notes and explicit removal tombstones enter the ID cache.
+    // Only admitted notes enter the replay cache; revocations live separately.
     // A settings change may legitimately admit a formerly rejected public/home
     // or remote note; rejected IDs must therefore remain eligible for review.
     this.remember(this.seenIds,note.id,now,DEDUPE_LIMIT);
@@ -304,9 +306,8 @@ export class MisskeyFeed {
         this.audit(result.reason,rawMisskeyRejection(item,this.configuration.instanceUrl),now);
         this.state.rejected[result.reason]=Math.min(Number.MAX_SAFE_INTEGER,(this.state.rejected[result.reason]??0)+1);continue;
       }
-      const {note,content,fingerprint,createdAtMs,avatarSource}=result;
-      if(createdAtMs<this.resumeAfter){this.audit('too-old',retainedMisskeyRejection(note,content),now);continue;}
-      if(ids.has(note.id)||this.seenIds.has(note.id)||fingerprints.has(fingerprint)||this.seenContents.has(fingerprint)){
+      const {note,content,fingerprint,avatarSource}=result;
+      if(ids.has(note.id)||this.removedIds.has(note.id)||this.seenIds.has(note.id)||fingerprints.has(fingerprint)||this.seenContents.has(fingerprint)){
         this.audit('duplicate',retainedMisskeyRejection(note,content),now);continue;
       }
       if((users.get(note.userId)??0)>=this.configuration.maxPerUser){this.audit('user-limit',retainedMisskeyRejection(note,content),now);continue;}
@@ -329,25 +330,29 @@ export class MisskeyFeed {
   update(id:string,_change:{text?:unknown;cw?:unknown}):void {this.remove(id);}
   remove(id:string):void {
     if(this.stopped||!validMisskeyId(id))return;
-    this.remember(this.seenIds,id,this.time(),DEDUPE_LIMIT);
+    this.removedIds.delete(id);this.remember(this.removedIds,id,this.time(),DEDUPE_LIMIT);
     const cards=this.state.cards.filter(card=>card.id!==id),queue=this.queue.filter(item=>item.note.id!==id);
     if(cards.length===this.state.cards.length&&queue.length===this.queue.length)return;
     this.forgetActive(id);this.state.cards=cards;this.queue=queue;this.changed(true);
   }
-  /** Keep deduplication history: reconnect recovery must not resurrect cards
-   * which an operator cleared or which disappeared during a connection gap. */
+  /** Clear cancels pending history and retains deduplication until an explicit
+   * resume starts a fresh display session. New live notes remain eligible. */
   clear():void {
     if(this.stopped)return;
     this.historyEpoch++;
-    if(!this.state.cards.length&&!this.queue.length)return;
+    // Publish even an empty clear so the transport cancels an outstanding page.
     this.discardAll();this.changed(true);
   }
   setPaused(paused:boolean):void {
     if(this.stopped||this.state.paused===paused)return;
-    // An HTTP recovery begun before the pause may finish after resuming. Its
-    // earlier notes must not reappear when the operator asked for new arrivals.
+    // Every transition invalidates old HTTP work. Resume is an explicit request
+    // to reload current history, so only deletion/edit tombstones survive it.
     this.historyEpoch++;
-    if(!paused)this.resumeAfter=this.time();
+    if(!paused){
+      this.seenIds.clear();this.seenContents.clear();this.users.clear();
+      this.lastPromoted=-Infinity;this.nextSlot=0;
+      this.ingressTokens=INGRESS_BURST;this.ingressAt=this.time();
+    }
     this.state.paused=paused;this.discardAll();this.changed(true);
   }
   setConnection(status:MisskeyStatus,errorCode:string|null=null,retryAt:number|null=null):void {
@@ -371,6 +376,6 @@ export class MisskeyFeed {
   dispose():void {
     if(this.stopped)return;
     this.stopped=true;this.discardAll();this.clearRejections();this.state.queued=0;this.state.status='disabled';
-    this.listeners.clear();this.seenIds.clear();this.seenContents.clear();this.users.clear();
+    this.listeners.clear();this.seenIds.clear();this.seenContents.clear();this.removedIds.clear();this.users.clear();
   }
 }

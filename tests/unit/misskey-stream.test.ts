@@ -44,6 +44,7 @@ class Feed implements MisskeyStreamFeed {
   recoveryTruncated = false;
   clears = 0;
   historyGeneration=0;
+  paused=false;
   seeded:unknown[][]=[];
   seedLatest(notes:readonly unknown[],generation:number):'full'|'more'|'cancelled'{
     if(generation!==this.historyGeneration)return 'cancelled';
@@ -361,27 +362,27 @@ test('disabled settings never create a connection; NO_PROXY bypasses the inherit
   expect(misskeyProxyFor(new URL('wss://otomad.site/streaming'), { ...env, NO_PROXY: '*' })).toBeUndefined();
 });
 
-test('repeated overload clears later cards even when a recovery page completes between dropped deletions', async () => {
+test('overload invalidates a pending page and repeated drops clear subsequent live cards', async () => {
   let resolve!: (response: Response) => void;
   const f = setup([() => new Promise<Response>(done => { resolve = done; })]);
   f.stream.start(); const socket = await f.connect();
   for (let i = 1; i <= 120; i++) socket.note(note(i));
   expect(f.feed.trackedNoteIds).toEqual([]);
+  expect(f.feed.clears).toBe(1);
+  expect(f.requests[0]?.options.signal?.aborted).toBe(true);
   await f.clock.advance(1000);
   socket.note(note(201));
   resolve(Response.json([note(202)])); await flush();
-  expect(f.feed.trackedNoteIds).toEqual(['n00201', 'n00202']);
+  expect(f.feed.trackedNoteIds).toEqual(['n00201']);
   expect(f.feed.recoveryTruncated).toBe(true);
   for (let i = 0; i < 99; i++) socket.message({ type: 'ignored', body: {} });
   socket.message({ type: 'noteUpdated', body: { id: 'n00201', type: 'deleted', body: {} } });
   expect(f.feed.trackedNoteIds).toEqual([]);
-  expect(socket.sent.slice(-2)).toEqual([
-    { type: 'unsubNote', body: { id: 'n00201' } },
-    { type: 'unsubNote', body: { id: 'n00202' } },
-  ]);
+  expect(f.feed.clears).toBe(2);
+  expect(socket.sent.at(-1)).toEqual({ type: 'unsubNote', body: { id: 'n00201' } });
   await f.clock.advance(1000); socket.note(note(999)); socket.close();
   await f.clock.advance(1000); await f.connect(); await f.clock.advance(12_000);
-  expect(f.requests.at(-1)?.body.sinceId).toBe('n00202');
+  expect(f.requests.at(-1)?.body).toEqual({tag:'音朝生',limit:100,sinceDate:BASE-117_000});
   f.stream.stop();
 });
 
@@ -422,4 +423,80 @@ test('cards beyond ninety still subscribe to edits and removals',async()=>{
  socket.message({type:'noteUpdated',body:{id:'n00104',type:'deleted'}});
  expect(f.feed.tracked.has('n00104')).toBe(false);expect(f.feed.removed).toContain('n00104');
  expect(socket.sent.at(-1)).toEqual({type:'unsubNote',body:{id:'n00104'}});f.stream.dispose();
+});
+
+function realSetup(replies:Reply[]=[],patch:Partial<MisskeySettings>={}){
+ const clock=new Clock(),feed=new MisskeyFeed({...settings(),lifetimeMs:0,maxPerUser:5,...patch},()=>clock.now),sockets:Socket[]=[];
+ const requests:{body:Record<string,unknown>;signal:AbortSignal|null|undefined;at:number}[]=[];
+ const stream=new MisskeyStream(feed,{now:()=>clock.now,random:()=>1,setTimeout:clock.setTimeout,clearTimeout:clock.clearTimeout,
+  createSocket:url=>{const socket=new Socket(url);sockets.push(socket);return socket;},fetch:async(_url,options)=>{
+   requests.push({body:JSON.parse(String(options.body)),signal:options.signal,at:clock.now});
+   return await(replies.shift()?.()??Response.json([]));
+  }});
+ const connect=async()=>{const socket=sockets.at(-1)!;socket.open();socket.ack();await clock.advance(0);return socket;};
+ return{clock,feed,stream,sockets,requests,connect,dispose(){stream.dispose();feed.dispose();}};
+}
+
+for(const lifetimeMs of [0,45_000])test(`pause, clear and resume refetch current notes on the same socket with lifetime ${lifetimeMs}`,async()=>{
+ const old=note(1),f=realSetup([()=>Response.json([old]),()=>Response.json([old])],{lifetimeMs});
+ try{
+  f.stream.start();const socket=await f.connect();expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual([old.id]);
+  f.feed.setPaused(true);f.feed.clear();await f.clock.advance(2000);
+  expect(f.feed.snapshot()).toMatchObject({paused:true,cards:[],queued:0});
+  socket.note(note(999));f.feed.setPaused(false);f.feed.setPaused(false);
+  expect(f.requests).toHaveLength(1);expect(f.feed.snapshot().retryAt).toBe(BASE+15_000);
+  await f.clock.advance(12_999);expect(f.requests).toHaveLength(1);
+  await f.clock.advance(1);f.feed.tick();expect(f.requests).toHaveLength(2);
+  expect(f.requests[1]?.body).toEqual({tag:'音朝生',limit:100,...(lifetimeMs?{sinceDate:BASE-118_000}:{})});
+  expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual([old.id]);
+  expect(f.sockets).toHaveLength(1);expect(socket.terminated).toBe(0);
+  // Clear alone stays clear; it is resume that requests another snapshot.
+  f.feed.clear();await f.clock.advance(15_000);f.feed.tick();
+  expect(f.feed.snapshot().cards).toEqual([]);expect(f.requests).toHaveLength(2);
+  socket.note(note(2,{createdAt:new Date(f.clock.now).toISOString()}));f.feed.tick();
+  expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['n00002']);
+ }finally{f.dispose();}
+});
+
+for(const lifetimeMs of [0,45_000])test(`resume discards an older in-flight response and does not inherit its cursor with lifetime ${lifetimeMs}`,async()=>{
+ let finish!:(response:Response)=>void;
+ const f=realSetup([()=>new Promise<Response>(resolve=>{finish=resolve;}),()=>Response.json([note(2)])],{lifetimeMs});
+ try{
+  f.stream.start();const socket=await f.connect();
+  f.feed.setPaused(true);expect(f.requests[0]?.signal?.aborted).toBe(true);
+  f.feed.clear();f.feed.setPaused(false);await f.clock.advance(15_000);f.feed.tick();
+  expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['n00002']);
+  finish(Response.json([note(999)]));await flush();f.feed.tick();
+  expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['n00002']);
+  socket.close();await f.clock.advance(1000);await f.connect();await f.clock.advance(14_000);
+  expect(f.requests[2]?.body.sinceId).toBe('n00002');
+ }finally{finish?.(Response.json([]));f.dispose();}
+});
+
+test('pause cancels a long 429 timer and resume retains the server deadline',async()=>{
+ const f=realSetup([()=>new Response('',{status:429,headers:{'Retry-After':'7200'}}),()=>Response.json([note(1)])]);
+ try{
+  f.stream.start();await f.connect();expect(f.feed.snapshot().retryAt).toBe(BASE+7_200_000);
+  f.feed.setPaused(true);f.feed.clear();
+  // The heartbeat remains, but the recovery wait no longer owns a timer.
+  expect([...f.clock.timers.values()].some(timer=>timer.at>=BASE+3_600_000)).toBe(false);
+  f.feed.setPaused(false);expect(f.feed.snapshot().retryAt).toBe(BASE+7_200_000);
+  await f.clock.advance(7_199_999);expect(f.requests).toHaveLength(1);
+  await f.clock.advance(1);expect(f.requests).toHaveLength(2);
+  expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['n00001']);
+ }finally{f.dispose();}
+});
+
+test('a paused startup waits for explicit resume and an empty clear cancels pending recovery',async()=>{
+ let finish!:(response:Response)=>void;
+ const f=realSetup([()=>new Promise<Response>(resolve=>{finish=resolve;}),()=>Response.json([note(2)])]);
+ try{
+  f.feed.setPaused(true);f.stream.start();await f.connect();await f.clock.advance(20_000);
+  expect(f.requests).toHaveLength(0);
+  f.feed.setPaused(false);await f.clock.advance(0);expect(f.requests).toHaveLength(1);
+  f.feed.clear();expect(f.requests[0]?.signal?.aborted).toBe(true);
+  finish(Response.json([note(1)]));await flush();expect(f.feed.snapshot().cards).toEqual([]);
+  f.feed.setPaused(true);f.feed.clear();f.feed.setPaused(false);await f.clock.advance(15_000);
+  expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['n00002']);
+ }finally{finish?.(Response.json([]));f.dispose();}
 });

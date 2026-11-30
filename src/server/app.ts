@@ -30,6 +30,7 @@ import { AppEngine } from '../domain/engine.ts';
 import { validHost, validOrigin } from './security.ts';
 import { AvatarCache } from './avatar-cache.ts';
 import {MisskeyAvatarCache} from './misskey-avatar-cache.ts';
+import {WEB_BUILD_MANIFEST,parseWebBuildManifest} from '../contracts/web-build.ts';
 export interface WebAsset { body: string; type: string; encoding?: 'base64' }
 export type WebAssets = Record<string, WebAsset>;
 interface SocketData { environmentPreview?:boolean; chat?:boolean; misskey?:boolean; noteIntroduction?:boolean; messages: number; windowStart: number; frame?:number }
@@ -51,6 +52,7 @@ export interface ServerOptions {
 }
 export function startServer(options: ServerOptions) {
   const { engine } = options;
+  const webBuild=parseWebBuildManifest(options.assets[WEB_BUILD_MANIFEST]?.body);
   const now = options.now ?? (() => performance.now());
   const clients = new Set<ServerWebSocket<SocketData>>();
   const vcChat=options.vcChat??new VcChatFeed('unavailable');
@@ -167,7 +169,7 @@ export function startServer(options: ServerOptions) {
         if(stopping){closeSocket(socket,1001,'SHUTDOWN');return;}
         if (clients.size >= 8) { closeSocket(socket,1013,'CLIENT_LIMIT');return; }
         clients.add(socket);
-        send(socket, { type: 'hello' });
+        send(socket, { type: 'hello', ...(webBuild?{webBuild}:{}) });
         // Initial snapshots are full and current. Established sockets receive
         // the same new wire frame as a delta, keeping one baseline globally.
         broadcast();

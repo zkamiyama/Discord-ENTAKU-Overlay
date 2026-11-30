@@ -5,6 +5,8 @@ import { AppEngine } from '../src/domain/engine.ts';
 import { startServer,type WebAssets } from '../src/server/app.ts';
 import { demoEvents } from '../src/replay/demo.ts';
 import {MisskeyFeed} from '../src/misskey/feed.ts';
+import {MisskeyStream} from '../src/misskey/stream.ts';
+import {MisskeyStreamFixture} from '../tests/helpers/misskey-stream-fixture.ts';
 import {DEFAULT_MISSKEY_SETTINGS} from '../src/misskey/settings.ts';
 import {SettingsStore} from '../src/storage/settings-store.ts';
 import {defaultSettings} from '../src/storage/settings-schema.ts';
@@ -15,10 +17,11 @@ for(const event of demoEvents())engine.apply(event);
 // This entry point never reads Discord or persistent user data.
 const vcChat=new VcChatFeed('unavailable');
 const syntheticMisskey=process.env.ENTAKU_E2E_MISSKEY==='1';
+const misskeyTransport=syntheticMisskey&&process.env.ENTAKU_E2E_MISSKEY_STREAM==='1'?new MisskeyStreamFixture():null;
 let misskeyClock=Date.now()-20_000,misskeyId=0;
 const misskeySettings={...DEFAULT_MISSKEY_SETTINGS,enabled:syntheticMisskey,
- ...(syntheticMisskey?{lifetimeMs:120_000}:{})};
-const misskey=new MisskeyFeed(misskeySettings,syntheticMisskey?()=>misskeyClock:Date.now);
+ ...(syntheticMisskey?{lifetimeMs:misskeyTransport?0:120_000}:{})};
+const misskey=new MisskeyFeed(misskeySettings,syntheticMisskey&&!misskeyTransport?()=>misskeyClock:Date.now);
 const settingsStore=new SettingsStore(null,{...defaultSettings(),misskey:misskeySettings});
 const syntheticIntroductions=process.env.ENTAKU_E2E_NOTE_INTRODUCTION==='1';
 const introductionNotes=new Map<string,{note:unknown;delayMs:number;status:number;headers:Record<string,string>}>();
@@ -34,8 +37,17 @@ const noteIntroduction=syntheticIntroductions?new NoteIntroductionFeed(settingsS
    {status:fixture?.status??200,headers:fixture?.headers??{}});
  }) as typeof fetch,
 }):undefined;
-if(syntheticMisskey)misskey.setConnection('live');
+if(syntheticMisskey&&!misskeyTransport)misskey.setConnection('live');
 const assets:WebAssets=await Bun.file('.generated/web-assets.json').json();
+const syntheticWebBuild=process.env.ENTAKU_E2E_WEB_BUILD==='1',staleWebPages=new Set<string>();
+if(syntheticWebBuild){
+ // Serve the old document over real HTTP. Fulfilling a navigation through
+ // browser interception changes its address space and blocks loopback sockets.
+ for(const path of ['/overlay','/dock']){
+  const asset=assets[path]!,body=asset.body;
+  Object.defineProperty(asset,'body',{get:()=>staleWebPages.delete(path)?body.replace(/(<meta name="entaku-web-build" content=")[a-f0-9]{64}/,(_match,prefix:string)=>prefix+'0'.repeat(64)):body});
+ }
+}
 if(syntheticIntroductions){
  // Serve the lightweight DOM/transport probe through real loopback HTTP so
  // Chromium assigns the same network address space as the production pages.
@@ -47,7 +59,7 @@ if(syntheticIntroductions){
  assets['/note-introduction-layout-probe']={type:'text/html; charset=utf-8',body:'<!doctype html><html><head><meta charset="utf-8"><link rel="stylesheet" href="/static/overlay.css"></head><body><section id="note-introduction-layer"></section><script type="module" src="/static/note-introduction-layout-probe.js"></script></body></html>'};
 }
 const liveAvatarProbe=process.env.ENTAKU_LIVE_MISSKEY_AVATAR==='1';
-const app=startServer({vcChat,engine,misskey,misskeyStream:null,noteIntroduction,settingsStore,assets,port:31339,now:()=>performance.now()-start,
+const app=startServer({vcChat,engine,misskey,misskeyStream:misskeyTransport?new MisskeyStream(misskey,misskeyTransport.dependencies):null,noteIntroduction,settingsStore,assets,port:31339,now:()=>performance.now()-start,
  misskeyAvatarFetch:liveAvatarProbe?fetch:(async(input:RequestInfo|URL)=>{
   const url=new URL(String(input));if(url.origin!=='https://otomad.site'||url.pathname!=='/proxy/avatar.webp'||url.searchParams.get('static')!=='1'||url.searchParams.get('avatar')!=='1'||url.searchParams.get('origin')!=='1')return new Response(null,{status:400});
   return new Response(new Uint8Array(png(64,64)),{headers:{'Content-Type':'image/png'}});
@@ -57,6 +69,15 @@ const app=startServer({vcChat,engine,misskey,misskeyStream:null,noteIntroduction
 let controller:ReturnType<typeof Bun.serve>|undefined;
 let misskeyController:ReturnType<typeof Bun.serve>|undefined;
 let introductionController:ReturnType<typeof Bun.serve>|undefined;
+let webBuildController:ReturnType<typeof Bun.serve>|undefined;
+if(syntheticWebBuild){
+ webBuildController=Bun.serve({hostname:'127.0.0.1',port:31343,maxRequestBodySize:1024,async fetch(request){
+  if(request.method!=='POST')return new Response('',{status:405});
+  const data=await request.json();
+  if(data.path!=='/overlay'&&data.path!=='/dock')return new Response('',{status:422});
+  staleWebPages.add(data.path);return Response.json({ok:true});
+ }});
+}
 if(syntheticIntroductions){
  introductionController=Bun.serve({hostname:'127.0.0.1',port:31342,maxRequestBodySize:128*1024,async fetch(request){
   if(request.method==='GET')return Response.json({requests:introductionRequests,state:noteIntroduction!.snapshot()});
@@ -70,7 +91,9 @@ if(syntheticIntroductions){
 }
 if(syntheticMisskey){
  misskeyController=Bun.serve({hostname:'127.0.0.1',port:31341,maxRequestBodySize:65536,async fetch(request){
+  if(request.method==='GET'&&misskeyTransport)return Response.json({requests:misskeyTransport.requests});
   if(request.method!=='POST')return new Response('',{status:405});const data=await request.json();
+  if(data.action==='history'&&misskeyTransport){misskeyTransport.notes=data.notes;return Response.json({ok:true});}
   if(data.action==='live-avatar-probe'&&liveAvatarProbe){
    // Explicit opt-in, read-only. Use the real API, normal moderation and feed,
    // then let the overlay fetch the same avatar route as production.
@@ -123,5 +146,5 @@ if(process.env.ENTAKU_E2E_CHAT==='1'){
  }});
 }
 console.log('ENTAKU_E2E_READY');
-const stop=()=>{void controller?.stop(true);void misskeyController?.stop(true);void introductionController?.stop(true);void app.stop().then(()=>process.exit(0));};
+const stop=()=>{void controller?.stop(true);void misskeyController?.stop(true);void introductionController?.stop(true);void webBuildController?.stop(true);void app.stop().then(()=>process.exit(0));};
 process.on('SIGTERM',stop);process.on('SIGINT',stop);

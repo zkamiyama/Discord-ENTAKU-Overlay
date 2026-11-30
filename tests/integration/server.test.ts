@@ -5,6 +5,8 @@ import { startServer } from '../../src/server/app.ts';
 import { demoEvents } from '../../src/replay/demo.ts';
 import {StudioStore} from '../../src/studio/store.ts';
 import {SettingsStore} from '../../src/storage/settings-store.ts';
+import {stampWebBuild} from '../../scripts/web-build.ts';
+import type {WebAssets} from '../../src/server/app.ts';
 // DOM typings omit Bun's documented client-header extension. This test runs in Bun.
 const BunWebSocket=WebSocket as unknown as {new(url:string,options:{headers:Record<string,string>}):WebSocket};
 function setup() {
@@ -56,6 +58,27 @@ test('WebSocket connects without auth and rejects a foreign Origin',async()=>{
       });
     }finally{invalid.close();}
   }finally{ws.close();await app.stop();}
+});
+
+test('hello identifies the exact browser assets stamped into both served pages',async()=>{
+ const assets:WebAssets={
+  '/overlay':{body:'<html><head></head><body>Overlay</body></html>',type:'text/html'},
+  '/dock':{body:'<html><head></head><body>Dock</body></html>',type:'text/html'},
+  '/static/overlay.js':{body:'const build="same-version-new-content";',type:'text/javascript'},
+ };
+ const id=stampWebBuild(assets),engine=new AppEngine({source:'demo',serverEpoch:'web-build'});
+ const app=startServer({engine,assets,port:0}),origin=`http://127.0.0.1:${app.server.port}`;
+ const ws=new BunWebSocket(origin.replace('http:','ws:')+'/ws',{headers:{Origin:origin}}),messages:Record<string,unknown>[]=[];
+ ws.onmessage=event=>messages.push(JSON.parse(String(event.data)));
+ try{
+  for(const path of ['/overlay','/dock']){
+   const response=await fetch(origin+path);expect(response.headers.get('cache-control')).toBe('no-store');
+   expect(await response.text()).toContain(`<meta name="entaku-web-build" content="${id}">`);
+  }
+  const deadline=performance.now()+2000;
+  while(!messages.length&&performance.now()<deadline)await Bun.sleep(5);
+  expect(messages[0]).toEqual({type:'hello',webBuild:id});
+ }finally{ws.close();await app.stop();}
 });
 
 test('live sockets receive ordered state deltas and can request an independent full snapshot',async()=>{

@@ -2,7 +2,7 @@
 
 日付: 2026-11-30 JST
 
-状態: 採用。[ADR 0031](0031-screen-parallel-cards.md)の固定高さを更新し、本文5行の制限を最大20行へ変更する。[ADR 0034](0034-recency-layered-misskey-cards.md)の新着順、基準位置、奥行き移動と、各ビューで画面と平行になる姿勢は維持する。
+状態: 高さと資源管理の方針は採用。本文20行の上限は[ADR 0037](0037-misskey-resume-and-web-updates.md)で撤去した。以下はv0.1.3で[ADR 0031](0031-screen-parallel-cards.md)の固定高さと本文5行制限を変更した時点の記録である。[ADR 0034](0034-recency-layered-misskey-cards.md)の新着順、基準位置、奥行き移動と、各ビューで画面と平行になる姿勢は維持する。
 
 ## 課題
 

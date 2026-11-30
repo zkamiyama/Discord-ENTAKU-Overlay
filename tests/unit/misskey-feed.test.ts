@@ -62,7 +62,7 @@ test('edits and deletions revoke visible and queued content, including deletion 
   expect(f.feed.ingest(f.note('3'),'recovery')).toBe(false);expect(f.feed.snapshot().rejected.duplicate).toBe(1);
 });
 
-test('pause clears display and pending work, and resumes with new notes only',()=>{
+test('pause clears display and pending work, then explicit resume admits a fresh snapshot',()=>{
   const f=fixture();f.feed.ingest(f.note('1'));f.feed.ingest(f.note('2'));f.feed.setPaused(true);
   expect(f.feed.snapshot()).toMatchObject({paused:true,cards:[],queued:0});
   expect(f.feed.ingest(f.note('3'))).toBe(false);expect(f.feed.snapshot().received).toBe(2);
@@ -70,16 +70,20 @@ test('pause clears display and pending work, and resumes with new notes only',()
   expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['4']);
 });
 
-test('a late recovery response cannot restore notes from before resume and policy changes retain pause',()=>{
-  const f=fixture(),old=f.note('old');
-  f.feed.setPaused(true);f.feed.configure({...f.settings,maxCharacters:200});
+test('pause, clear and resume restore admitted history but preserve edit and deletion tombstones',()=>{
+  const f=fixture(),old=f.note('old'),deleted=f.note('deleted'),edited=f.note('edited');
+  f.feed.seedLatest([old,deleted,edited],f.feed.historyGeneration);
+  f.feed.remove(deleted.id);f.feed.update(edited.id,{text:'changed'});
+  const staleGeneration=f.feed.historyGeneration;
+  f.feed.setPaused(true);f.feed.clear();f.feed.configure({...f.settings,maxCharacters:200});
   expect(f.feed.snapshot().paused).toBe(true);
   f.advance(1000);const during=f.note('during');f.advance(1000);f.feed.setPaused(false);
-  expect(f.feed.ingest(old,'recovery')).toBe(false);expect(f.feed.ingest(during,'recovery')).toBe(false);
-  expect(f.feed.snapshot().rejected['too-old']).toBe(2);
+  expect(f.feed.seedLatest([old,during],staleGeneration)).toBe('cancelled');
+  expect(f.feed.seedLatest([during,edited,deleted,old],f.feed.historyGeneration)).toBe('more');
+  expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['old','during']);
+  expect(f.feed.ingest(old)).toBe(false);
+  expect(f.feed.ingest(deleted,'recovery')).toBe(false);expect(f.feed.ingest(edited,'recovery')).toBe(false);
   expect(f.feed.ingest(f.note('new'))).toBe(true);
-  f.feed.configure({...f.settings,hashtag:'AnotherTag'});
-  expect(f.feed.ingest({...old,text:'別のタグ #AnotherTag'},'recovery')).toBe(true);
 });
 
 for(const change of ['hashtag','instance','disable-enable'] as const)test(`operator pause survives ${change} configuration until explicitly resumed`,()=>{

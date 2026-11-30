@@ -22,7 +22,7 @@
 | 環境の共有 | [環境パッケージ](environment-package.md)（書き出し・内容確認・適用・保存時プレビュー）、[ADR 0032](adr/0032-portable-environment-packages.md)（形式・整合検査・Discord画像の扱い） |
 | Discord | [認証とスタジオ](rc13-auth-and-studio.md)、[VC-CHAT](rc14-vc-chat.md)、[チャット検証](vc-chat-probe.md) |
 | ノート紹介 | [VCチャットからの紹介](note-introduction.md)（Dockでの設定・差し替え・取り下げ・全文表示）、[ADR 0033](adr/0033-vc-note-introduction.md)（変更通知と画面上のカード） |
-| Misskey | [ハッシュタグ受信・3Dカード](misskey-hashtag-cards.md)（設定、制限、荒らし対策、実験）、[ADR 0029](adr/0029-public-hashtag-cards.md)（初期設計）、[ADR 0030](adr/0030-tilted-cards-and-phrase-moderation.md)（平面メッシュ、フレーズ反復）、[ADR 0031](adr/0031-screen-parallel-cards.md)（装飾の傾きを除き、各画面に平行な姿勢）、[ADR 0034](adr/0034-recency-layered-misskey-cards.md)（新着を前に描き、古いカードを奥へ移動）、[ADR 0036](adr/0036-content-sized-misskey-cards.md)（本文の行数に合わせたカードの高さ） |
+| Misskey | [ハッシュタグ受信・3Dカード](misskey-hashtag-cards.md)（設定、制限、荒らし対策、実験）、[ADR 0029](adr/0029-public-hashtag-cards.md)（初期設計）、[ADR 0030](adr/0030-tilted-cards-and-phrase-moderation.md)（平面メッシュ、フレーズ反復）、[ADR 0031](adr/0031-screen-parallel-cards.md)（装飾の傾きを除き、各画面に平行な姿勢）、[ADR 0034](adr/0034-recency-layered-misskey-cards.md)（新着を前に描き、古いカードを奥へ移動）、[ADR 0036](adr/0036-content-sized-misskey-cards.md)（本文の行数に合わせたカードの高さ）、[ADR 0037](adr/0037-misskey-resume-and-web-updates.md)（行数制限の撤去、再開時の取得と画面更新） |
 
 ## 過去の検証記録
 
