@@ -4,7 +4,7 @@ import {DEFAULT_MISSKEY_SETTINGS,normalizeMisskeyInstance,validateMisskeySetting
 test('Misskey defaults use the selected display values; input normalization retains hashtag case',()=>{
   expect(validateMisskeySettings(DEFAULT_MISSKEY_SETTINGS)).toMatchObject({
     enabled:false,instanceUrl:'https://otomad.site',hashtag:'音朝生',localOnly:true,includeHome:false,
-    maxCards:30,maxPerUser:3,lifetimeMs:0,maxCharacters:400,
+    maxCards:50,maxPerUser:5,lifetimeMs:0,maxCharacters:400,
   });
   const value=validateMisskeySettings({...DEFAULT_MISSKEY_SETTINGS,instanceUrl:' HTTPS://OTOMAD.SITE/ ',hashtag:' #音朝生 ',blockedWords:['禁止','禁止'],blockedUsers:['user-1','user-1']});
   expect(value.instanceUrl).toBe('https://otomad.site');expect(value.hashtag).toBe('音朝生');

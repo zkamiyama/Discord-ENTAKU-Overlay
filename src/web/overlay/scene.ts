@@ -72,7 +72,7 @@ export class OverlayScene {
   const state=this.presentedState,{length,offsetZ,progress}=sampleStage(state,now),motion=state?.layoutMotion;
   if(Math.abs(length-this.lastLength)>.00001){this.table.update(length);this.lastLength=length;}
   this.table.position.z=offsetZ;
-  this.misskey.prepare(length,offsetZ,connected&&!!state);
+  this.misskey.prepare(length,offsetZ,connected&&!!state,Date.now(),time);
   const pose=cameraPose(state,now,connected&&this.studio.readyForCamera);
   const near=state?.studio.direction?.nearClip??DEFAULT_DIRECTION.nearClip;
   setLocalCamera(this.camera,pose,near);

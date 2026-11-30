@@ -39,17 +39,20 @@ test('each moderation rejection reaches the independent audit with its existing 
  expect(f.feed.snapshot().cards).toEqual([]);expect(JSON.stringify(f.feed.snapshot())).not.toContain('excluded が含まれる投稿');
 });
 
-test('duplicate, user cooldown, user allowance, queue capacity and ingress limits retain the rejecting note',()=>{
+test('duplicate, cooldown and queue limits audit rejected notes while author rotation audits only old pending content',()=>{
  const f=fixture({maxCards:1,maxPerUser:2,lifetimeMs:1_000_000});
  f.feed.ingest(f.note('first','same'));
  f.feed.ingest(f.note('cooldown','same'));f.advance(10_000);
- f.feed.ingest(f.note('queued','same'));f.feed.ingest(f.note('user-limit','same'));
+ f.feed.ingest(f.note('queued','same'));f.advance(10_000);
+ f.feed.ingest(f.note('queued-newer','same'));f.advance(10_000);
+ expect(f.feed.ingest(f.note('newest','same'))).toBe(true);
  f.feed.ingest(f.note('first','different'));f.feed.ingest(f.note('body-copy','different',f.note('first','same').text));
- for(let index=0;index<59;index++)expect(f.feed.ingest(f.note('queue'+index),'recovery')).toBe(true);
+ for(let index=0;index<58;index++)expect(f.feed.ingest(f.note('queue'+index),'recovery')).toBe(true);
  expect(f.feed.snapshot().queued).toBe(60);
  expect(f.feed.ingest(f.note('overflow'),'recovery')).toBe(false);
  const reasons=new Map(f.feed.rejections().entries.map(entry=>[entry.noteId,entry.reason]));
- expect(reasons.get('cooldown')).toBe('rate-limit');expect(reasons.get('user-limit')).toBe('user-limit');
+ expect(reasons.get('cooldown')).toBe('rate-limit');expect(reasons.get('queued')).toBe('user-limit');
+ expect(reasons.has('newest')).toBe(false);expect(f.feed.snapshot().rejected['user-limit']).toBeUndefined();
  expect(reasons.get('first')).toBe('duplicate');expect(reasons.get('body-copy')).toBe('duplicate');expect(reasons.get('overflow')).toBe('queue-full');
  const g=fixture();for(let index=0;index<40;index++)g.feed.ingest(null);
  g.feed.ingest(g.note('burst'));

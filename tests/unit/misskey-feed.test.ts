@@ -8,7 +8,7 @@ function fixture(patch:Partial<MisskeySettings>={}){
   const settings={...DEFAULT_MISSKEY_SETTINGS,enabled:true,...patch};
   const feed=new MisskeyFeed(settings,()=>now);
   const note=(id:string,userId='user'+id,text=`場面${id}についての投稿です #音朝生`)=>({id,createdAt:new Date(now).toISOString(),visibility:'public',text,cw:null,files:[],user:{id:userId,username:'tester',name:'投稿者'+id,host:null}});
-  return {feed,settings,note,advance(ms:number){now+=ms;feed.tick();},get now(){return now;}};
+  return {feed,settings,note,advance(ms:number){now+=ms;feed.tick();},elapse(ms:number){now+=ms;},get now(){return now;}};
 }
 
 test('first accepted note is immediate; subsequent cards enter at most twice per second and expire',()=>{
@@ -22,11 +22,12 @@ test('first accepted note is immediate; subsequent cards enter at most twice per
   expect(parseMisskeyState(f.feed.snapshot())).not.toBeNull();
 });
 
-test('visible and queued notes share the user cap and a clear cannot evade the cooldown',()=>{
+test('timed author rotation keeps the newest cards and a clear cannot evade the cooldown',()=>{
   const f=fixture({maxPerUser:2,lifetimeMs:45000});
   f.feed.ingest(f.note('1','same'));f.feed.ingest(f.note('2','same'));expect(f.feed.snapshot().rejected['rate-limit']).toBe(1);
   f.advance(10_000);expect(f.feed.ingest(f.note('3','same'))).toBe(true);
-  f.advance(10_000);expect(f.feed.ingest(f.note('4','same'))).toBe(false);expect(f.feed.snapshot().rejected['user-limit']).toBe(1);
+  f.advance(10_000);expect(f.feed.ingest(f.note('4','same'))).toBe(true);
+  expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['3','4']);expect(f.feed.snapshot().rejected['user-limit']).toBeUndefined();
   f.feed.clear();expect(f.feed.ingest(f.note('3','same'))).toBe(false);expect(f.feed.snapshot().rejected.duplicate).toBe(1);
   const g=fixture();g.feed.ingest(g.note('a','same'));g.feed.clear();expect(g.feed.ingest(g.note('b','same'))).toBe(false);
   expect(g.feed.snapshot().rejected['rate-limit']).toBe(1);
@@ -41,16 +42,16 @@ test('ID and normalized body deduplication survive deletion, clear and recovery,
   f.advance(600_001);expect(f.feed.ingest(f.note('3','c','hello #音朝生'))).toBe(true);
 });
 
-test('accepted cheers still obey content deduplication, user limits, cooldown and threat filtering in timed mode',()=>{
+test('accepted cheers still obey content deduplication, cooldown and threat filtering in timed mode',()=>{
   const f=fixture({lifetimeMs:45000,maxPerUser:1});
   expect(f.feed.ingest(f.note('1','a','w'.repeat(20)+' #音朝生'))).toBe(true);
   expect(f.feed.ingest(f.note('2','b','ｗ'.repeat(20)+' #音朝生'))).toBe(false);
   const cheer=f.note('3','a','きた'+'あ'.repeat(30)+'！ #音朝生');
   expect(f.feed.ingest(cheer)).toBe(false);
-  expect(f.feed.snapshot().rejected).toMatchObject({duplicate:1,'user-limit':1});
+  expect(f.feed.snapshot().rejected).toMatchObject({duplicate:1,'rate-limit':1});
   f.feed.clear();expect(f.feed.ingest(cheer)).toBe(false);
   expect(f.feed.ingest(f.note('4','c','きた'+'あ'.repeat(30)+'！殺してやる #音朝生'))).toBe(false);
-  expect(f.feed.snapshot().rejected).toMatchObject({'rate-limit':1,'blocked-word':1});
+  expect(f.feed.snapshot().rejected).toMatchObject({'rate-limit':2,'blocked-word':1});
   expect(f.feed.snapshot().rejected.repetition).toBeUndefined();
 });
 
@@ -124,7 +125,7 @@ test('scope changes re-evaluate previous rejections while clear and edit tombsto
 });
 
 test('queue and active cards remain bounded and do not exceed 90 tracked notes under sustained input',()=>{
-  const f=fixture({lifetimeMs:120_000});
+  const f=fixture({maxCards:30,lifetimeMs:120_000});
   for(let i=0;i<150;i++){f.feed.ingest(f.note(String(i)));f.advance(50);}
   const first=f.feed.snapshot();expect(first.cards.length).toBeLessThanOrEqual(30);expect(first.queued).toBeLessThanOrEqual(60);
   expect(first.rejected['queue-full']).toBeGreaterThan(0);expect(f.feed.trackedNoteIds.length).toBeLessThanOrEqual(90);
@@ -188,7 +189,7 @@ test('many rejected users and note IDs leave no unbounded retained payload',()=>
     f.feed.ingest({...f.note(String(i)),rawOnly:{marker:'RAW_REJECTED_PAYLOAD'},files:[{url:'https://untrusted.example/RAW_ATTACHMENT_SECRET'}]});
     if(i%20===0)f.advance(500);
   }
-  expect(f.feed.trackedNoteIds.length).toBeLessThanOrEqual(90);
+  expect(f.feed.trackedNoteIds.length).toBeLessThanOrEqual(f.settings.maxCards+MISSKEY_QUEUE_LIMIT);
   expect(f.feed.snapshot().cards.length).toBeLessThanOrEqual(f.settings.maxCards);
   expect(f.feed.snapshot().queued).toBeLessThanOrEqual(MISSKEY_QUEUE_LIMIT);
   // Inspect all retained collections, not a process-wide memory reading affected
@@ -208,7 +209,7 @@ test('many rejected users and note IDs leave no unbounded retained payload',()=>
 });
 
 test('zero lifetime retains thirty cards beyond the old deadline and evicts in display order',()=>{
-  const f=fixture({lifetimeMs:0});
+  const f=fixture({lifetimeMs:0,maxCards:30});
   for(let i=0;i<30;i++){expect(f.feed.ingest(f.note(String(i)))).toBe(true);f.advance(500);}
   const initial=f.feed.snapshot().cards;
   expect(initial).toHaveLength(30);expect(initial.every(card=>card.expiresAt===null)).toBe(true);
@@ -227,18 +228,139 @@ test('zero lifetime retains thirty cards beyond the old deadline and evicts in d
   }
 });
 
-test('indefinite replacements preserve author fairness, cooldown and other cards',()=>{
-  const f=fixture({lifetimeMs:0,maxCards:3,maxPerUser:1});
+for(const lifetimeMs of [0,45_000])test(`author replacements preserve fairness, cooldown and other cards with lifetime ${lifetimeMs}`,()=>{
+  const f=fixture({lifetimeMs,maxCards:3,maxPerUser:1});
   f.feed.ingest(f.note('1','a'));f.advance(500);f.feed.ingest(f.note('2','b'));f.advance(500);
   f.feed.ingest(f.note('3','c'));
   expect(f.feed.ingest(f.note('too-fast','b'))).toBe(false);
+  const before=f.feed.snapshot().cards;
   f.advance(10_000);
   expect(f.feed.ingest(f.note('4','b'))).toBe(true);
   expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['1','3','4']);
   expect(f.feed.snapshot().cards.at(-1)?.slot).toBe(1);
+  expect(f.feed.snapshot().cards.slice(0,2)).toEqual([before[0]!,before[2]!]);
+  expect(f.feed.snapshot().cards.at(-1)).toMatchObject({shownAt:f.now,expiresAt:lifetimeMs===0?null:f.now+lifetimeMs});
   f.advance(500);expect(f.feed.ingest(f.note('5','d'))).toBe(true);
-  expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['3','4','5']);
+  expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(lifetimeMs===0?['3','4','5']:['1','3','4']);
+  expect(f.feed.snapshot().queued).toBe(lifetimeMs===0?0:1);
   expect(f.feed.snapshot().rejected['rate-limit']).toBe(1);
+  expect(f.feed.snapshot().rejected['user-limit']).toBeUndefined();
+});
+
+test('a timed own-card replacement passes a blocked queue head only after the display interval',()=>{
+  const f=fixture({lifetimeMs:60_000,maxCards:2,maxPerUser:1});
+  const old=f.note('old','same');
+  f.feed.ingest({...old,user:{...old.user,avatarUrl:'https://cdn.example.com/old.gif'}});
+  const oldCard=f.feed.snapshot().cards[0]!;
+  f.advance(10_000);f.feed.ingest(f.note('other'));
+  const other=f.feed.snapshot().cards[1]!;
+  f.feed.ingest(f.note('waiting'));
+  const next=f.note('new','same');
+  expect(f.feed.ingest({...next,user:{...next.user,avatarUrl:'https://cdn.example.com/new.gif'}})).toBe(true);
+  expect(f.feed.snapshot()).toMatchObject({queued:2,cards:[oldCard,other]});
+  f.advance(499);expect(f.feed.snapshot().cards).toEqual([oldCard,other]);
+  expect(f.feed.avatarSource(oldCard.avatarKey!)?.url).toBe('https://cdn.example.com/old.gif');
+  f.advance(1);
+  expect(f.feed.snapshot().cards[0]).toEqual(other);
+  const shown=f.feed.snapshot().cards[1]!;
+  expect(shown).toMatchObject({id:'new',slot:oldCard.slot,shownAt:f.now,expiresAt:f.now+60_000});
+  expect(f.feed.avatarSource(oldCard.avatarKey!)).toBeUndefined();
+  expect(f.feed.avatarSource(shown.avatarKey!)?.url).toBe('https://cdn.example.com/new.gif');
+  expect(f.feed.trackedNoteIds).toEqual(['other','new','waiting']);
+  f.feed.remove('other');f.advance(500);
+  expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['new','waiting']);
+  expect(f.feed.rejections().entries).toEqual([]);
+});
+
+for(const lifetimeMs of [0,60_000])test(`deleting a pending own replacement keeps the visible card with lifetime ${lifetimeMs}`,()=>{
+  const f=fixture({lifetimeMs,maxCards:2,maxPerUser:1});
+  f.feed.ingest(f.note('old','same'));f.advance(10_000);f.feed.ingest(f.note('other'));
+  const before=f.feed.snapshot().cards;
+  expect(f.feed.ingest(f.note('pending','same'))).toBe(true);
+  expect(f.feed.snapshot().queued).toBe(1);
+  f.feed.remove('pending');f.advance(500);
+  expect(f.feed.snapshot().cards).toEqual(before);expect(f.feed.snapshot().queued).toBe(0);
+  expect(f.feed.ingest(f.note('pending','same'),'recovery')).toBe(false);
+  expect(f.feed.rejections().entries[0]).toMatchObject({noteId:'pending',reason:'duplicate'});
+});
+
+test('new eligible pending notes replace their own oldest waiting note without evicting on rejection',()=>{
+  const f=fixture({lifetimeMs:60_000,maxCards:1,maxPerUser:2,blockedWords:['excluded']});
+  f.feed.ingest(f.note('visible'));
+  f.feed.ingest(f.note('old','waiting-author'));f.advance(10_000);
+  f.feed.ingest(f.note('middle','waiting-author'));
+  const before=f.feed.trackedNoteIds;
+  expect(f.feed.ingest(f.note('fast','waiting-author'))).toBe(false);
+  f.advance(10_000);
+  expect(f.feed.ingest(f.note('blocked','waiting-author','excluded #音朝生'))).toBe(false);
+  expect(f.feed.ingest(f.note('copy','waiting-author',f.note('old','waiting-author').text))).toBe(false);
+  expect(f.feed.trackedNoteIds).toEqual(before);
+  expect(f.feed.ingest(f.note('newest','waiting-author'))).toBe(true);
+  expect(f.feed.trackedNoteIds).toEqual(['visible','middle','newest']);
+  expect(f.feed.snapshot()).toMatchObject({accepted:4,queued:2,rejected:{'rate-limit':1,'blocked-word':1,duplicate:1}});
+  expect(f.feed.snapshot().rejected['user-limit']).toBeUndefined();
+  expect(f.feed.rejections().entries[0]).toMatchObject({noteId:'old',reason:'user-limit'});
+  expect(f.feed.rejections().entries.some(entry=>entry.noteId==='newest')).toBe(false);
+});
+
+test('a full queue replaces an existing own pending note even below the author allowance',()=>{
+  const f=fixture({lifetimeMs:60_000,maxCards:1,maxPerUser:5});
+  f.feed.ingest(f.note('visible'));f.feed.ingest(f.note('old','waiting-author'));
+  for(let index=0;index<MISSKEY_QUEUE_LIMIT-1;index++)expect(f.feed.ingest(f.note('queued'+index),'recovery')).toBe(true);
+  expect(f.feed.snapshot().queued).toBe(MISSKEY_QUEUE_LIMIT);f.advance(10_000);
+  expect(f.feed.ingest(f.note('new','waiting-author'))).toBe(true);
+  expect(f.feed.trackedNoteIds).toEqual(['visible',...Array.from({length:59},(_,i)=>'queued'+i),'new']);
+  expect(f.feed.snapshot()).toMatchObject({queued:MISSKEY_QUEUE_LIMIT,rejected:{}});
+  expect(f.feed.rejections().entries[0]).toMatchObject({noteId:'old',reason:'queue-full'});
+});
+
+test('a full queue admits direct own-card replacement only when the display interval is ready',()=>{
+  const f=fixture({lifetimeMs:60_000,maxCards:2,maxPerUser:1});
+  f.feed.ingest(f.note('old','same'));f.advance(10_000);f.feed.ingest(f.note('other'));
+  const before=f.feed.snapshot().cards;
+  for(let index=0;index<MISSKEY_QUEUE_LIMIT;index++)expect(f.feed.ingest(f.note('queued'+index),'recovery')).toBe(true);
+  const waiting=f.feed.trackedNoteIds.slice(2),published:number[]=[];
+  f.feed.observe(state=>published.push(state.queued));
+  const next=f.note('new','same');
+  expect(f.feed.ingest(next)).toBe(false);expect(f.feed.snapshot().cards).toEqual(before);
+  f.advance(499);expect(f.feed.ingest(next)).toBe(false);expect(f.feed.snapshot().cards).toEqual(before);
+  f.advance(1);
+  expect(f.feed.ingest({...next,id:'private',visibility:'followers'})).toBe(false);
+  expect(f.feed.snapshot().cards).toEqual(before);
+  expect(f.feed.ingest(next)).toBe(true);
+  expect(f.feed.snapshot().cards).toEqual([before[1]!,expect.objectContaining({id:'new',slot:before[0]!.slot,shownAt:f.now,expiresAt:f.now+60_000})]);
+  expect(f.feed.trackedNoteIds.slice(2)).toEqual(waiting);expect(f.feed.snapshot().queued).toBe(MISSKEY_QUEUE_LIMIT);
+  expect(f.feed.snapshot().rejected).toEqual({'queue-full':2,'not-public':1});
+  expect(published.every(count=>count<=MISSKEY_QUEUE_LIMIT)).toBe(true);
+  expect(parseMisskeyState(f.feed.snapshot())).not.toBeNull();
+});
+
+test('a full queue promotes an older eligible replacement before an incoming replacement',()=>{
+  const f=fixture({lifetimeMs:60_000,maxCards:3,maxPerUser:1});
+  f.feed.ingest(f.note('a-old','a'));f.advance(500);f.feed.ingest(f.note('b-old','b'));
+  f.advance(500);f.feed.ingest(f.note('c-old','c'));f.advance(10_000);
+  f.feed.ingest(f.note('a-new','a'));f.feed.ingest(f.note('b-new','b'));
+  for(let index=0;index<MISSKEY_QUEUE_LIMIT-1;index++)expect(f.feed.ingest(f.note('queued'+index),'recovery')).toBe(true);
+  expect(f.feed.snapshot().queued).toBe(MISSKEY_QUEUE_LIMIT);
+  // The next network arrival can run before the periodic display tick.
+  f.elapse(500);expect(f.feed.ingest(f.note('c-new','c'))).toBe(true);
+  expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['c-old','a-new','b-new']);
+  expect(f.feed.snapshot().queued).toBe(MISSKEY_QUEUE_LIMIT);expect(f.feed.trackedNoteIds.at(-1)).toBe('c-new');
+  f.advance(499);expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['c-old','a-new','b-new']);
+  f.advance(1);expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['a-new','b-new','c-new']);
+  expect(f.feed.snapshot().queued).toBe(MISSKEY_QUEUE_LIMIT-1);expect(f.feed.rejections().entries).toEqual([]);
+});
+
+for(const lifetimeMs of [0,60_000])test(`settings retain the newest eligible pending replacement with lifetime ${lifetimeMs}`,()=>{
+  const f=fixture({lifetimeMs:60_000,maxCards:1,maxPerUser:3});
+  f.feed.ingest(f.note('visible','same'));
+  for(const id of ['old','newest','blocked']){f.advance(10_000);expect(f.feed.ingest(f.note(id,'same',id==='blocked'?'excluded #音朝生':undefined))).toBe(true);}
+  expect(f.feed.snapshot().queued).toBe(3);
+  f.feed.configure({...f.settings,lifetimeMs,maxPerUser:1,blockedWords:['excluded']});
+  expect(f.feed.trackedNoteIds).toEqual(['visible','newest']);
+  expect(Object.fromEntries(f.feed.rejections().entries.map(entry=>[entry.noteId,entry.reason]))).toEqual({old:'user-limit',blocked:'blocked-word'});
+  f.advance(500);expect(f.feed.snapshot().cards.map(card=>card.id)).toEqual(['newest']);
+  expect(f.feed.snapshot().queued).toBe(0);expect(f.feed.snapshot().rejected).toEqual({});
 });
 
 test('indefinite cards deduplicate active IDs and full normalized text after cache expiry',()=>{
@@ -282,7 +404,7 @@ test('changing lifetime preserves existing cards and gives them the new duration
   expect(f.feed.ingest(f.note('4'))).toBe(false);
 });
 test('initial history fills thirty slots immediately with newest eligible notes and keeps simultaneous live arrivals',()=>{
- const f=fixture({lifetimeMs:0}),generation=f.feed.historyGeneration;
+ const f=fixture({lifetimeMs:0,maxCards:30}),generation=f.feed.historyGeneration;
  const history=Array.from({length:40},(_,i)=>({...f.note(String(i)),createdAt:new Date(f.now-86400000+(40-i)*1000).toISOString()}));
  expect(f.feed.ingest(f.note('live'))).toBe(true);
  expect(f.feed.seedLatest(history,generation)).toBe('full');
@@ -293,6 +415,20 @@ test('initial history fills thirty slots immediately with newest eligible notes 
  expect(state.queued).toBe(0);
  f.advance(500);f.feed.ingest(f.note('new'));
  expect(f.feed.snapshot().cards.map(c=>c.id)).toEqual([...Array.from({length:28},(_,i)=>String(27-i)),'live','new']);
+});
+test('default history fills fifty cards and keeps the newest five from an author including a live arrival',()=>{
+ const f=fixture(),generation=f.feed.historyGeneration;
+ expect(f.settings).toMatchObject({maxCards:50,maxPerUser:5});
+ f.feed.ingest(f.note('live','same'));
+ const own=Array.from({length:7},(_,i)=>({...f.note('own'+i,'same'),createdAt:new Date(f.now-(i+1)*1000).toISOString()}));
+ const others=Array.from({length:60},(_,i)=>({...f.note('history'+i),createdAt:new Date(f.now-(i+8)*1000).toISOString()}));
+ expect(f.feed.seedLatest([...own,...others],generation)).toBe('full');
+ const cards=f.feed.snapshot().cards;
+ expect(cards).toHaveLength(50);expect(new Set(cards.map(card=>card.slot)).size).toBe(50);
+ expect(cards.filter(card=>card.userId==='same').map(card=>card.id)).toEqual(['own3','own2','own1','own0','live']);
+ expect(cards.filter(card=>card.userId!=='same').map(card=>card.id)).toEqual(Array.from({length:45},(_,i)=>'history'+(44-i)));
+ expect(f.feed.rejections().entries.filter(entry=>entry.reason==='user-limit').map(entry=>entry.noteId)).toEqual(['own6','own5','own4']);
+ expect(f.feed.snapshot().rejected).toEqual({});expect(parseMisskeyState(f.feed.snapshot())).not.toBeNull();
 });
 test('initial history applies author, visibility, block and tombstone rules and cannot return after clear or pause',()=>{
  const f=fixture({lifetimeMs:0,maxCards:3,maxPerUser:1,blockedUsers:['blocked']});
