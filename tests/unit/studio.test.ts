@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { DEFAULT_STUDIO_SCENE, safeStudioPath, studioAssetUrlAllowed, validateStudioScene } from '../../src/studio/manifest.ts';
+import { DEFAULT_STUDIO_SCENE, MAX_GLB_BYTES, safeStudioPath, studioAssetUrlAllowed, validateStudioScene } from '../../src/studio/manifest.ts';
 import { inspectGltfEntry } from '../../src/studio/gltf.ts';
 const enc=new TextEncoder();
 const bytes=(text:string)=>enc.encode(text);
@@ -48,6 +48,19 @@ test('GLTF inspector resolves relative resources and rejects unsolicited HTTPS',
  expect(inspectGltfEntry(glb({asset:{version:'2.0'},meshes:[]}), 'studio.glb').source).toBe('glb');
  expect(()=>inspectGltfEntry(bytes(JSON.stringify({...input,images:[{uri:'https://example.com/img.png'}]})),'main.gltf')).toThrow('STUDIO_PATH_REJECTED');
  expect(()=>inspectGltfEntry(glb({asset:{version:'1.0'}}),'main.glb')).toThrow('STUDIO_GLTF_VERSION_UNSUPPORTED');
+});
+
+test('GLB inspection accepts the 512 MiB boundary and rejects the next aligned size',()=>{
+ // Only the headers are touched: the large binary chunk stays zero-filled,
+ // avoiding a full-size copy or hash merely to exercise framing admission.
+ const limit=512*1024*1024,source=glb({asset:{version:'2.0'}}),storage=new Uint8Array(limit+4);
+ expect(MAX_GLB_BYTES).toBe(limit);
+ storage.set(source);const header=new DataView(storage.buffer);
+ header.setUint32(8,limit,true);
+ header.setUint32(source.length,limit-source.length-8,true);
+ header.setUint32(source.length+4,0x004e4942,true);
+ expect(inspectGltfEntry(storage.subarray(0,limit),'avatar.glb').source).toBe('glb');
+ expect(()=>inspectGltfEntry(storage,'avatar.glb')).toThrow('STUDIO_FILE_TOO_LARGE');
 });
 
 test('studio GLB may bind to a participant; invalid identifiers and non-model binding are rejected',()=>{

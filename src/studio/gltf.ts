@@ -1,4 +1,4 @@
-import { safeStudioPath, studioAssetUrlAllowed } from './manifest.ts';
+import { MAX_GLB_BYTES, safeStudioPath, studioAssetUrlAllowed } from './manifest.ts';
 
 export interface GLTFDocument {
   source: 'gltf' | 'glb';
@@ -39,7 +39,7 @@ function inspect(jsonText:string, entryPath:string, source:GLTFDocument['source'
 export function inspectGltfEntry(bytes:Uint8Array,entryPath:string):GLTFDocument {
   safeStudioPath(entryPath);
   if(!/\.gltf$|\.glb$/i.test(entryPath))throw new Error('STUDIO_GLTF_INVALID');
-  if(bytes.byteLength>32*1024*1024)throw new Error('STUDIO_GLTF_INVALID');
+  if(bytes.byteLength>MAX_GLB_BYTES)throw new Error('STUDIO_FILE_TOO_LARGE');
   if(entryPath.toLowerCase().endsWith('.gltf')){
     return inspect(new TextDecoder('utf-8',{fatal:true}).decode(bytes),entryPath,'gltf');
   }

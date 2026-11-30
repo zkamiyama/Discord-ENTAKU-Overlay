@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { zipSync } from 'fflate';
 import { StudioStore, unpackStudioZip, type StudioBundle } from '../../src/studio/store.ts';
-import { DEFAULT_STUDIO_SCENE } from '../../src/studio/manifest.ts';
+import { DEFAULT_STUDIO_SCENE, MAX_GLB_BYTES } from '../../src/studio/manifest.ts';
 import { SettingsStore } from '../../src/storage/settings-store.ts';
 import { resolveStudioReference } from '../../src/studio/gltf.ts';
 const json=(v:unknown)=>new TextEncoder().encode(JSON.stringify(v));
@@ -40,13 +40,13 @@ test('ZIP import uses bounded inflate and rejects missing resources, duplicates 
  expect(resolveStudioReference('models/room.gltf','../shared/mesh.bin')).toBe('shared/mesh.bin');
  expect(resolveStudioReference('room.gltf','./a%20b.png')).toBe('a b.png');
 });
-test('literal percent file names survive import and ZIP expansion is bounded even with a forged size',async()=>{
+test('literal percent file names survive import and oversized ZIP members fail before expansion',async()=>{
  const store=new StudioStore();
  const b=await store.importFiles([{path:'room.gltf',bytes:json({asset:{version:'2.0'},images:[{uri:'100%25.png'}]})},{path:'100%.png',bytes:new Uint8Array([1])}]);
  expect((await store.file(b.bundleId,'100%.png')).bytes).toEqual(new Uint8Array([1]));
- const bomb=zipSync({'bomb.bin':new Uint8Array(33*1024*1024)},{level:6});
- new DataView(bomb.buffer,bomb.byteOffset,bomb.byteLength).setUint32(22,1,true);
- expect(()=>unpackStudioZip(bomb)).toThrow();
+ const bomb=zipSync({'bomb.bin':new Uint8Array(4)},{level:6});
+ new DataView(bomb.buffer,bomb.byteOffset,bomb.byteLength).setUint32(22,MAX_GLB_BYTES+1,true);
+ expect(()=>unpackStudioZip(bomb)).toThrow('STUDIO_FILE_TOO_LARGE');
 });
 
 test('verified reimport repairs missing blobs and corrupt metadata without changing a bundle ID',async()=>{
@@ -84,11 +84,11 @@ test('a Studio batch charges every logical file and its combined size before rep
  const hash=(bytes:Uint8Array|string)=>createHash('sha256').update(bytes).digest('hex');
  try{
   const root=join(dir,'assets','studios'),block=new Uint8Array(1024*1024),blockHash=hash(block);
-  // Five valid indexes each name the same 1 MiB blob through 99 logical paths.
+  // Five valid indexes each name the same 1 MiB blob through 201 logical paths.
   // Materialize the deduplicated files directly to keep fixture I/O small.
   for(let index=0;index<5;index++){
    const entry='room.gltf',model=json({asset:{version:'2.0',generator:String(index)}}),metadata=[
-    ...Array.from({length:99},(_,i)=>({path:`part-${i}.bin`,hash:blockHash,byteLength:block.length,mime:'application/octet-stream'})),
+    ...Array.from({length:201},(_,i)=>({path:`part-${i}.bin`,hash:blockHash,byteLength:block.length,mime:'application/octet-stream'})),
     {path:entry,hash:hash(model),byteLength:model.length,mime:'model/gltf+json'},
    ].sort((a,b)=>a.path<b.path?-1:a.path>b.path?1:0);
    const bundleId=hash(JSON.stringify({entry,files:metadata})),bundle:StudioBundle={schemaVersion:1,bundleId,entry,files:metadata,byteLength:metadata.reduce((sum,file)=>sum+file.byteLength,0)};

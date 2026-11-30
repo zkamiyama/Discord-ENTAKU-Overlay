@@ -5,7 +5,7 @@ import {AvatarStore} from '../assets/store.ts';
 import {isGaussianProfile,isMeshProfile} from '../assets/avatar-profile.ts';
 import {safeGaussianPath,gaussianFileByteLimit} from '../assets/gaussian-profile.ts';
 import {StudioStore} from '../studio/store.ts';
-import {safeStudioPath} from '../studio/manifest.ts';
+import {MAX_GLB_BYTES,safeStudioPath} from '../studio/manifest.ts';
 import {validatePreset} from '../presets/schema.ts';
 import {validateMisskeySettings} from '../misskey/settings.ts';
 import {validateNoteIntroductionSettings} from '../note-introduction/settings.ts';
@@ -75,7 +75,7 @@ function manifest(value:unknown):EnvironmentPackageManifest {
   const caps=new Map<string,number>();
   const addCap=(id:string,cap:number)=>caps.set(id,Math.min(caps.get(id)??limits.fileBytes,cap));
   for(const id of images)addCap(id,limits.ordinaryFileBytes);
-  for(const asset of studios)for(const file of asset.files)addCap(file.blob,limits.ordinaryFileBytes);
+  for(const asset of studios)for(const file of asset.files)addCap(file.blob,MAX_GLB_BYTES);
   for(const asset of gaussians)for(const file of asset.files)addCap(file.blob,gaussianFileByteLimit(file.path));
   const used=new Set(caps.keys());
   let total=0;

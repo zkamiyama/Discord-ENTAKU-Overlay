@@ -157,10 +157,21 @@ for(const kind of ['studios','gaussians'] as const)test(`one backup restores mul
   }finally{await rm(directory,{recursive:true,force:true});}
 });
 
-test('environment manifests keep larger blob admission specific to Gaussian SPZ and PLY references',async()=>{
+test('environment manifests keep the ordinary image cap when model limits increase',async()=>{
  const f=await fixture(),content=await collectEnvironmentPackage(f.config,f.stores,f.extra);
  const image=content.manifest.blobs.find(blob=>blob.sha256===f.image.assetId)!;
  image.byteLength=128*1024*1024+1;
+ await expect(exportEnvironmentPackage(content)).rejects.toThrow('ENVIRONMENT_FILE_TOO_LARGE');
+});
+
+test('environment manifests admit studio declarations through 512 MiB before checking actual bytes',async()=>{
+ const f=await fixture(),content=await collectEnvironmentPackage(f.config,f.stores,f.extra);
+ const studio=content.manifest.studios[0]!,source=studio.files.find(file=>/\.(?:gltf|glb)$/i.test(file.path))!;
+ const blob=content.manifest.blobs.find(blob=>blob.sha256===source.blob)!;
+ // Exercise model-specific manifest limits with metadata, not a 512 MiB copy.
+ blob.byteLength=512*1024*1024;
+ await expect(exportEnvironmentPackage(content)).rejects.toThrow('ENVIRONMENT_BLOB_CORRUPT');
+ blob.byteLength++;
  await expect(exportEnvironmentPackage(content)).rejects.toThrow('ENVIRONMENT_FILE_TOO_LARGE');
 });
 
