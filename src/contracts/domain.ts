@@ -37,9 +37,12 @@ export type Shot = { kind: 'WIDE'; userIds: [] } | { kind: 'SINGLE'; userIds: [s
 export type DirectorMode = 'AUTO' | 'MANUAL' | 'HOLD';
 export interface Decision { phase?:DecisionPhase; shot: Shot; reason: string; changed: boolean; holdRemainingMs: number; pendingShot?: Shot; switchAtMs?: number; leaderUserId?:string; dialogue?:DialogueEvidence }
 export interface CameraPose { position: Vec3; target: Vec3; fov: number }
+export type CameraSwitchStyle = 'CUT' | 'LEFT_IN' | 'RIGHT_IN' | 'ZOOM_IN';
 export interface SplitPanel {userId:string;pose:CameraPose;foregroundUserId?:string;visibilityReason?:string}
 export interface CameraPlan {
   panels?:[SplitPanel,SplitPanel];
+  /** One server-selected entrance, shared by every rendered view of this shot. */
+  switchStyle?: CameraSwitchStyle;
   id: number; shot: Shot; reason: string; transition: 'CUT' | 'MOVE';
   via?: Vec3; from: CameraPose; to: CameraPose; startMs: number; durationMs: number;
   studioHidden?: boolean; safetyReason?: string; composition?: 'SPLIT' | 'WIDE' | 'SINGLE_OTS' | 'SINGLE_CLEAN' | 'TWO_SHOT' | 'MODERATOR_SINGLE' | 'MODERATOR_TWO'; foregroundUserId?: string; visibilityReason?: string;

@@ -165,7 +165,9 @@ export function shotPose(shot:Shot,byUser:ReadonlyMap<string,SeatTransform>,stra
  return selected.visibilityReason==='NO_CLEAR_COMPOSITION'?widePose(straightLength,extents.values(),offsetZ,settings.wideHeightRatio,wideFaces(byUser,extents),settings.nearClip):selected.pose;
 }
 export function samplePlan(plan:CameraPlan,now:number):CameraPose {
-  if(plan.durationMs===0||now>=plan.startMs+plan.durationMs)return plan.to;
+  // Entrance motion changes the selected camera's angles/lens in the renderer;
+  // existing physical MOVE plans keep their original shared interpolation.
+  if(plan.switchStyle!==undefined||plan.durationMs===0||now>=plan.startMs+plan.durationMs)return plan.to;
   if(now<=plan.startMs)return plan.from;
   const t=MathUtils.clamp((now-plan.startMs)/plan.durationMs,0,1),s=MathUtils.smootherstep(t,0,1);
   const position=plan.via?new QuadraticBezierCurve3(new Vector3().fromArray(plan.from.position),new Vector3().fromArray(plan.via),new Vector3().fromArray(plan.to.position)).getPoint(s).toArray() as [number,number,number]:lerp(plan.from.position,plan.to.position,s);

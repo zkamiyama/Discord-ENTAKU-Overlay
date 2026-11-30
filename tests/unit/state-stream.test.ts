@@ -1,6 +1,7 @@
 import {expect,test} from 'bun:test';
 import {StatePublisher,StateReceiver,STATE_PROTOCOL} from '../../src/contracts/state-stream.ts';
 import {AppEngine} from '../../src/domain/engine.ts';
+import {withCameraSwitch,CAMERA_SWITCH_STYLES} from '../../src/domain/camera-switch.ts';
 const make=()=>new AppEngine({source:'demo',serverEpoch:'stream-test'}).snapshot();
 const json=(value:unknown)=>JSON.parse(JSON.stringify(value));
 test('full and delta reconstruct the identical JSON state and retain unchanged sections',()=>{
@@ -62,4 +63,22 @@ test('malformed nested sections and regressed revisions leave the baseline usabl
  expect(receiver.ready).toBe(true);
  const last=receiver.accept(delta)!;expect(last.serverNowMs).toBe(100);expect(last.studio).toBe(first!.studio);
  expect(receiver.accept({type:'snapshot',frame:3,state:{...state,seq:0}})).toBeNull();
+});
+
+test('camera entrances survive full snapshots and deltas while malformed styles are rejected',()=>{
+ for(const style of CAMERA_SWITCH_STYLES){
+  const sender=new StatePublisher(),receiver=new StateReceiver(),state=make();
+  const camera={...withCameraSwitch(state.camera,'stream-test'),switchStyle:style,
+   transition:style==='CUT'?'CUT' as const:'MOVE' as const,durationMs:style==='CUT'?0:500};
+  const initial={...state,camera};
+  expect(receiver.accept(JSON.parse(sender.publish(initial).full()))?.camera).toEqual(json(camera));
+  const next={...initial,seq:1,serverNowMs:50,camera:{...camera,id:camera.id+1,startMs:50}};
+  const delta=JSON.parse(sender.publish(next).delta!);
+  for(const invalid of [
+   {...next.camera,switchStyle:'ROLL'}, {...next.camera,switchStyle:12},
+   {...next.camera,durationMs:750},
+   {...next.camera,transition:style==='CUT'?'MOVE':'CUT'},
+  ])expect(receiver.accept({...delta,changes:{...delta.changes,camera:invalid}})).toBeNull();
+  expect(receiver.accept(delta)?.camera).toEqual(json(next.camera));
+ }
 });

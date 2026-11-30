@@ -17,6 +17,7 @@ import { compareIds, newSession, SeatAllocator } from './seat-allocator.ts';
 import { ShotDirector } from './shot-director.ts';
 import { moderatorRearLimit, pairPose, planCamera, samplePlan, widePose, wideFaces, fitsCameraFrame, avatarFramePoints, type AvatarExtent } from './camera-planner.ts';
 import { AUTO_WIDE_DWELL_MS, planWideMotion } from './wide-motion-planner.ts';
+import {withCameraSwitch} from './camera-switch.ts';
 
 interface AutoWideState {
   since: number | null;
@@ -293,6 +294,12 @@ export class AppEngine {
     const points=[...this.byUser()].flatMap(([id,seat])=>avatarFramePoints(seat,extents.get(id)??{halfWidth:.35,topY:1.6,bottomY:.85}));
     return protectStudioCamera(plan,this.studio,widePose(this.layout.straightLength,extents.values(),this.layout.offsetZ??0,(this.studio.direction??DEFAULT_DIRECTION).wideHeightRatio,wideFaces(this.byUser(),extents),(this.studio.direction??DEFAULT_DIRECTION).nearClip),pose=>pose.position[2]>=moderatorRearLimit(this.layout.straightLength,this.layout.offsetZ??0)&&Math.abs(pose.position[0])<1e-6&&Math.abs(pose.target[0])<1e-6&&fitsCameraFrame(pose,points,.90,(this.studio.direction??DEFAULT_DIRECTION).nearClip));
   }
+  private switchCamera(plan:CameraPlan):CameraPlan {
+    const protectedPlan=this.protect(plan);
+    // Seeking renews the transport epoch; replayed cuts must keep their style.
+    return this.connection==='ready'&&this.now>=this.layoutHoldUntil
+      ?withCameraSwitch(protectedPlan,this.options.source==='replay'?'replay':this.options.serverEpoch):protectedPlan;
+  }
   private forceWide(reason: string): void {
     this.resetAutoWide();
     this.camera = this.protect(planCamera(this.camera, { kind: 'WIDE', userIds: [] }, reason, this.byUser(), this.layout.straightLength, this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
@@ -365,7 +372,7 @@ export class AppEngine {
       const shot=this.pendingManual;this.cancelPendingManual();
       if(shot.userIds.every(id=>present.includes(id))){
         const requested=this.director.manual(shot,this.now,this.studio.direction?.manualReturnSeconds??10);
-        if(requested.changed)this.camera=this.protect(planCamera(this.camera,shot,requested.reason,byUser,this.layout.straightLength,this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
+        if(requested.changed)this.camera=this.switchCamera(planCamera(this.camera,shot,requested.reason,byUser,this.layout.straightLength,this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
         this.seq++;
       }
     }
@@ -383,7 +390,7 @@ export class AppEngine {
     });
     if (this.decision.changed) {
       this.resetAutoWide();
-      this.camera = this.protect(planCamera(this.camera, this.decision.shot, this.decision.reason, byUser, this.layout.straightLength, this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
+      this.camera = this.switchCamera(planCamera(this.camera, this.decision.shot, this.decision.reason, byUser, this.layout.straightLength, this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
       this.director.transitionEndsAt(this.now + this.camera.durationMs);
       this.seq++;
     }
@@ -405,7 +412,7 @@ export class AppEngine {
       }else{
         this.resetAutoWide();
         this.pendingManual=null;const decision=this.director.manual(command.shot,this.now,this.studio.direction?.manualReturnSeconds??10);
-        if(decision.changed || command.shot.kind==='WIDE')this.camera=this.protect(planCamera(this.camera,decision.shot,decision.reason,this.byUser(),this.layout.straightLength,this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
+        if(decision.changed || command.shot.kind==='WIDE')this.camera=this.switchCamera(planCamera(this.camera,decision.shot,decision.reason,this.byUser(),this.layout.straightLength,this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
       }
     } else if(command.type==='seat-move'){
       if(!this.channel)throw new Error('NO_CHANNEL');

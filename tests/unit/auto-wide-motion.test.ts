@@ -59,6 +59,7 @@ test('the slow front-arc sweep repeats continuously with exact segment joins',()
  expect(repeated.from).toEqual(returning.to);
  expect(repeated.to).toEqual(outward.to);
  for(const plan of [entry,outward,returning,repeated]){
+  expect(plan.switchStyle).toBeUndefined();
   expect(samplePlan(plan,plan.startMs)).toEqual(plan.from);
   expect(samplePlan(plan,plan.startMs+plan.durationMs)).toEqual(plan.to);
   for(let i=0;i<=10;i++)expect(finite(samplePlan(plan,plan.startMs+plan.durationMs*i/10))).toBe(true);
@@ -84,7 +85,9 @@ test('a qualified speaker interrupts a long sweep at the usual grace and the nex
  engine.tick(46499);expect(engine.snapshot().camera.shot.kind).toBe('WIDE');
  engine.tick(46500);const single=engine.snapshot().camera;
  expect(single.shot).toEqual({kind:'SINGLE',userIds:['101']});
- expect(single.from).toEqual(samplePlan(sweep,46500));
+ expect(single.from).toEqual(single.to);
+ expect(single.from).not.toEqual(samplePlan(sweep,46500));
+ expect(single.switchStyle).toBeDefined();
  speak(engine,'inactive',47000);
  // Raw END confirmation (2.5s) and the ordinary five-second end grace both apply.
  engine.tick(49500);engine.tick(54500);

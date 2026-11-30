@@ -21,3 +21,14 @@ test('invalid replay clocks and state cannot enter the domain',()=>{
  expect(()=>parseReplay(fixture().replace('"atMs":5500','"atMs":1000'))).toThrow('INVALID_REPLAY_ORDER');
  const p=new ReplayPlayer(parseReplay(fixture()),engine());p.advanceTo(500);expect(()=>p.advanceTo(499)).toThrow('REPLAY_CLOCK_REGRESSION');
 });
+
+test('replay seeking repeats camera entrance selection even though the stream epoch changes',async()=>{
+ const replay=parseReplay(fixture()),app=engine(),player=new ReplayPlayer(replay,app);
+ player.advanceTo(5000);
+ const before=app.snapshot();
+ expect(before.camera.switchStyle).toBeDefined();
+ await player.seekTo(5000);
+ const after=app.snapshot();
+ expect(after.serverEpoch).not.toBe(before.serverEpoch);
+ expect(after.camera).toEqual(before.camera);
+});
