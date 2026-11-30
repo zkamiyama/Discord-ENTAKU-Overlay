@@ -122,9 +122,10 @@ client.onState=state=>{
  const thirdChecking=state.camera.shot.kind==='SPLIT'&&state.decision.pendingShot?.kind==='WIDE'&&discussion?.thirdActive;
  get('dialogue-state').textContent=!(state.studio.direction?.splitEnabled??DEFAULT_DIRECTION.splitEnabled)?'OFF':state.mode!=='AUTO'?'手動優先':thirdChecking?'3人目の発話を確認中':state.decision.reason==='THREE_PERSON_DISCUSSION'?'3人以上の会話・全景':state.decision.reason==='THIRD_SPEAKER_END_CONFIRM'?'言い淀み・再発話を確認中':state.decision.reason==='THIRD_SPEAKER_END_GRACE'?'会話の収束を確認中':state.camera.shot.kind==='SPLIT'?'左右2分割中':discussion?(reasons[discussion.reason]??discussion.reason):'判定待ち';
  get('dialogue-state').title=discussion?`2人の占有率 ${(discussion.pairShare*100).toFixed(0)}%・少ない側 ${(discussion.minorShare*100).toFixed(0)}%・交代 ${discussion.alternations}回・重なり ${(discussion.overlapMs/1000).toFixed(1)}秒`:'';
- const reason=state.camera.safetyReason??state.decision.reason;
+ const reason=state.camera.safetyReason??(state.camera.reason==='AUTO_WIDE_MOTION'?state.camera.reason:state.decision.reason);
  const reasonNames:Record<string,string>={SPEECH_START_GRACE:'発話確認',SPEECH_END_CONFIRM:'終了確認',SPEECH_END_GRACE:'終了猶予',SILENCE:'無音',BACKCHANNEL_IGNORED:'相槌・待機',SPEAKER_QUALIFIED:'発話中',DOMINANT_SPEAKER_WINDOW:'主話者',BALANCED_DIALOGUE:'対話',ADJACENT_SHARED_CAMERA:'隣接席',MANUAL_OVERRIDE:'手動',SOURCE_LOST:'接続待ち',LEADER_MARGIN:'主話者維持',SPEAKER_RESUMED:'発話再開',SPLIT_ACTIVE_DISCUSSION:'応酬',THREE_PERSON_DISCUSSION:'3人以上'};
  reasonNames.SEAT_VISIBILITY_CHANGED='席の表示変更';
+ reasonNames.AUTO_WIDE_MOTION='俯瞰ループ';
  get('reason').textContent=reasonNames[reason]??reason;get('reason').title=reason;get('remaining').textContent=`${(state.decision.holdRemainingMs/1000).toFixed(1)} 秒`;
  get('auto').setAttribute('aria-pressed',String(state.mode!=='HOLD'));
  const hiddenIds=new Set(state.session.hiddenUserIds??[]),assignedIds=new Set(state.session.reservations.map(r=>r.userId));
