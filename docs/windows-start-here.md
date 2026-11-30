@@ -1,6 +1,6 @@
 # ENTAKU Overlay — Windows x64
 
-v0.1.6の正式版です。更新版は[最新の正式版](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases/latest)から取得できます。
+v0.1.7の正式版です。更新版は[最新の正式版](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases/latest)から取得できます。
 
 ## 起動する
 
