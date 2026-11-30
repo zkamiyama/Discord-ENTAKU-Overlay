@@ -51,7 +51,7 @@ for(const glb of [false,true])test(`mesh avatar ${glb?'GLB embedded':'glTF exter
   expect(result.faded).toMatchObject({left:.35,right:1,source:1});
   expect(result.faded.pixel[0]).toBeLessThan(result.lit[0]-10);
   expect(result.faded.otherPixel).toEqual(result.otherLit);
-  expect(result.halo).toEqual({left:4,right:0});
+  expect(result.halo).toEqual({left:true,right:false});
   expect(result.afterLeft.released).toEqual({geometry:0,material:0,texture:0});expect(result.afterLeft.references).toBe(1);
   expect(result.afterLeft.otherPixel).toEqual(result.otherLit);
   expect(result.afterRight.entries).toBe(0);

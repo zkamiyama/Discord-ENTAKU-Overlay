@@ -3,6 +3,8 @@ import {FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
 import {saveRenderState} from '../studio/render-state.ts';
 import {GAUSSIAN_COLOR_LAYER} from '../studio/gaussian-layers.ts';
 import {MAX_GAUSSIAN_HALO_RADIUS} from './speech-screen.ts';
+import {renderSpeechBodyCoverage} from '../studio/speech-body-coverage.ts';
+import {SPEECH_GLOW_LAYER} from '../studio/speech-layers.ts';
 
 const vertex='varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.0,1.0);}';
 // RGBA8 stores two exact 16-bit texel coordinates, with zero reserved for no
@@ -64,7 +66,11 @@ export class GaussianSpeechHalo {
    }`,{seeds:{value:null},mask:{value:this.mask.texture},size:{value:this.size},fieldSize:{value:this.fieldSize},stepSize:{value:1}}));
   const material=shader(`uniform sampler2D seeds,mask,depth;uniform vec2 size;uniform vec3 tint;uniform bool encodeLinear;varying vec2 vUv;${coordinates}
    void main(){
-    vec2 p=floor(vUv*size),origin=unpackSeed(texture2D(seeds,(p+0.5)/size));if(!validSeed(origin))discard;
+    vec2 p=floor(vUv*size);
+    // Coverage is independent of emitted speech strength. A native body pixel
+    // is always a hole, even when transparent sorting draws the halo last.
+    if(texture2D(mask,(p+0.5)/size).a>0.0)discard;
+    vec2 origin=unpackSeed(texture2D(seeds,(p+0.5)/size));if(!validSeed(origin))discard;
     vec2 sourceUv=(origin+0.5)/size;vec4 source=texture2D(mask,sourceUv);
     float radius=min(${MAX_GAUSSIAN_HALO_RADIUS.toFixed(1)},${MAX_GAUSSIAN_HALO_RADIUS.toFixed(1)}*source.g/max(source.r,1.0/255.0));
     float alpha=0.35*source.r*(1.0-smoothstep(0.0,max(radius,0.5),length(origin-p)));
@@ -75,7 +81,7 @@ export class GaussianSpeechHalo {
   material.transparent=true;material.premultipliedAlpha=true;material.blending=THREE.NormalBlending;material.depthTest=true;
   this.composite=new THREE.Mesh(new THREE.PlaneGeometry(2,2),material);
   this.composite.name='Gaussian speech silhouette';this.composite.frustumCulled=false;this.composite.renderOrder=-Infinity;
-  this.composite.layers.set(1);this.composite.layers.enable(GAUSSIAN_COLOR_LAYER);this.composite.visible=false;
+  this.composite.layers.set(SPEECH_GLOW_LAYER);this.composite.layers.enable(GAUSSIAN_COLOR_LAYER);this.composite.visible=false;
  }
  setSize(width:number,height:number):void {
   if(width===this.size.x&&height===this.size.y)return;
@@ -124,19 +130,21 @@ export class GaussianSpeechHalo {
   this.composite.material.uniforms.seeds!.value=input.texture;
  }
  prepare(renderer:THREE.WebGLRenderer,scene:THREE.Scene,camera:THREE.Camera,renderMask:()=>number,tint:THREE.Color):void {
-  const source=renderer.getRenderTarget(),restore=saveRenderState(renderer,scene,camera);
+  const source=renderer.getRenderTarget(),restore=saveRenderState(renderer,scene,camera),shadowNeedsUpdate=renderer.shadowMap.needsUpdate;
   this.composite.visible=false;
   try{
-   renderer.autoClear=false;renderer.shadowMap.autoUpdate=false;
+   renderer.autoClear=false;renderer.shadowMap.autoUpdate=false;renderer.shadowMap.needsUpdate=false;
    this.prepareDepth(renderer,scene,camera,source);
    scene.background=null;camera.layers.set(GAUSSIAN_COLOR_LAYER);
    const maximumRadius=renderMask();
    if(maximumRadius<=0)return;
+   renderer.setRenderTarget(this.mask);
+   renderSpeechBodyCoverage(renderer,scene,camera);
    this.spreadMask(renderer,maximumRadius);
    this.composite.material.uniforms.tint!.value.copy(tint);
    this.composite.material.uniforms.encodeLinear!.value=source!==null||renderer.outputColorSpace!==THREE.SRGBColorSpace;
    this.composite.visible=maximumRadius>0;
-  }finally{restore();}
+  }finally{renderer.shadowMap.needsUpdate=shadowNeedsUpdate;restore();}
  }
  dispose():void {
   this.composite.removeFromParent();this.composite.geometry.dispose();this.composite.material.dispose();

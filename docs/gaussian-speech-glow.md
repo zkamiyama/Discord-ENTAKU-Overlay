@@ -1,6 +1,6 @@
 # 3DGSの発話グロー
 
-発話中の3DGSは緑色のFresnel発光と外側グローを表示します。外側グローは通常サイズで描いた人物のマスクから画面上に生成します。各Gaussianの投影矩形を広げる旧方式は廃止しました。3DGSの発話リングは表示しません。
+発話中の3DGSは緑色のFresnel発光と外側グローを表示します。外側グローは通常サイズで描いた人物のマスクから画面上に生成し、身体が描かれた画素を必ずくり抜きます。各Gaussianの投影矩形を広げる旧方式は廃止しました。3DGSの発話リングは表示しません。
 
 ## 表示と操作
 
@@ -16,10 +16,11 @@ Fresnel成分はGaussianの最短軸を回転した擬似法線を使い、最�
 
 外側グローの処理は次の順序です。
 
-1. その視点で表示中のLoDとソート結果から、通常サイズのSplatでマスクを描きます。マスクには発話強度と半径を格納し、無発話の前景Gaussianの透過も反映します。
-2. マスクの発光元の座標をRGBA8へ格納し、半解像度の2枚のテクスチャで近傍へ伝播します。探索範囲は必要な半径で制限します。
-3. 元のマスク画素の強度・半径・深度を参照して、描画先の実画素距離で減衰させます。基準アルファは0.35です。
-4. グローを通常のGaussianカラー描画の前に重ねます。不透明な机・スタジオの深度と、通常のGaussianの透過を保ちます。
+1. その視点で表示中のLoDとソート結果から、通常サイズのSplatでマスクを描きます。マスクのR・Gには発話強度と半径、Aには身体のアルファを保存し、無発話の前景Gaussianも身体の範囲に含めます。
+2. 表示中の2D画像とDiscordアイコンを元のマテリアルで描き、マスクのAだけへ身体のアルファを追加します。発話強度と半径を表すR・Gは変更しません。
+3. マスクの発光元の座標をRGBA8へ格納し、半解像度の2枚のテクスチャで近傍へ伝播します。探索範囲は必要な半径で制限します。
+4. 合成先のマスクに身体のアルファが残る画素を除外し、元の発光元の強度・半径・深度からグローを計算します。描画先の実画素距離で減衰させ、基準アルファは0.35です。
+5. グローを専用レイヤーで合成します。不透明な机・スタジオの深度と、通常のGaussianの透過を保ちます。ポストエフェクトが有効な場合はDoF・Bloom・FXAAの後へ重ね、ぼかしが身体の穴へ広がることを防ぎます。
 
 話者ごとの発光元を参照するため、別の人物の倍率や強度を変更しても、画面全体の最大値で他の人物まで広げません。身体範囲は素材のキャリブレーションから登録し、フレームごとに元の全Splatを走査しません。身体範囲がない独立した試験では描画先の高さから代替値を計算します。
 
@@ -27,7 +28,9 @@ GaussianSpeechHaloが所有するテクスチャは全解像度のマスクと�
 
 発話情報はSplatMeshのインスタンス単位で保持します。共有PackedSplatsは変更せず、最大32人分の表示範囲を対応付けます。未表示のLoD要求をマスクへ混ぜません。新しい視点では公式のSparkRenderer.update()でLoDとソートを進め、描画予算内の結果が表示側に届くまで最初のGaussian描画を待ちます。
 
-半解像度の座標伝播とGaussian中心の深度は近似です。半透明のGSの奥では、元の透過率に応じて光が見える場合があります。不透明メッシュと同じ遮蔽を保証する方式ではありません。
+半解像度の座標伝播とGaussian中心の深度は近似です。外側グローの除外には全解像度のマスクを使い、半透明のGSもアルファが残る部分をくり抜きます。この除外は外側グローに適用し、身体表面のFresnel発光は維持します。深度はGaussian中心を使うため、不透明メッシュと同じ遮蔽を保証する方式ではありません。
+
+同じマスク・距離場の実装を[3D Meshの発話グロー](mesh-avatar-speech.md)でも使います。2D画像を除外範囲へ加える処理はGPU上で行い、追加の描画先や画素の読み戻しを使いません。本体を除外する設計の理由は[ADR 0038](adr/0038-mesh-screen-speech-cutout.md)を参照してください。
 
 ## 実人物PLYでの画素比較
 
@@ -41,7 +44,7 @@ Three.jsのWebGLRenderTarget、DepthTexture、FullScreenQuad、Box3、Frustumを
 
 OutlinePassは選択メッシュを別マテリアルで描く仕組みであり、Sparkが共有描画する各SplatMeshのLoDとアルファをそのまま抽出できません。UnrealBloomPassの輝度しきい値とぼかしも、話者別の幅と強度を指定する要件とは異なります。Sparkの投影・ソート・LoDは使用し、発話マスクとFresnelに必要な範囲だけシェーダーへ加えています。
 
-シェーダーの変更箇所は文字列で検査し、依存更新で一致しなくなれば明示的に失敗します。共有ShaderChunkは変更しません。直描画とrender target経由の色空間を区別し、SSRのカラー入力や人物を含む後処理にも同じ発光を渡します。採用理由は[ADR 0028](adr/0028-render-generation-and-screen-halo.md)に記録しています。
+シェーダーの変更箇所は文字列で検査し、依存更新で一致しなくなれば明示的に失敗します。共有ShaderChunkは変更しません。直描画とrender target経由の色空間を区別します。本体のFresnel発光はSSRのカラー入力や人物を含む後処理にも渡し、外側グローは後処理後に合成します。画面マスクの採用理由は[ADR 0028](adr/0028-render-generation-and-screen-halo.md)、本体除外と合成順の変更は[ADR 0038](adr/0038-mesh-screen-speech-cutout.md)に記録しています。
 
 一次資料は[SparkRenderer 2.4.0](https://github.com/sparkjsdev/spark/blob/v2.4.0/src/SparkRenderer.ts)、[頂点シェーダー](https://github.com/sparkjsdev/spark/blob/v2.4.0/src/shaders/splatVertex.glsl)、[フラグメントシェーダー](https://github.com/sparkjsdev/spark/blob/v2.4.0/src/shaders/splatFragment.glsl)、[OutlinePass](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/postprocessing/OutlinePass.js)、[UnrealBloomPass](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/postprocessing/UnrealBloomPass.js)です。
 

@@ -1,132 +1,121 @@
 import * as THREE from 'three';
-import {projectedObjectHeightPixels,speechScreenGlowRadius} from '../gaussian/speech-screen.ts';
+import {MAX_GAUSSIAN_HALO_RADIUS,projectedObjectHeightPixels,speechScreenGlowRadius} from '../gaussian/speech-screen.ts';
 
-/** Glow is a display-layer, view-dependent INVERTED HULL, not a world-space
- * scaled duplicate. Three's original GLTF materials and geometries stay live;
- * outline shells borrow them and never cast shadows or enter SSR normal passes.
- *
- * The standard MeshBasic shader handles morph/skin/instancing. We patch only
- * projected vertex positions and use real framebuffer pixels, so the halo width
- * changes with zoom, SPLIT, resolution, and speechGlowScale exactly as in 3DGS.
- */
-const DISPLAY_LAYER=1;
-type Textured=THREE.Material & {map?:THREE.Texture|null;alphaMap?:THREE.Texture|null;alphaTest?:number};
-interface Hull {
- source:THREE.Mesh;
- object:THREE.Mesh;
+/** Only the temporary screen-mask draw uses this layer. No extra scene geometry
+ * is created, and native mesh deformation remains Three.js's responsibility. */
+export const MESH_SPEECH_MASK_LAYER=6;
+const owners=new WeakMap<THREE.Object3D,MeshSpeechGlow>();
+let revision=0;
+export const meshSpeechRevision=():number=>revision;
+export const meshSpeechGlowForObject=(object:THREE.Object3D):MeshSpeechGlow|undefined=>owners.get(object);
+type Textured=THREE.Material&{map?:THREE.Texture|null;alphaMap?:THREE.Texture|null;vertexColors?:boolean};
+interface MaskMaterial {
  material:THREE.MeshBasicMaterial;
+ strength:THREE.IUniform<number>;
  radius:THREE.IUniform<number>;
- resolution:THREE.IUniform<THREE.Vector2>;
- factor:number;
- opacity:number;
+ opaque:THREE.IUniform<number>;
 }
+export interface MeshSpeechMaskLease {radius:number;restore():void}
+
+/** Speech owns the source material fade and an alpha-aware screen-mask adapter.
+ * OutlinePass's shared override shader cannot retain each GLTF material's alpha
+ * maps/tests. MeshBasicMaterial instead keeps Three's native UV, alpha, morph,
+ * skin, and instance support; only the mask's final data output is replaced.
+ */
 export class MeshSpeechGlow {
- private hulls:Hull[]=[];
- private ownedGeometries=new Set<THREE.BufferGeometry>();
- private originals=new Map<THREE.Material,{opacity:number;transparent:boolean;depthWrite:boolean}>();
+ private readonly meshes:THREE.Mesh[]=[];
+ private readonly masks=new Map<THREE.Material,MaskMaterial>();
+ private readonly originals=new Map<THREE.Material,{opacity:number;transparent:boolean;depthWrite:boolean}>();
  private readonly bounds:THREE.Box3;
  private level=0;
  private scale=4;
  private disposed=false;
- private drawSize=new THREE.Vector2();
- private lastCamera?:THREE.Camera;
- private lastSize=new THREE.Vector2(-1,-1);
- private lastCameraMatrix=new THREE.Matrix4();
- private lastProjectionMatrix=new THREE.Matrix4();
- private lastObjectMatrix=new THREE.Matrix4();
- private lastScale=NaN;
- private lastRadius=0;
  constructor(readonly object:THREE.Object3D,readonly speakerUserId:string){
   if(!/^\d{1,20}$/.test(speakerUserId))throw new Error('MESH_SPEAKER_ID_INVALID');
+  if(owners.has(object))throw new Error('MESH_SPEECH_ALREADY_OWNED');
   object.updateWorldMatrix(true,true);
   this.bounds=new THREE.Box3().setFromObject(object,true).applyMatrix4(object.matrixWorld.clone().invert());
   if(this.bounds.isEmpty()||![...this.bounds.min.toArray(),...this.bounds.max.toArray()].every(Number.isFinite))throw new Error('MESH_SPEECH_BOUNDS_INVALID');
-  const meshes:THREE.Mesh[]=[];
-  object.traverse(o=>{if(o instanceof THREE.Mesh&&!o.userData.entakuMeshSpeechOutline)meshes.push(o);});
-  if(!meshes.length)throw new Error('MESH_SPEECH_GEOMETRY_MISSING');
-  try{
-   for(const mesh of meshes){
-    for(const material of Array.isArray(mesh.material)?mesh.material:[mesh.material]){
-      if(!this.originals.has(material))this.originals.set(material,{opacity:material.opacity,transparent:material.transparent,depthWrite:material.depthWrite});
-    }
-    // A GLTF may omit normals. Never mutate the imported shared geometry:
-    // only the outline uses this optional clone, and owns its lifecycle.
-    const geometry=mesh.geometry.getAttribute('normal')?mesh.geometry:mesh.geometry.clone();
-    if(geometry!==mesh.geometry){geometry.computeVertexNormals();this.ownedGeometries.add(geometry);}
-    for(const [factor,opacity] of [[1,.10],[.56,.30]] as const) {
-     const original=Array.isArray(mesh.material)?mesh.material[0]:mesh.material;
-     const alpha=(original??new THREE.MeshBasicMaterial()) as Textured;
-     const material=new THREE.MeshBasicMaterial({
-      color:0xffffff,side:THREE.BackSide,transparent:true,opacity:0,depthTest:true,depthWrite:false,
-      toneMapped:false,map:alpha.map??null,alphaMap:alpha.alphaMap??null,alphaTest:alpha.alphaTest??0,
-      fog:false
-     });
-     const radius:THREE.IUniform<number>={value:0},resolution:THREE.IUniform<THREE.Vector2>={value:new THREE.Vector2(1,1)};
-     material.onBeforeCompile=shader=>{
-      const marker='#include <project_vertex>';
-      if(shader.vertexShader.split(marker).length!==2)throw new Error('MESH_SPEECH_VERTEX_HOOK_CHANGED');
-      shader.uniforms.entakuGlowRadius=radius;shader.uniforms.entakuGlowSize=resolution;
-      shader.vertexShader='uniform float entakuGlowRadius;\nuniform vec2 entakuGlowSize;\n'+shader.vertexShader;
-      shader.vertexShader=shader.vertexShader.replace(marker,`
-#if !defined(USE_ENVMAP) && !defined(USE_SKINNING)
- #include <beginnormal_vertex>
- #include <morphnormal_vertex>
- #include <skinbase_vertex>
- #include <skinnormal_vertex>
- #include <defaultnormal_vertex>
-#endif
-${marker}
-vec2 outward=-transformedNormal.xy;
-float nlen=length(outward);
-if(nlen>0.0001)gl_Position.xy+=outward/nlen * vec2(2.0*entakuGlowRadius)/entakuGlowSize * gl_Position.w;
-`);
-      shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
- diffuseColor.rgb=vec3(.06,1.0,.21);
-`);
-     };
-     material.customProgramCacheKey=()=> 'entaku-mesh-speech-v1';
-     let shell:THREE.Mesh;
-     if(mesh instanceof THREE.SkinnedMesh){
-      const skinned=new THREE.SkinnedMesh(geometry,material);
-      skinned.bindMode=mesh.bindMode;skinned.bind(mesh.skeleton,mesh.bindMatrix);skinned.bindMatrixInverse.copy(mesh.bindMatrixInverse);
-      shell=skinned;
-     }else if(mesh instanceof THREE.InstancedMesh){
-      const instanced=new THREE.InstancedMesh(geometry,material,mesh.count);
-      instanced.instanceMatrix=mesh.instanceMatrix;instanced.instanceColor=mesh.instanceColor;instanced.count=mesh.count;
-      shell=instanced;
-     }else shell=new THREE.Mesh(geometry,material);
-     shell.morphTargetInfluences=mesh.morphTargetInfluences;
-     shell.layers.set(DISPLAY_LAYER);
-     shell.userData.entakuMeshSpeechOutline=true;
-     shell.frustumCulled=false; shell.castShadow=false; shell.receiveShadow=false;
-     shell.renderOrder=mesh.renderOrder+1;
-     shell.visible=false;
-     shell.onBeforeRender=(renderer,_scene,camera)=>{
-      if(this.disposed||this.level<=.001)return;
-      const target=renderer.getRenderTarget();
-      if(target)this.drawSize.set(target.width,target.height);else renderer.getDrawingBufferSize(this.drawSize);
-      const size=this.drawSize;
-      if(!this.lastCamera||this.lastCamera!==camera||
-        size.x!==this.lastSize.x||size.y!==this.lastSize.y||
-        !this.lastCameraMatrix.equals(camera.matrixWorld)||
-        !this.lastProjectionMatrix.equals(camera.projectionMatrix)||
-        !this.lastObjectMatrix.equals(this.object.matrixWorld)||this.lastScale!==this.scale){
-       const pixels=projectedObjectHeightPixels(this.object,this.bounds,camera,size.y);
-       this.lastRadius=speechScreenGlowRadius(pixels,size.y,this.scale);
-       this.lastCamera=camera;this.lastCameraMatrix.copy(camera.matrixWorld);
-       this.lastProjectionMatrix.copy(camera.projectionMatrix);
-       this.lastObjectMatrix.copy(this.object.matrixWorld);
-       this.lastSize.copy(size);this.lastScale=this.scale;
-      }
-      radius.value=this.lastRadius*factor;resolution.value.copy(size);
-     };
-     mesh.add(shell);
-     this.hulls.push({source:mesh,object:shell,material,radius,resolution,factor,opacity});
-    }
+  object.traverse(value=>{
+   if(!(value instanceof THREE.Mesh))return;
+   this.meshes.push(value);
+   for(const material of Array.isArray(value.material)?value.material:[value.material]){
+    if(!this.originals.has(material))this.originals.set(material,{opacity:material.opacity,transparent:material.transparent,depthWrite:material.depthWrite});
    }
-  }catch(error){this.dispose();throw error;}
+  });
+  if(!this.meshes.length)throw new Error('MESH_SPEECH_GEOMETRY_MISSING');
+  owners.set(object,this);revision++;
  }
- /** Fade the mesh's original GLTF materials; originals are restored on disposal. */
+ private visible(mesh:THREE.Mesh):boolean {
+  for(let value:THREE.Object3D|null=mesh;value;value=value.parent){
+   if(!value.visible)return false;
+   if(value===this.object)return true;
+  }
+  return false;
+ }
+ get active():boolean{return !this.disposed&&this.level>.001;}
+ get meshCount():number{return this.disposed?0:this.meshes.length;}
+ get visibleMeshCount():number{return this.disposed?0:this.meshes.filter(mesh=>this.visible(mesh)).length;}
+ screenRadius(camera:THREE.Camera,height:number):number {
+  return speechScreenGlowRadius(projectedObjectHeightPixels(this.object,this.bounds,camera,height),height,this.scale);
+ }
+ private mask(source:Textured,radius:number):THREE.MeshBasicMaterial {
+  let entry=this.masks.get(source);
+  if(!entry){
+   const material=new THREE.MeshBasicMaterial({color:0xffffff,depthTest:true,depthWrite:true,blending:THREE.NoBlending,toneMapped:false,fog:false});
+   const strength={value:0},pixels={value:0},opaque={value:0};
+   material.onBeforeCompile=shader=>{
+    const marker='#include <opaque_fragment>';
+    if(shader.fragmentShader.split(marker).length!==2)throw new Error('MESH_SPEECH_MASK_HOOK_CHANGED');
+    shader.uniforms.entakuSpeechStrength=strength;shader.uniforms.entakuSpeechRadius=pixels;shader.uniforms.entakuSpeechOpaque=opaque;
+    shader.fragmentShader='uniform float entakuSpeechStrength,entakuSpeechRadius,entakuSpeechOpaque;\n'+shader.fragmentShader;
+    shader.fragmentShader=shader.fragmentShader.replace(marker,`
+float coverage=entakuSpeechOpaque>.5?1.0:diffuseColor.a;
+if(coverage<=0.0)discard;
+float speech=coverage*entakuSpeechStrength;
+gl_FragColor=vec4(speech,speech*entakuSpeechRadius,0.0,coverage);
+`);
+    // This target carries data, not display RGB. Never encode its channels.
+    for(const chunk of ['tonemapping_fragment','colorspace_fragment','fog_fragment','premultiplied_alpha_fragment','dithering_fragment'])shader.fragmentShader=shader.fragmentShader.replace('#include <'+chunk+'>','');
+   };
+   material.customProgramCacheKey=()=> 'entaku-mesh-speech-mask-v2';
+   entry={material,strength,radius:pixels,opaque};this.masks.set(source,entry);
+  }
+  const material=entry.material,map=source.map??null,alphaMap=source.alphaMap??null;
+  const programChanged=material.map!==map||material.alphaMap!==alphaMap||material.side!==source.side||
+   material.alphaTest!==source.alphaTest||material.alphaHash!==source.alphaHash||material.alphaToCoverage!==source.alphaToCoverage||material.vertexColors!==!!source.vertexColors;
+  material.map=map;material.alphaMap=alphaMap;material.side=source.side;material.opacity=source.opacity;
+  material.alphaTest=source.alphaTest;material.alphaHash=source.alphaHash;material.alphaToCoverage=source.alphaToCoverage;material.vertexColors=!!source.vertexColors;
+  material.clippingPlanes=source.clippingPlanes;material.clipIntersection=source.clipIntersection;material.clipShadows=source.clipShadows;
+  material.polygonOffset=source.polygonOffset;material.polygonOffsetFactor=source.polygonOffsetFactor;material.polygonOffsetUnits=source.polygonOffsetUnits;
+  material.visible=source.visible&&source.colorWrite;
+  if(programChanged)material.needsUpdate=true;
+  entry.strength.value=this.level;entry.radius.value=Math.min(MAX_GAUSSIAN_HALO_RADIUS,radius)/MAX_GAUSSIAN_HALO_RADIUS;
+  // Match Three's OPAQUE flag for the beauty material after its alpha test.
+  entry.opaque.value=Number(!source.transparent&&source.blending===THREE.NormalBlending&&!source.alphaToCoverage);
+  return material;
+ }
+ /** Caller must restore in finally, including when native rendering throws. */
+ prepareMask(camera:THREE.Camera,height:number):MeshSpeechMaskLease {
+  if(this.disposed)return {radius:0,restore(){}};
+  const radius=this.screenRadius(camera,height),saved:Array<{mesh:THREE.Mesh;material:THREE.Material|THREE.Material[];layers:number}>=[];
+  let restored=false;
+  const restore=()=>{
+   if(restored)return;restored=true;
+   for(const entry of saved){entry.mesh.material=entry.material;entry.mesh.layers.mask=entry.layers;}
+  };
+  try{
+   for(const mesh of this.meshes){
+    if(!this.visible(mesh))continue;
+    const material=mesh.material;
+    saved.push({mesh,material,layers:mesh.layers.mask});
+    mesh.material=Array.isArray(material)?material.map(source=>this.mask(source,radius)):this.mask(material,radius);
+    mesh.layers.set(MESH_SPEECH_MASK_LAYER);
+   }
+   return {radius:this.active&&saved.length?radius:0,restore};
+  }catch(error){restore();throw error;}
+ }
+ /** Fade the original GLTF materials; disposal restores their original state. */
  setPresence(value:number):void {
   if(this.disposed)return;
   const opacity=Number.isFinite(value)?THREE.MathUtils.clamp(value,0,1):0;
@@ -141,21 +130,12 @@ if(nlen>0.0001)gl_Position.xy+=outward/nlen * vec2(2.0*entakuGlowRadius)/entakuG
   if(this.disposed)return;
   this.level=Number.isFinite(intensity)?THREE.MathUtils.clamp(intensity,0,1):0;
   this.scale=Number.isFinite(glowScale)?THREE.MathUtils.clamp(glowScale,1,8):4;
-  for(const hull of this.hulls){
-   hull.object.visible=this.level>.001&&hull.source.visible;
-   hull.material.opacity=this.level*hull.opacity;
-  }
  }
- get active(){return !this.disposed&&this.level>.001;}
- get hullCount(){return this.hulls.length;}
- dispose():void{
-  if(this.disposed)return;this.disposed=true;
-  for(const hull of this.hulls){hull.object.removeFromParent();hull.material.dispose();}
-  this.hulls=[];
-  for(const geometry of this.ownedGeometries)geometry.dispose();this.ownedGeometries.clear();
+ dispose():void {
+  if(this.disposed)return;this.disposed=true;owners.delete(this.object);revision++;
+  for(const entry of this.masks.values())entry.material.dispose();this.masks.clear();
   for(const [material,original] of this.originals){
-   material.opacity=original.opacity;material.transparent=original.transparent;material.depthWrite=original.depthWrite;
-   material.needsUpdate=true;
+   material.opacity=original.opacity;material.transparent=original.transparent;material.depthWrite=original.depthWrite;material.needsUpdate=true;
   }
   this.originals.clear();
  }

@@ -8,6 +8,7 @@ import {GaussianSpeechHaloPool} from './speech-halo.ts';
 import {GaussianViewPreparation,gaussianViewSelection} from './view-preparation.ts';
 import {RetryBudget} from '../shared/retry-budget.ts';
 import {installGaussianAsyncErrors} from './async-errors.ts';
+import {SPEECH_GLOW_LAYER} from '../studio/speech-layers.ts';
 
 /** One draw node per scene, one sorter/LoD selection per camera. Source splats
  * are shared; view accumulators, ordering and LoD index textures are not. */
@@ -110,6 +111,8 @@ export class GaussianRuntime {
     }
   }
   private renderView(camera:THREE.Camera):void {
+    const speechLayer=camera.layers.isEnabled(SPEECH_GLOW_LAYER),colorLayer=camera.layers.isEnabled(GAUSSIAN_COLOR_LAYER);
+    const haloOnly=speechLayer&&!camera.layers.isEnabled(1)&&!colorLayer;
     let view = this.views.get(camera);
     if (!view) {
       // The program normally has exactly main/left/right cameras. A preview or
@@ -126,7 +129,12 @@ export class GaussianRuntime {
       // Explicit Spark updates run before WebGLRenderer's normal matrix update.
       if(this.scene.matrixWorldAutoUpdate)this.scene.updateMatrixWorld();
       if(camera.parent===null&&camera.matrixWorldAutoUpdate)camera.updateMatrixWorld();
-      if(!this.preparation.advance(view,this.scene,camera)){
+      // A late halo-only draw still needs the native source layer during cold
+      // preparation. Ordinary post-body rendering normally advances it first.
+      const layers=camera.layers.mask;let ready=false;
+      try{if(haloOnly)camera.layers.enable(GAUSSIAN_COLOR_LAYER);ready=this.preparation.advance(view,this.scene,camera);}
+      finally{camera.layers.mask=layers;}
+      if(!ready){
         this.halos?.hide();
         const node=this.drawNode!,visible=node.visible;node.visible=false;
         try{this.renderer.render(this.scene,camera);}finally{node.visible=visible;}
@@ -139,7 +147,10 @@ export class GaussianRuntime {
     const material=this.drawNode!.material,maskPass=material.uniforms.speechMaskPass!,depthWrite=material.depthWrite;
     this.halos?.hide();
     try{
-      if(hasSpeakingGaussian(this.scene)&&material.uniforms.rimMode?.value===2){
+      // A post-inclusive body has already selected this view's accumulator.
+      // Reuse it for the late mask rather than starting a second sort/update.
+      if(haloOnly)view.autoUpdate=false;
+      if((speechLayer||colorLayer)&&hasSpeakingGaussian(this.scene)&&material.uniforms.rimMode?.value===2){
         this.halos??=new GaussianSpeechHaloPool(this.scene);
         const halo=this.halos.acquire(view.renderSize.x,view.renderSize.y);
         halo.prepare(this.renderer,this.scene,camera,()=>{

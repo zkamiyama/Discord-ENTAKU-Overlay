@@ -4,7 +4,7 @@ Discordのボイスチャット（VC）参加者を、討論番組のような3D
 
 **まずはDiscordに接続せず、デモで試せます。** Windows版はBunやNode.jsのインストール不要です。
 
-> **v0.1.5（正式版）**：Discordの認可やOBS本体との組み合わせは環境によって動作が異なり、実通話・OBS本体での受け入れ試験と長時間運転の検証は未完了です。最初は配信せずプレビューで確認してください。
+> **v0.1.6（正式版）**：Discordの認可やOBS本体との組み合わせは環境によって動作が異なり、実通話・OBS本体での受け入れ試験と長時間運転の検証は未完了です。最初は配信せずプレビューで確認してください。
 
 ## どんなことができる？
 
@@ -23,7 +23,7 @@ Discordのボイスチャット（VC）参加者を、討論番組のような3D
 
 必要なのはWindows x64のPCです。実際のDiscord通話と連携するときは、同じPCでDiscordデスクトップアプリを起動してください。OBSは配信画面を使う段階で必要です。
 
-v0.1.5の正式版は[最新の正式版](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases/latest)から入手できます。
+v0.1.6の正式版は[最新の正式版](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases/latest)から入手できます。
 
 [GitHub Releases](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases)では、mainへのpushに対する全CIが成功したコミットの開発版をプレリリースとして自動公開します。正式なインストーラーではなく、Bunを内包するZIPです。
 

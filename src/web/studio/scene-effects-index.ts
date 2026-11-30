@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import {STUDIO_UNLIT_LAYER,installStudioAlphaShadows} from './studio-materials.ts';
 import type {QualitySettings} from '../../studio/quality.ts';
 import {GAUSSIAN_COLOR_LAYER,GAUSSIAN_PROXY_LAYER,gaussianShadowKey} from './gaussian-layers.ts';
+import {SPEECH_GLOW_LAYER} from './speech-layers.ts';
 type ShadowLight=THREE.DirectionalLight|THREE.SpotLight;
 /** Seat reservations survive departures; the props' visibility does not. */
 export function visibleCasterKey(objects:Iterable<THREE.Object3D>):string {
@@ -28,7 +29,7 @@ export class SceneEffectsIndex {
   scene.traverse(o=>{
    if(o.userData.entakuDesk)desk=o;
    if(o instanceof GaussianSurface){o.alphaClip=q.gaussianAlphaClip;o.castShadow=true;o.receiveShadow=false;}
-   else if(o instanceof THREE.Mesh&&o.userData.entakuGaussianRenderer){o.castShadow=false;o.receiveShadow=false;}
+   else if(o instanceof THREE.Mesh&&(o.userData.entakuGaussianRenderer||o.layers.isEnabled(SPEECH_GLOW_LAYER))){o.castShadow=false;o.receiveShadow=false;}
    else if(o instanceof THREE.Mesh&&!o.layers.isEnabled(displayLayer)&&!o.layers.isEnabled(GAUSSIAN_COLOR_LAYER)){
     o.castShadow=true;o.receiveShadow=!o.userData.entakuStudioUnlit&&!o.layers.isEnabled(GAUSSIAN_PROXY_LAYER);installStudioAlphaShadows(o);
     if(o.userData.entakuStudioUnlit)this.hasUnlit=true;
@@ -37,7 +38,7 @@ export class SceneEffectsIndex {
   });
   scene.traverseVisible(o=>{
    if((o instanceof THREE.DirectionalLight||o instanceof THREE.SpotLight)&&o.intensity>0)candidates.push(o);
-   if(o instanceof THREE.Mesh&&!o.userData.entakuGaussianRenderer&&!o.layers.isEnabled(displayLayer)&&!o.layers.isEnabled(GAUSSIAN_COLOR_LAYER)&&!o.layers.isEnabled(GAUSSIAN_PROXY_LAYER)&&!o.layers.isEnabled(GAUSSIAN_SURFACE_LAYER)){
+   if(o instanceof THREE.Mesh&&!o.userData.entakuGaussianRenderer&&!o.layers.isEnabled(displayLayer)&&!o.layers.isEnabled(GAUSSIAN_COLOR_LAYER)&&!o.layers.isEnabled(GAUSSIAN_PROXY_LAYER)&&!o.layers.isEnabled(GAUSSIAN_SURFACE_LAYER)&&!o.layers.isEnabled(SPEECH_GLOW_LAYER)){
     const materials=Array.isArray(o.material)?o.material:[o.material];
     if(o.userData.entakuReflective||materials.some(m=>m instanceof THREE.MeshStandardMaterial&&(m.metalness>.2||m.roughness<.45)))this.reflective.push(o);
    }

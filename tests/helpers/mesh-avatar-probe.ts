@@ -5,6 +5,9 @@ import {MeshAvatarEnvironment} from '../../src/web/mesh/environment.ts';
 import {StudioClient} from '../../src/web/shared/client.ts';
 import {loadStudioBundle} from '../../src/web/studio/loader.ts';
 import {StudioModelRegistry} from '../../src/web/studio/model-registry.ts';
+import {meshSpeechGlowForObject} from '../../src/web/studio/mesh-speech.ts';
+import {retainMeshSpeechPass} from '../../src/web/studio/mesh-speech-runtime.ts';
+import {renderSceneWithGaussians} from '../../src/web/studio/gaussian-layers.ts';
 
 const canvas=document.querySelector('canvas')!;
 const renderer=new THREE.WebGLRenderer({canvas,alpha:true,antialias:false,preserveDrawingBuffer:true});
@@ -15,7 +18,7 @@ camera.position.set(0,.1,4);camera.lookAt(0,.1,0);camera.layers.enable(1);camera
 
 function meshes(root:THREE.Object3D):THREE.Mesh[]{
   const result:THREE.Mesh[]=[];
-  root.traverse(object=>{if(object instanceof THREE.Mesh&&!object.userData.entakuMeshSpeechOutline)result.push(object);});
+  root.traverse(object=>{if(object instanceof THREE.Mesh)result.push(object);});
   return result;
 }
 function material(mesh:THREE.Mesh):THREE.MeshStandardMaterial {
@@ -41,6 +44,7 @@ function pixel(point:THREE.Vector3):number[]{
 
 async function exercise(bundleId:string){
   const scene=new THREE.Scene(),environment=new MeshAvatarEnvironment(renderer),client=new StudioClient();
+  const releaseSpeech=retainMeshSpeechPass(renderer,scene);
   let loads=0,source:THREE.Group|undefined;
   const geometries=new Set<THREE.BufferGeometry>(),materials=new Set<THREE.Material>(),textures=new Set<THREE.Texture>(),images=new Set<ImageBitmap>();
   const released={geometry:0,material:0,texture:0};
@@ -92,7 +96,7 @@ async function exercise(bundleId:string){
       authored:{translation:authored.position.toArray(),unchanged:authored.matrix.equals(sourceAuthored.matrix)},
       shared:{geometry:torso.geometry===otherTorso.geometry,texture:pbr.map===material(otherTorso).map,independentMaterial:pbr!==material(otherTorso),references:registry.diagnostics()[0]?.references},
     };
-    const draw=()=>{scene.updateMatrixWorld(true);renderer.setRenderTarget(null);renderer.render(scene,camera);};
+    const draw=()=>{scene.updateMatrixWorld(true);renderer.setRenderTarget(null);renderSceneWithGaussians(renderer,scene,camera);};
     left.update(1,0);right.update(1,0);draw();
     const center=new THREE.Box3().setFromObject(torso,true).getCenter(new THREE.Vector3()),otherCenter=new THREE.Box3().setFromObject(otherTorso,true).getCenter(new THREE.Vector3());
     const lit=pixel(center),otherLit=pixel(otherCenter);
@@ -100,10 +104,9 @@ async function exercise(bundleId:string){
     pbr.envMap=environment.texture;pbr.needsUpdate=true;draw();
     left.update(.35,0);draw();
     const faded={left:pbr.opacity,right:material(otherTorso).opacity,source:material(sourceTorso).opacity,pixel:pixel(center),otherPixel:pixel(otherCenter)};
-    // Compile the real skin/morph halo shaders as part of the rendering check.
+    // Compile the native skin/morph mask and screen halo as part of this check.
     left.update(1,1);right.update(1,0);draw();
-    const outlines=(root:THREE.Object3D)=>{let count=0;root.traverse(object=>{if(object.userData.entakuMeshSpeechOutline&&object.visible)count++;});return count;};
-    const halo={left:outlines(left.root),right:outlines(right.root)};
+    const halo={left:meshSpeechGlowForObject(left.geometryRoot!)?.active??false,right:meshSpeechGlowForObject(right.geometryRoot!)?.active??false};
     left.dispose();draw();
     const afterLeft={released:{...released},references:registry.diagnostics()[0]?.references,otherPixel:pixel(otherCenter)};
     right.dispose();registry.dispose();draw();
@@ -113,7 +116,7 @@ async function exercise(bundleId:string){
     const afterEnvironment={textures:renderer.info.memory.textures,glError:renderer.getContext().getError()};
     return {details,lit,otherLit,unlitMetal,faded,halo,afterLeft,afterRight,afterEnvironment};
   }finally{
-    left.dispose();right.dispose();registry.dispose();environment.dispose();client.disconnect();renderer.renderLists.dispose();
+    left.dispose();right.dispose();registry.dispose();releaseSpeech();environment.dispose();client.disconnect();renderer.renderLists.dispose();
   }
 }
 (window as unknown as {meshAvatarProbe:{exercise:typeof exercise}}).meshAvatarProbe={exercise};

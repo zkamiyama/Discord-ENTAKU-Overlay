@@ -10,7 +10,7 @@ test('speech mask failure restores original imported material and renderer state
   scene.background=new THREE.Color(0x123456);const background=scene.background;camera.layers.set(1);
   let target:THREE.WebGLRenderTarget|null=null,face=2,mip=1,alpha=.4,scissorTest=true;
   const viewport=new THREE.Vector4(1,2,300,200),scissor=new THREE.Vector4(5,6,100,90),color=new THREE.Color(.1,.2,.3);
-  const renderer={autoClear:true,outputColorSpace:THREE.SRGBColorSpace,shadowMap:{autoUpdate:true},
+  const renderer={autoClear:true,outputColorSpace:THREE.SRGBColorSpace,shadowMap:{autoUpdate:true,needsUpdate:true},
    getRenderTarget:()=>target,getActiveCubeFace:()=>face,getActiveMipmapLevel:()=>mip,
    getViewport:(out:THREE.Vector4)=>out.copy(viewport),getScissor:(out:THREE.Vector4)=>out.copy(scissor),getScissorTest:()=>scissorTest,
    getClearColor:(out:THREE.Color)=>out.copy(color),getClearAlpha:()=>alpha,
@@ -18,6 +18,7 @@ test('speech mask failure restores original imported material and renderer state
    setClearColor:(next:THREE.Color|number,a:number)=>{color.set(next);alpha=a;},
    setViewport:(v:THREE.Vector4)=>viewport.copy(v),setScissor:(v:THREE.Vector4)=>scissor.copy(v),setScissorTest:(v:boolean)=>{scissorTest=v;},clear:()=>{},
    render:()=>{
+    expect(renderer.shadowMap.needsUpdate).toBe(false);
     expect(original.colorWrite).toBe(false);expect(original.alphaTest).toBe(.3);
     expect(original.depthWrite).toBe(false);expect(original.transparent).toBe(true);
     if(failAt==='depth')throw new Error('INJECTED_DEPTH');
@@ -29,6 +30,7 @@ test('speech mask failure restores original imported material and renderer state
    expect(target).toBeNull();expect(face).toBe(2);expect(mip).toBe(1);expect(alpha).toBe(.4);
    expect(viewport.toArray()).toEqual([1,2,300,200]);expect(scissor.toArray()).toEqual([5,6,100,90]);expect(scissorTest).toBe(true);
    expect(renderer.autoClear).toBe(true);expect(renderer.shadowMap.autoUpdate).toBe(true);expect(renderer.outputColorSpace).toBe(THREE.SRGBColorSpace);
+   expect(renderer.shadowMap.needsUpdate).toBe(true);
    expect(scene.background).toBe(background);expect(camera.layers.mask).toBe(1<<1);expect(halo.composite.visible).toBe(false);
   }finally{halo.dispose();original.dispose();geometry.dispose();}
  }

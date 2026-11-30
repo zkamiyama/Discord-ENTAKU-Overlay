@@ -19,7 +19,7 @@ export function meshLocalTransform(profile:MeshAvatarProfile):THREE.Matrix4 {
  * parser or trusting optional accessor bounds as the avatar's actual extent. */
 export function measureMeshBounds(root:THREE.Object3D):MeshBounds {
   let meshes=0;
-  root.traverse(object=>{if(object instanceof THREE.Mesh&&!object.userData.entakuMeshSpeechOutline&&object.geometry.getAttribute('position')?.count)meshes++;});
+  root.traverse(object=>{if(object instanceof THREE.Mesh&&object.geometry.getAttribute('position')?.count)meshes++;});
   if(!meshes)throw new Error('MESH_GEOMETRY_MISSING');
   root.updateWorldMatrix(true,false);
   // The native updateMatrixWorld traversal refreshes SkinnedMesh's attached

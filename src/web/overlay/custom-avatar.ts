@@ -2,12 +2,15 @@ import * as THREE from 'three';
 import { protectDisplayObject } from '../studio/exposure-renderer.ts';
 import { avatarBounds,backProfile,type ImageAvatarProfile } from '../../assets/avatar-profile.ts';
 import { alphaField } from './alpha-field-client.ts';
+import { registerSpeechBody } from '../studio/speech-body-coverage.ts';
+import { SPEECH_GLOW_LAYER } from '../studio/speech-layers.ts';
+const ALPHA_CUTOFF=.1;
 const vertexShader=`varying vec2 vUv;varying float vWorldY;
 void main(){vUv=uv;vWorldY=(modelMatrix*vec4(position,1.)).y;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`;
 export class CustomAvatarVisual {
   readonly root=new THREE.Group();
   private cards:Array<{geometry:THREE.PlaneGeometry;image:THREE.CanvasTexture;distance:THREE.DataTexture;body:THREE.ShaderMaterial;glow:THREE.ShaderMaterial}>=[];
-  private constructor(readonly profile:ImageAvatarProfile){}
+  private constructor(readonly profile:ImageAvatarProfile){protectDisplayObject(this.root);}
   static async create(bitmap:ImageBitmap,profile:ImageAvatarProfile,back?:ImageBitmap,signal?:AbortSignal):Promise<CustomAvatarVisual>{
     signal?.throwIfAborted();
     const visual=new CustomAvatarVisual(profile);
@@ -40,24 +43,30 @@ export class CustomAvatarVisual {
     const body=new THREE.ShaderMaterial({
       uniforms:{map:{value:image},opacity:{value:1},mirror:{value:side==='back'?1:0},floorY:{value:0}},vertexShader,
       fragmentShader:`uniform sampler2D map;uniform float opacity;uniform float mirror;uniform float floorY;varying vec2 vUv;varying float vWorldY;
-      void main(){vec2 uv=vUv;if(mirror>.5)uv.x=1.-uv.x;vec4 c=texture2D(map,uv);if(c.a<.1||vWorldY<floorY)discard;
+      void main(){vec2 uv=vUv;if(mirror>.5)uv.x=1.-uv.x;vec4 c=texture2D(map,uv);if(c.a<${ALPHA_CUTOFF}||vWorldY<floorY)discard;
       c.rgb*=mirror>.5?.55:(gl_FrontFacing?1.:.35);gl_FragColor=vec4(c.rgb,c.a*opacity);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
       }`,transparent:true,depthWrite:true,depthTest:true,side:materialSide,
     });
+    // The body owns every source-alpha pixel it can draw, even while fading.
+    // Its exact mask, rather than transparent-object sorting or the approximate
+    // distance field, keeps the glow out of the image in either draw order.
     const glow=new THREE.ShaderMaterial({
-      uniforms:{field:{value:distance},strength:{value:0},glowScale:{value:4},spread:{value:field.spread},resolution:{value:new THREE.Vector2(field.width,field.height)},mirror:{value:side==='back'?1:0},floorY:{value:0}},vertexShader,
-      fragmentShader:`uniform sampler2D field;uniform float strength;uniform float glowScale;uniform float spread;uniform vec2 resolution;uniform float mirror;uniform float floorY;varying vec2 vUv;varying float vWorldY;
-      void main(){vec2 uv=vUv;if(mirror>.5)uv.x=1.-uv.x;float value=texture2D(field,uv).r;if(value>=.999)discard;float d=(value-.5)*2.*spread;
+      uniforms:{map:{value:image},field:{value:distance},strength:{value:0},glowScale:{value:4},spread:{value:field.spread},resolution:{value:new THREE.Vector2(field.width,field.height)},mirror:{value:side==='back'?1:0},floorY:{value:0}},vertexShader,
+      fragmentShader:`uniform sampler2D map;uniform sampler2D field;uniform float strength;uniform float glowScale;uniform float spread;uniform vec2 resolution;uniform float mirror;uniform float floorY;varying vec2 vUv;varying float vWorldY;
+      void main(){vec2 uv=vUv;if(mirror>.5)uv.x=1.-uv.x;float coverage=texture2D(map,uv).a;if(coverage>=${ALPHA_CUTOFF}||vWorldY<floorY)discard;
+      float exterior=1.-smoothstep(0.,${ALPHA_CUTOFF},coverage);
+      float value=texture2D(field,uv).r;if(value>=.999)discard;float d=(value-.5)*2.*spread;
       float texelsPerPixel=max(length(dFdx(uv)*resolution),length(dFdy(uv)*resolution));float pixelDistance=d/max(texelsPerPixel,.02)/glowScale;
-      if(pixelDistance < -2. || pixelDistance > 14. || vWorldY<floorY)discard;
+      if(pixelDistance < 0. || pixelDistance > 14.)discard;
       float core=1.-smoothstep(1.,2.5,abs(pixelDistance));float soft=exp(-pow(max(0.,pixelDistance-1.5),2.)/18.)*.32;
-      gl_FragColor=vec4(vec3(.20,.95,.35),max(core,soft)*strength*(mirror>.5?.55:(gl_FrontFacing?1.:.55)));
+      gl_FragColor=vec4(vec3(.20,.95,.35),max(core,soft)*strength*exterior*(mirror>.5?.55:(gl_FrontFacing?1.:.55)));
       #include <colorspace_fragment>
       }`,transparent:true,depthWrite:false,depthTest:true,side:materialSide,toneMapped:false,
     });
-    this.cards.push({geometry,image,distance,body,glow});const bodyMesh=new THREE.Mesh(geometry,body),glowMesh=new THREE.Mesh(geometry,glow);glowMesh.renderOrder=1;this.root.add(bodyMesh,glowMesh);protectDisplayObject(this.root);
+    this.cards.push({geometry,image,distance,body,glow});const bodyMesh=new THREE.Mesh(geometry,body),glowMesh=new THREE.Mesh(geometry,glow);registerSpeechBody(bodyMesh);glowMesh.renderOrder=1;
+    protectDisplayObject(bodyMesh);protectDisplayObject(glowMesh);glowMesh.layers.set(SPEECH_GLOW_LAYER);this.root.add(bodyMesh,glowMesh);
   }
   update(opacity:number,strength:number,floorY=0,glowScale=4):void{
     for(const c of this.cards){c.body.uniforms.opacity!.value=opacity;c.glow.uniforms.strength!.value=strength;c.glow.uniforms.glowScale!.value=glowScale;c.body.uniforms.floorY!.value=c.glow.uniforms.floorY!.value=floorY;}
