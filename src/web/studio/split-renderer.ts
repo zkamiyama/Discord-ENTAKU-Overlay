@@ -21,10 +21,12 @@ export class SplitRenderer {
    this.targets=[0,1].map(()=>new THREE.WebGLRenderTarget(1,1,{depthBuffer:true,stencilBuffer:false,generateMipmaps:false}));
    this.effects=[new QualityRenderer(renderer,1,this.index),new QualityRenderer(renderer,1,this.index)];
    this.composite=new FullScreenQuad(new THREE.ShaderMaterial({
-    uniforms:{left:{value:null},right:{value:null},seam:{value:0}},toneMapped:false,depthTest:false,depthWrite:false,blending:THREE.NoBlending,
+    uniforms:{left:{value:null},right:{value:null},boundary:{value:.5},seam:{value:0}},toneMapped:false,depthTest:false,depthWrite:false,blending:THREE.NoBlending,
     vertexShader:'varying vec2 v;void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}',
-    // Inputs already contain sRGB output. Do not tone-map or encode a second time.
-    fragmentShader:'uniform sampler2D left,right;uniform float seam;varying vec2 v;void main(){if(abs(v.x-.5)<seam){gl_FragColor=vec4(.04,.04,.04,1.);return;}gl_FragColor=v.x<.5?texture2D(left,vec2(v.x*2.,v.y)):texture2D(right,vec2((v.x-.5)*2.,v.y));}'
+    // Preserve each input texel even when an odd canvas gives the two panels
+    // different widths. A half-pixel stretch would blend exterior halos back
+    // over body edges. Inputs already contain sRGB output; encode only once.
+    fragmentShader:'uniform sampler2D left,right;uniform float boundary,seam;varying vec2 v;void main(){if(abs(v.x-boundary)<seam){gl_FragColor=vec4(.04,.04,.04,1.);return;}gl_FragColor=v.x<boundary?texture2D(left,vec2(v.x/max(boundary,.000001),v.y)):texture2D(right,vec2((v.x-boundary)/max(1.-boundary,.000001),v.y));}'
    }));
   }
   try{
@@ -40,7 +42,7 @@ export class SplitRenderer {
     this.effects[i]!.render(scene,camera,quality,source,post,focus,true,recoverySource);
    }
    renderer.setRenderTarget(old);renderer.setScissorTest(false);renderer.autoClear=false;renderer.clear();
-   const uniforms=(this.composite!.material as THREE.ShaderMaterial).uniforms;uniforms.left!.value=this.targets[0]!.texture;uniforms.right!.value=this.targets[1]!.texture;uniforms.seam!.value=1/Math.max(1,size.x);this.composite!.render(renderer);
+   const uniforms=(this.composite!.material as THREE.ShaderMaterial).uniforms;uniforms.left!.value=this.targets[0]!.texture;uniforms.right!.value=this.targets[1]!.texture;uniforms.boundary!.value=Math.floor(size.x/2)/Math.max(1,size.x);uniforms.seam!.value=1/Math.max(1,size.x);this.composite!.render(renderer);
    return {qualityStatus:this.effects.find(e=>e.status!=='EFFECTS')?.status??'EFFECTS',msaaSamples:Math.min(...this.effects.map(e=>e.msaaSamples)),shadowLights:Math.max(...this.effects.map(e=>e.shadowLights))};
   }finally{restore();}
  }

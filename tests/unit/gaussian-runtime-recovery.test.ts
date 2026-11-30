@@ -2,6 +2,9 @@ import {expect,test} from 'bun:test';
 import * as THREE from 'three';
 import {SparkRenderer,SplatMesh} from '@sparkjsdev/spark';
 import {GaussianRuntime} from '../../src/web/gaussian/runtime.ts';
+import {setGaussianSpeechGlow} from '../../src/web/gaussian/speech-glow.ts';
+import {GAUSSIAN_COLOR_LAYER} from '../../src/web/studio/gaussian-layers.ts';
+import {SPEECH_GLOW_LAYER} from '../../src/web/studio/speech-layers.ts';
 
 function fixture(nativeDraw=false){
  let now=0,draws=0,splatDraws=0;
@@ -27,8 +30,45 @@ function fixture(nativeDraw=false){
   view.currentLod={pos:activeCamera.position.clone(),quat:activeCamera.quaternion.clone(),pixelScaleLimit:2/activeCamera.projectionMatrix.elements[5]!/320,maxSplats:view.lodSplatCount??500000,timestamp:1};
   view.activeSplats=0;view.sorting=false;view.sortDirty=false;
  };
- return {runtime,camera,scene,open,ready,release,advance:(ms:number)=>{now+=ms;},counts:()=>({draws,splatDraws}),dispose:()=>{release();runtime.dispose();}};
+ return {runtime,camera,scene,source,open,ready,release,advance:(ms:number)=>{now+=ms;},counts:()=>({draws,splatDraws}),dispose:()=>{release();runtime.dispose();}};
 }
+
+test('post-body draws defer the halo; the late mask reuses the view without an additional automatic update',()=>{
+ for(const failMask of [false,true]){
+  const p=fixture();
+  try{
+   const view=p.open();p.ready(view);p.source.layers.set(1);p.source.layers.enable(GAUSSIAN_COLOR_LAYER);setGaussianSpeechGlow(p.source,1);
+   const draws:Array<{layers:number;mask:number;update:boolean;depth:boolean}>=[];
+   let preparations=0,disposed=0;
+   const halo={prepare(_renderer:THREE.WebGLRenderer,_scene:THREE.Scene,camera:THREE.Camera,renderMask:()=>number){
+    preparations++;const layers=camera.layers.mask;
+    try{camera.layers.set(GAUSSIAN_COLOR_LAYER);renderMask();}finally{camera.layers.mask=layers;}
+   }};
+   (p.runtime as unknown as {halos:unknown}).halos={acquire:()=>halo,hide:()=>{},dispose:()=>{disposed++;}};
+   view.render=(_scene,camera)=>{
+    const mask=view.material.uniforms.speechMaskPass!.value as number;
+    draws.push({layers:camera.layers.mask,mask,update:view.autoUpdate,depth:view.material.depthWrite});
+    if(mask&&failMask)throw new Error('LATE_MASK_FAILED');
+   };
+   p.camera.layers.set(1);p.runtime.render(p.camera);
+   expect(preparations).toBe(0);expect(draws).toEqual([{layers:1<<1,mask:0,update:true,depth:false}]);
+   p.camera.layers.set(SPEECH_GLOW_LAYER);p.runtime.render(p.camera);
+   expect(preparations).toBe(1);expect(draws[1]).toEqual({layers:1<<GAUSSIAN_COLOR_LAYER,mask:1,update:false,depth:true});
+   expect(p.camera.layers.mask).toBe(1<<SPEECH_GLOW_LAYER);expect(view.autoUpdate).toBe(true);expect(view.material.depthWrite).toBe(false);expect(view.material.uniforms.speechMaskPass!.value).toBe(0);
+   if(failMask){expect(p.runtime.renderFailed).toBe(true);expect(view.parent).toBeNull();expect(disposed).toBe(1);}
+   else{expect(draws[2]).toEqual({layers:1<<SPEECH_GLOW_LAYER,mask:0,update:false,depth:false});expect(p.runtime.renderFailed).toBe(false);}
+  }finally{setGaussianSpeechGlow(p.source,0);p.dispose();}
+ }
+});
+
+test('a cold halo-only view prepares native sources without leaving the source layer enabled',()=>{
+ const p=fixture();
+ try{
+  p.camera.layers.set(SPEECH_GLOW_LAYER);const view=p.open();p.ready(view);p.source.layers.set(GAUSSIAN_COLOR_LAYER);
+  p.runtime.render(p.camera);
+  expect(p.runtime.diagnostics().views[0]!.ready).toBe(true);expect(p.camera.layers.mask).toBe(1<<SPEECH_GLOW_LAYER);expect(view.autoUpdate).toBe(true);
+ }finally{p.dispose();}
+});
 
 test('failed Gaussian startup keeps rendering other scene content and retries only within its budget',async()=>{
  const p=fixture();

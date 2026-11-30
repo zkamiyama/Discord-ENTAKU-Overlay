@@ -18,6 +18,8 @@ import {GaussianAvatarVisual} from '../gaussian/avatar-visual.ts';
 import {AvatarEnvelope} from './avatar-envelope.ts';
 import {MeshAvatarVisual} from '../mesh/avatar-visual.ts';
 import type {StudioModelRegistry} from '../studio/model-registry.ts';
+import {registerSpeechBody} from '../studio/speech-body-coverage.ts';
+import {SPEECH_GLOW_LAYER} from '../studio/speech-layers.ts';
 export interface AvatarContext {client:StudioClient;stage:THREE.Group;camera:THREE.Camera;failures:Set<string>;state:()=>AppSnapshot|null;gaussian:GaussianRuntime;models:StudioModelRegistry;meshEnvironment:()=>THREE.Texture}
 const vertexShader = `varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`;
 function imageMaterial(texture:THREE.Texture):THREE.ShaderMaterial {
@@ -51,12 +53,13 @@ export class Avatar {
   custom:CustomAvatarVisual|null=null; gaussian:GaussianAvatarVisual|null=null; mesh:MeshAvatarVisual|null=null; profile?:AvatarProfile; customVersion=0;
   constructor(private context:AvatarContext,user:Participant,profile?:AvatarProfile){
     this.user=user; this.root.visible=this.plate.visible=false;
-    this.body=new THREE.Mesh(new THREE.CircleGeometry(.28,64),imageMaterial(placeholder(user)));this.root.add(this.body);
+    this.body=new THREE.Mesh(new THREE.CircleGeometry(.28,64),imageMaterial(placeholder(user)));registerSpeechBody(this.body);this.root.add(this.body);
     this.outline=new THREE.Mesh(new THREE.RingGeometry(.281,.60,64),new THREE.ShaderMaterial({
       uniforms:{strength:{value:0},glowScale:{value:4}},vertexShader,fragmentShader:`uniform float strength;uniform float glowScale;varying vec2 vUv;void main(){float d=(length(vUv-.5)*1.20-.28)/glowScale;float a=max(1.-smoothstep(.003,.009,d),exp(-d*d/.0002)*.28)*strength;gl_FragColor=vec4(vec3(.26,.9,.43)*(gl_FrontFacing?1.:.55),a);}`,transparent:true,depthWrite:false,side:THREE.DoubleSide}));
     this.root.add(this.outline);
     this.nameplate=new NameplateVisual(user.displayName);this.plate.add(this.nameplate,deskProps());
     protectDisplayObject(this.root);
+    this.outline.layers.set(SPEECH_GLOW_LAYER);
     this.context.stage.add(this.root,this.plate);this.update(user,profile);
   }
   update(user:Participant,profile?:AvatarProfile):void {

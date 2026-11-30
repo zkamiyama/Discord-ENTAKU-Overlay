@@ -16,7 +16,7 @@
 |---|---|
 | 2D画像 | [カスタムアバター](custom-avatars.md) |
 | 3DGS | [利用手順](gaussian-avatars.md)、[素材形式](gaussian-package.md)、[native geometry](gaussian-native-geometry.md)、[発話グロー](gaussian-speech-glow.md) |
-| メッシュアバター | [glTF 2.0 PBRの取り込みと調整](mesh-avatars.md)、[発話表示](mesh-avatar-speech.md)、[ADR 0035](adr/0035-gltf-pbr-mesh-avatars.md) |
+| メッシュアバター | [glTF 2.0 PBRの取り込みと調整](mesh-avatars.md)、[発話表示](mesh-avatar-speech.md)、[ADR 0035](adr/0035-gltf-pbr-mesh-avatars.md)、[ADR 0038](adr/0038-mesh-screen-speech-cutout.md)（画面上の発話グローと本体の除外） |
 | スタジオ・画質 | [スタジオ](studio.md)、[露出](exposure.md)、[画質と机](quality-and-desk.md)、[ポストエフェクト](post-effects.md) |
 | カメラ・席 | [メンバーを選んで席を予約](seat-reservations.md)、[RC.15](rc15-controls-and-camera.md)、[発話終了](rc11-speech-end.md)、[分割](rc10-dialogue-split.md)、[プリセットと席](rc12-presets-and-seats.md) |
 | 環境の共有 | [環境パッケージ](environment-package.md)（書き出し・内容確認・適用・保存時プレビュー）、[ADR 0032](adr/0032-portable-environment-packages.md)（形式・整合検査・Discord画像の扱い） |

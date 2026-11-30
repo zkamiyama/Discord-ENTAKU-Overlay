@@ -3,6 +3,8 @@ import {SceneEffectsIndex} from './scene-effects-index.ts';
 import {saveRenderState} from './render-state.ts';
 import {EffectTargets} from './effect-targets.ts';
 import {RetryBudget} from '../shared/retry-budget.ts';
+import {retainMeshSpeechPass} from './mesh-speech-runtime.ts';
+import {SPEECH_GLOW_LAYER} from './speech-layers.ts';
 import {createReflectionPass,disposeReflectionPass,disposeAmbientOcclusionPass} from './addon-adapters.ts';
 import {STUDIO_UNLIT_LAYER} from './studio-materials.ts';
 import {DisplayComposite} from './display-composite.ts';
@@ -39,6 +41,7 @@ export class QualityRenderer {
  private readonly index:SceneEffectsIndex;
  private readonly ownsIndex:boolean;
  private sampleCounts?:number[];private recovery=new RetryBudget();
+ private speechScene?:THREE.Scene;private releaseSpeech?:()=>void;
  status:QualityStatus='DIRECT';msaaSamples=0;get shadowLights():number{return this.index.lights.length;}
  /** A program prepares one shared world index per frame; standalone previews
   * and test probes own their index and prepare it here. */
@@ -67,6 +70,7 @@ export class QualityRenderer {
  }
  render(scene:THREE.Scene,camera:THREE.Camera,q:QualitySettings,source:string,p:PostSettings=DEFAULT_POST,focus:FocusBand={distance:6,range:.5},forceComposite=false,recoverySource=source):void{
   const renderer=this.renderer;
+  if(this.speechScene!==scene){this.releaseSpeech?.();this.releaseSpeech=retainMeshSpeechPass(renderer,scene);this.speechScene=scene;}
   camera.layers.enable(STUDIO_UNLIT_LAYER);camera.layers.disable(GAUSSIAN_PROXY_LAYER);camera.layers.disable(GAUSSIAN_SURFACE_LAYER);
   if(this.ownsIndex)this.index.update(renderer,scene,q,source,this.displayLayer);
   if(!forceComposite&&!hasScreenEffects(q)&&!hasPostEffects(p)){this.msaaSamples=0;this.releaseEffects();this.recovery.reset();this.status='DIRECT';renderSceneWithGaussians(renderer,scene,camera);return;}
@@ -89,7 +93,7 @@ export class QualityRenderer {
    const samples=effectiveSamples(q.msaa,this.sampleCounts,renderer.capabilities.maxSamples);
    if(this.world!.samples!==samples){this.world!.dispose();this.world!.samples=samples;}this.msaaSamples=samples;
    if(w!==this.w||h!==this.h){this.w=w;this.h=h;this.targets.setSize(w,h);}
-   camera.layers.disable(this.displayLayer);camera.layers.disable(GAUSSIAN_COLOR_LAYER);camera.layers.disable(GAUSSIAN_PROXY_LAYER);camera.layers.disable(GAUSSIAN_SURFACE_LAYER);camera.layers.disable(STUDIO_UNLIT_LAYER);renderer.setScissorTest(false);renderer.autoClear=true;
+   camera.layers.disable(this.displayLayer);camera.layers.disable(GAUSSIAN_COLOR_LAYER);camera.layers.disable(GAUSSIAN_PROXY_LAYER);camera.layers.disable(GAUSSIAN_SURFACE_LAYER);camera.layers.disable(STUDIO_UNLIT_LAYER);camera.layers.disable(SPEECH_GLOW_LAYER);renderer.setScissorTest(false);renderer.autoClear=true;
    renderer.shadowMap.autoUpdate=false;
    renderer.setRenderTarget(this.world!);renderer.clear();renderer.render(scene,camera);
    let input=this.world!;
@@ -131,14 +135,17 @@ export class QualityRenderer {
    const compositeDepth=postUsed?this.post!.depthTexture:this.world!.depthTexture!;
    let coverage=postUsed?color.texture:this.world!.texture;
    if(q.fxaa){this.fxaa!.setSize(w,h);this.fxaa!.render(renderer,this.antialiased!,color,0,false);color=this.antialiased!;}else this.targets.release('antialiased');
-   if(target&&(!postActive||p.excludeAvatars)){
+   // Exterior speech light always follows lens effects and FXAA. The body still
+   // follows excludeAvatars, while its native silhouette remains a strict hole.
+   const speech=postActive&&!p.excludeAvatars?'glow':'all';
+   if(target){
     this.displayComposite??=new DisplayComposite(this.displayLayer);
-    color=this.displayComposite.render(renderer,scene,camera,color,compositeDepth,this.msaaSamples);coverage=color.texture;
+    color=this.displayComposite.render(renderer,scene,camera,color,compositeDepth,this.msaaSamples,speech);coverage=color.texture;
    }else if(this.displayComposite){this.displayComposite.dispose();this.displayComposite=undefined;}
    const uniforms=(this.screen!.material as THREE.ShaderMaterial).uniforms;
    uniforms.color!.value=color.texture;uniforms.depth!.value=compositeDepth;uniforms.coverage!.value=coverage;
    renderer.setRenderTarget(target);renderer.autoClear=false;renderer.clear();this.screen!.render(renderer);
-   if(!target&&(!postActive||p.excludeAvatars)){camera.layers.set(this.displayLayer);scene.background=null;renderSceneWithGaussians(renderer,scene,camera);}
+   if(!target){camera.layers.set(this.displayLayer);scene.background=null;renderSceneWithGaussians(renderer,scene,camera,speech);}
    this.recovery.succeeded();this.status='EFFECTS';
   }catch(error){
    console.warn('QUALITY_EFFECTS_FAILED',error instanceof Error?error.name:'Unknown');this.recovery.failed();this.releaseEffects();this.status='EFFECTS_FAILED';
@@ -158,5 +165,5 @@ export class QualityRenderer {
   if(this.reflectionBlend){this.reflectionBlend.material.dispose();this.reflectionBlend.dispose();this.reflectionBlend=undefined;}
   this.ao=undefined;this.ssr=undefined;this.output=undefined;this.fxaa=undefined;this.screen=undefined;this.w=this.h=0;
  }
- dispose():void{this.releaseEffects();this.recovery.reset();if(this.ownsIndex)this.index.invalidate();}
+ dispose():void{this.releaseEffects();this.releaseSpeech?.();this.releaseSpeech=undefined;this.speechScene=undefined;this.recovery.reset();if(this.ownsIndex)this.index.invalidate();}
 }

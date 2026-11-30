@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import {defaultMeshProfile,type MeshAvatarProfile} from '../../src/assets/mesh-profile.ts';
 import {MeshAvatarVisual,measureMeshBounds,meshLocalTransform,meshLoadErrorCode,type MeshLoadStatus} from '../../src/web/mesh/avatar-visual.ts';
 import {StudioModelRegistry} from '../../src/web/studio/model-registry.ts';
+import {meshSpeechGlowForObject} from '../../src/web/studio/mesh-speech.ts';
 
 const id=(digit:string)=>digit.repeat(64);
 function asset(){
@@ -36,8 +37,9 @@ test('mesh avatar preserves authored transforms and PBR, with independent speech
     expect(l.layers.isEnabled(0)).toBe(true);expect(l.layers.isEnabled(1)).toBe(false);
     left.update(.4,1,4);right.update(1,0,4);
     expect(lm.opacity).toBeCloseTo(.4);expect(rm.opacity).toBe(1);expect(source.material.opacity).toBe(1);
-    expect(l.children.filter(c=>c.userData.entakuMeshSpeechOutline&&c.visible)).toHaveLength(2);
-    expect(r.children.filter(c=>c.userData.entakuMeshSpeechOutline&&c.visible)).toHaveLength(0);
+    expect(l.children).toHaveLength(0);expect(r.children).toHaveLength(0);
+    expect(meshSpeechGlowForObject(left.geometryRoot!)?.active).toBe(true);
+    expect(meshSpeechGlowForObject(right.geometryRoot!)?.active).toBe(false);
     const changed={...p,scale:2,yawRad:Math.PI/2,faceAnchor:[.3,.5,.7] as const};
     await left.setProfile(changed);expect(loads).toBe(1);
     const anchored=new THREE.Vector3(...changed.faceAnchor).applyMatrix4(left.model.matrix);

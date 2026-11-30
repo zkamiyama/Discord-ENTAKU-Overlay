@@ -1,6 +1,7 @@
 import {expect,test} from 'bun:test';
 import * as THREE from 'three';
 import {StudioVisual} from '../../src/web/studio/visual.ts';
+import {meshSpeechGlowForObject} from '../../src/web/studio/mesh-speech.ts';
 import {DEFAULT_STUDIO_SCENE,type StudioScene} from '../../src/studio/manifest.ts';
 import type {StudioClient} from '../../src/web/shared/client.ts';
 
@@ -46,7 +47,7 @@ test('active scene stays visible while loading and old resources release once on
   await visual.update(scene('next'));expect(visual.renderGeneration).toBe(2);visual.dispose();visual.dispose();expect(b.disposed()).toBe(1);
 });
 
-test('studio GLB speaker binding follows voice and presence, and releases glow shells on replacement',async()=>{
+test('studio GLB speaker binding follows voice and presence, and releases its screen-glow owner on replacement',async()=>{
  const a=asset(),b=asset();const sourceMesh=a.group.children[0] as THREE.Mesh;
  let called=0;
  const visual=new StudioVisual(client,renderer,async()=>++called===1?a.group:b.group);
@@ -57,7 +58,7 @@ test('studio GLB speaker binding follows voice and presence, and releases glow s
  expect(firstMesh.geometry).toBe(sourceMesh.geometry);expect(material).not.toBe(sourceMesh.material);
  expect(visual.setLength(1)).toBe('READY');expect(visual.hasMeshSpeaker('100')).toBe(true);
  expect(visual.hasMeshSpeaker('101')).toBe(false);
- expect(firstMesh.children.filter(c=>c.userData.entakuMeshSpeechOutline)).toHaveLength(2);
+ expect(firstMesh.children).toHaveLength(0);expect(meshSpeechGlowForObject(instance)?.meshCount).toBe(1);
  const states=new Map([['100',{visible:true,opacity:.45,intensity:1}]]);
  visual.setMeshSpeech(states,4);expect(visual.activeMeshSpeakers).toBe(1);
  expect(material.opacity).toBeCloseTo(.45);expect(material.transparent).toBe(true);
@@ -66,6 +67,7 @@ test('studio GLB speaker binding follows voice and presence, and releases glow s
  const plain=scene('next');await visual.update(plain);
  expect(visual.meshSpeechCount).toBe(0);expect(a.disposed()).toBe(1);
  expect(visual.activeMeshSpeakers).toBe(0);
+ expect(meshSpeechGlowForObject(instance)).toBeUndefined();
  visual.dispose();expect(b.disposed()).toBe(1);
 });
 

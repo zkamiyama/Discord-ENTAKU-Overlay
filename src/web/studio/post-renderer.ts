@@ -53,7 +53,7 @@ export class PostRenderer {
    this.tone.render(renderer,this.linear,input,0,false);
    (this.depth.material as THREE.ShaderMaterial).uniforms.depth!.value=worldDepth;
    renderer.setRenderTarget(this.linear);renderer.autoClear=false;this.depth.render(renderer);
-   if(unlitStudio||!p.excludeAvatars){camera.layers.mask=0;if(unlitStudio)camera.layers.enable(STUDIO_UNLIT_LAYER);if(!p.excludeAvatars)camera.layers.enable(this.displayLayer);scene.background=null;renderSceneWithGaussians(renderer,scene,camera);}
+   if(unlitStudio||!p.excludeAvatars){camera.layers.mask=0;if(unlitStudio)camera.layers.enable(STUDIO_UNLIT_LAYER);if(!p.excludeAvatars)camera.layers.enable(this.displayLayer);scene.background=null;renderSceneWithGaussians(renderer,scene,camera,'body');}
    if(!p.excludeAvatars&&p.dof){this.proxyDepth??=new GaussianProxyDepthPass();this.proxyDepth.render(renderer,scene,camera);renderGaussianSurfaces(renderer,scene,camera,'depth');}
    renderer.outputColorSpace=outputSpace;camera.layers.mask=mask;scene.background=background;renderer.autoClear=true;
    let color=this.linear;
