@@ -1,17 +1,16 @@
 import type {NoteIntroductionSettings,NoteIntroductionState} from '../../contracts/note-introduction.ts';
 import {validateNoteIntroductionSettings} from '../../note-introduction/settings.ts';
+import {normalizeMisskeyInstance} from '../../misskey/settings.ts';
 import type {StudioClient} from '../shared/client.ts';
 
 const get=<T extends HTMLElement>(id:string)=>document.getElementById('note-introduction-'+id) as T;
-const fileLimit=32*1024;
 type Settings={generation:number;settings:NoteIntroductionSettings};
 const labels:Record<NoteIntroductionState['status'],string>={disabled:'無効',idle:'URL待ち',loading:'取得中',showing:'紹介中',error:'取得できませんでした'};
 const errors:Record<string,string>={
-  SETTINGS_CONFLICT:'設定が別の操作で変更されました。現在の設定を読み直しました。確認してから、もう一度ファイルを読み込んでください。',
+  SETTINGS_CONFLICT:'設定が別の操作で変更されました。現在の設定を読み直しました。変更を確認して、もう一度保存してください。',
   SETTINGS_WRITE_FAILED:'設定を保存できませんでした。以前の設定を維持しています。',
-  NOTE_INTRODUCTION_SETTINGS_INVALID:'設定JSONの enabled・instances・includeHome と形式のバージョンを確認してください。',
-  NOTE_INTRODUCTION_FILE_INVALID:'JSONとして読み込めませんでした。ファイルの内容を確認してください。',
-  NOTE_INTRODUCTION_FILE_TOO_LARGE:'設定JSONは32 KiB以下にしてください。',
+  NOTE_INTRODUCTION_SETTINGS_INVALID:'許可インスタンスは重複なしで最大8件です。自動紹介を有効にするときは1件以上指定してください。',
+  NOTE_INTRODUCTION_INSTANCE_INVALID:'許可インスタンスは公開ホスト名か https:// で始まるURLを1行に1つ入力してください。ポート・認証情報・パスは指定できません。',
   NOTE_INTRODUCTION_STATE_INVALID:'表示状態を確認できませんでした。接続を確認してください。',
   NOTE_INTRODUCTION_NOT_FOUND:'ノートが見つかりません。削除されている場合もあります。',
   NOTE_INTRODUCTION_NOT_PUBLIC:'設定で許可されている公開範囲のノートではありません。',
@@ -27,33 +26,33 @@ const errors:Record<string,string>={
 const changed='紹介対象が更新されました。現在の表示を確認してから、もう一度取り下げてください。';
 
 export class NoteIntroductionPanel {
-  private readonly file=get<HTMLInputElement>('file');
   private current:Settings|null=null;
   private state:NoteIntroductionState|null=null;
   private loading=false;private busy=false;private dismissing=false;
-  private refreshPending=false;
+  private refreshPending=false;private dirty=false;
   private request=0;private dismissRequest=0;private stopped=false;
-  private downloadUrl?:string;
   constructor(private readonly client:StudioClient){
     client.onNoteIntroduction=state=>{
       // Configuration changes reset the feed, including when another Dock
-      // saves them. Coalesce refreshes without invalidating an active import.
+      // saves them. Coalesce refreshes without replacing an unsaved form or active save.
       if(state&&state.revision!==this.state?.revision&&(state.status==='idle'||state.status==='disabled'))this.refreshPending=true;
       this.state=state;this.render();
       if(state&&(!this.current||this.refreshPending))void this.load();
     };
     client.watchNoteIntroduction();
-    get('import').onclick=()=>this.file.click();
-    this.file.onchange=()=>{const file=this.file.files?.[0];this.file.value='';if(file)void this.import(file);};
-    get('export').onclick=()=>void this.export();
+    get<HTMLFormElement>('form').onsubmit=event=>{event.preventDefault();void this.save();};
+    get<HTMLFormElement>('form').oninput=()=>{this.dirty=true;};
     get('dismiss').onclick=()=>void this.dismiss();
     get<HTMLDetailsElement>('panel').addEventListener('toggle',()=>{if(!this.current)void this.load();});
-    window.addEventListener('pagehide',()=>{this.stopped=true;this.request++;this.dismissRequest++;this.revokeDownload();},{once:true});
+    window.addEventListener('pagehide',()=>{this.stopped=true;this.request++;this.dismissRequest++;},{once:true});
     this.renderSettings();this.render();
   }
   connectionChanged():void {
     if(!this.client.connected){
-      this.request++;this.dismissRequest++;this.loading=false;this.busy=false;this.dismissing=false;this.refreshPending=false;this.current=null;this.renderSettings();
+      this.request++;this.dismissRequest++;this.loading=false;this.busy=false;this.dismissing=false;this.refreshPending=false;
+      // Keep a draft and its baseline across reconnects; save checks the latest
+      // settings before writing, including changes made while disconnected.
+      if(!this.dirty){this.current=null;this.renderSettings();}
     }else if(!this.current)void this.load();
     this.controls();
   }
@@ -70,26 +69,32 @@ export class NoteIntroductionPanel {
   }
   private controls():void {
     const ready=this.client.connected&&!!this.current&&!this.busy&&!this.loading;
-    get<HTMLButtonElement>('import').disabled=!ready;this.file.disabled=!ready;
-    get<HTMLButtonElement>('export').disabled=!ready;
+    get<HTMLButtonElement>('save').disabled=!ready;
+    get<HTMLInputElement>('enabled').disabled=!ready;get<HTMLInputElement>('home').disabled=!ready;get<HTMLTextAreaElement>('instances').disabled=!ready;
     get<HTMLButtonElement>('dismiss').disabled=!this.client.connected||this.dismissing||!(this.state?.card||this.state?.pendingUrl);
     get('settings').setAttribute('aria-busy',String(this.loading||this.busy));
   }
   private renderSettings():void {
     const settings=this.current?.settings;
-    get('enabled').textContent=settings?(settings.enabled?'有効':'無効'):'接続待ち';
-    get('scope').textContent=settings?(settings.includeHome?'パブリック・ホーム':'パブリックのみ'):'—';
-    const list=get('instances');list.replaceChildren();
-    for(const instance of settings?.instances??[]){const item=document.createElement('li');item.textContent=instance;list.append(item);}
-    get('instances-empty').hidden=!!settings?.instances.length;
-    get('instances-empty').textContent=settings?'許可インスタンスが未設定です。':'設定を読み込みます。';
+    get<HTMLInputElement>('enabled').checked=settings?.enabled??false;
+    get<HTMLInputElement>('home').checked=settings?.includeHome??false;
+    get<HTMLTextAreaElement>('instances').value=settings?.instances.join('\n')??'';
+    this.dirty=false;
+  }
+  private readSettings():NoteIntroductionSettings {
+    const lines=get<HTMLTextAreaElement>('instances').value.split(/\r?\n/).map(value=>value.trim()).filter(Boolean);
+    let instances:string[];
+    try{instances=lines.map(value=>normalizeMisskeyInstance(/^[a-z][a-z0-9+.-]*:/i.test(value)?value:`https://${value}`));}
+    catch{throw new Error('NOTE_INTRODUCTION_INSTANCE_INVALID');}
+    return validateNoteIntroductionSettings({schemaVersion:1,enabled:get<HTMLInputElement>('enabled').checked,
+      instances,includeHome:get<HTMLInputElement>('home').checked});
   }
   private render():void {
     const state=this.state,card=state?.card;
     get('badge').textContent=state?labels[state.status]:'接続待ち';
     const status=get('status');status.dataset.status=state?.status??'disconnected';
     const descriptions:Record<NoteIntroductionState['status'],string>={
-      disabled:'自動紹介は設定ファイルで無効になっています。',idle:'VCチャットのノートURLを待っています。',
+      disabled:'自動紹介は無効になっています。紹介の設定で有効にできます。',idle:'VCチャットのノートURLを待っています。',
       loading:card?'次のノートを取得しています。':'ノートを取得しています。',showing:'映像に表示しています。',error:'ノートを取得できませんでした。',
     };
     status.textContent=state?(state.errorCode?errors[state.errorCode]??descriptions[state.status]:descriptions[state.status]):'ENTAKUとの接続待ちです。';
@@ -106,22 +111,20 @@ export class NoteIntroductionPanel {
     this.controls();
   }
   private async load():Promise<void> {
-    if(this.stopped||this.loading||this.busy||!this.client.connected)return;
+    if(this.stopped||this.loading||this.busy||this.current&&this.dirty||!this.client.connected)return;
     this.loading=true;this.refreshPending=false;const request=++this.request;this.controls();
     try{const value=await this.client.noteIntroductionSettings();if(this.active(request)){this.current=value;this.renderSettings();}}
     catch(error){if(this.active(request))this.report(error);}
     finally{if(this.active(request)){this.loading=false;this.controls();if(this.refreshPending)void this.load();}}
   }
-  private async import(file:File):Promise<void> {
-    if(this.busy||this.loading||!this.current||!this.client.connected)return;
+  private async save():Promise<void> {
+    if(this.stopped||this.busy||this.loading||!this.current||!this.client.connected)return;
+    let settings:NoteIntroductionSettings;
+    try{settings=this.readSettings();}catch(error){this.report(error);return;}
     const baseline=this.current,request=++this.request;this.busy=true;this.controls();
-    this.feedback('設定JSONを読み込んでいます…');
+    this.feedback('設定を保存しています…');
     try{
-      if(file.size>fileLimit)throw new Error('NOTE_INTRODUCTION_FILE_TOO_LARGE');
-      let value:unknown;
-      try{value=JSON.parse(await file.text());}catch{throw new Error('NOTE_INTRODUCTION_FILE_INVALID');}
-      if(!this.active(request))return;
-      const settings=validateNoteIntroductionSettings(value),latest=await this.client.noteIntroductionSettings();
+      const latest=await this.client.noteIntroductionSettings();
       if(!this.active(request))return;
       // The generation also changes for unrelated stage edits. Rebase only
       // when this feature's settings still match what the operator saw.
@@ -131,7 +134,7 @@ export class NoteIntroductionPanel {
       const saved=await this.client.setNoteIntroductionSettings(settings,latest.generation);
       if(!this.active(request))return;
       this.current=saved;this.renderSettings();
-      this.feedback(saved.settings.enabled?'設定を読み込み、保存しました。':'設定を読み込み、自動紹介を無効にしました。');
+      this.feedback(saved.settings.enabled?'設定を保存し、反映しました。':'設定を保存し、自動紹介を無効にしました。');
     }catch(error){
       if(!this.active(request))return;
       if(error instanceof Error&&error.message==='SETTINGS_CONFLICT'){
@@ -139,20 +142,6 @@ export class NoteIntroductionPanel {
       }
       if(this.active(request))this.report(error);
     }finally{if(this.active(request)){this.busy=false;this.controls();if(this.refreshPending)void this.load();}}
-  }
-  private revokeDownload():void {if(this.downloadUrl){URL.revokeObjectURL(this.downloadUrl);this.downloadUrl=undefined;}}
-  private async export():Promise<void> {
-    if(this.busy||this.loading||!this.current||!this.client.connected)return;
-    const request=++this.request;this.busy=true;this.controls();this.feedback('現在の設定を確認しています…');
-    try{
-      const current=await this.client.noteIntroductionSettings();if(!this.active(request))return;
-      this.current=current;this.renderSettings();this.revokeDownload();
-      const url=URL.createObjectURL(new Blob([JSON.stringify(current.settings,null,2)+'\n'],{type:'application/json;charset=utf-8'}));this.downloadUrl=url;
-      const link=document.createElement('a');link.href=url;link.download='note-introduction.json';document.body.append(link);link.click();link.remove();
-      setTimeout(()=>{if(this.downloadUrl===url)this.revokeDownload();},1000);
-      this.feedback('設定JSONを書き出しました。');
-    }catch(error){if(this.active(request))this.report(error);}
-    finally{if(this.active(request)){this.busy=false;this.controls();if(this.refreshPending)void this.load();}}
   }
   private async dismiss():Promise<void> {
     if(this.dismissing||!this.client.connected||!this.state||!(this.state.card||this.state.pendingUrl))return;

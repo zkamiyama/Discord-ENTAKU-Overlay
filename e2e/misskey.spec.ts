@@ -1,7 +1,7 @@
-import {expect,test} from './fixtures.ts';
+import type {APIRequestContext,BrowserContext} from '@playwright/test';
+import {expect,test,type Page} from './fixtures.ts';
 test.use({misskeyFixture:true});
-test('public hashtag cards render in bounded resources, survive split views, and disappear on edits, pause and loss',async({page,request,context})=>{
- test.setTimeout(90000);
+async function thirtyCards(page:Page,request:APIRequestContext,context:BrowserContext){
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/dock');
  await page.locator('#misskey-panel').evaluate((el:HTMLDetailsElement)=>el.open=true);
  await expect(page.locator('#misskey-status')).toContainText('受信中');
@@ -9,10 +9,27 @@ test('public hashtag cards render in bounded resources, survive split views, and
  const scene=overlay.locator('#scene');await expect(scene).toHaveAttribute('data-studio-status','READY');
  await request.post('http://127.0.0.1:31341/',{data:{action:'seed',count:30}});
  await expect(scene).toHaveAttribute('data-misskey-cards','30');await expect(scene).toHaveAttribute('data-misskey-allocated','30');
+ return {errors,overlay,scene};
+}
+// These are separate rendering and lifecycle contracts. Each gets a fresh
+// server/page and the same 90-second budget: slow software rendering must not
+// consume the time reserved for unrelated edits, pause and disconnect checks.
+test('thirty public hashtag cards use bounded resources and retain their textures across rendered frames',async({page,request,context})=>{
+ test.setTimeout(90000);
+ const {errors,overlay,scene}=await thirtyCards(page,request,context);
  expect(Number(await scene.getAttribute('data-misskey-texture-bytes'))).toBe(30*512*256*4);
  const updates=await scene.getAttribute('data-misskey-texture-updates');
- await overlay.waitForTimeout(400);expect(await scene.getAttribute('data-misskey-texture-updates')).toBe(updates);
+ // The production render loop completes before the next rAF boundary. Observe
+ // two rendered frames instead of assuming a fixed sleep produced any frames.
+ await overlay.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+ expect(await scene.getAttribute('data-misskey-texture-updates')).toBe(updates);
  await overlay.screenshot({path:'.work/misskey-cards-overlay.png'});
+ expect(errors).toEqual([]);
+});
+test('thirty public hashtag cards keep their textures when entering and leaving split views',async({page,request,context})=>{
+ test.setTimeout(90000);
+ const {errors,scene}=await thirtyCards(page,request,context);
+ const updates=await scene.getAttribute('data-misskey-texture-updates');
  await page.locator('#camera-settings > summary').click();await page.locator('#camera-split').check();
  const people=page.locator('.person');for(const i of [1,2])await people.nth(i).getByRole('button',{name:'発話 ON',exact:true}).click();
  await expect(scene).toHaveAttribute('data-split-count','2',{timeout:20000});await expect(scene).toHaveAttribute('data-misskey-cards','30');
@@ -20,6 +37,12 @@ test('public hashtag cards render in bounded resources, survive split views, and
  await scene.screenshot({path:'.work/misskey-cards-split.png',omitBackground:true});
  await page.locator('#camera-split').uncheck();
  await expect(scene).toHaveAttribute('data-split-count','1',{timeout:20000});
+ expect(await scene.getAttribute('data-misskey-texture-updates')).toBe(updates);
+ expect(errors).toEqual([]);
+});
+test('public hashtag cards leave diagnostics private and disappear on edits, pause and connection loss',async({page,request,context})=>{
+ test.setTimeout(90000);
+ const {errors,scene}=await thirtyCards(page,request,context);
  const state=await (await request.get('/api/diagnostics')).json();expect(JSON.stringify(state)).not.toContain('音朝生');
  await request.post('http://127.0.0.1:31341/',{data:{action:'edit',id:'1',text:'changed'}});await expect(scene).toHaveAttribute('data-misskey-cards','29');
  await request.post('http://127.0.0.1:31341/',{data:{action:'delete',id:'2'}});await expect(scene).toHaveAttribute('data-misskey-cards','28');
@@ -41,7 +64,7 @@ test('Dock settings and synthetic input handle scope, safe text, responsive layo
  await expect(page.locator('.misskey-note')).toHaveCount(1);await expect(page.locator('#misskey-notes img')).toHaveCount(0);
  await expect(page.locator('.misskey-note a')).toHaveAttribute('rel','noopener noreferrer');
  for(const width of [390,1280]){await page.setViewportSize({width,height:900});expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);await page.screenshot({path:`.work/misskey-dock-${width}.png`,fullPage:true});}
- await page.locator('.misskey-block').click();await expect(page.locator('#misskey-feedback')).toContainText('この投稿者を除外しました');await expect(page.locator('.misskey-note')).toHaveCount(0);
+ await page.locator('.misskey-block').click();await expect(page.locator('#misskey-feedback')).toContainText('この投稿者の表示中・待機中のノート');await expect(page.locator('.misskey-note')).toHaveCount(0);
  const blocked=await (await request.get('/api/misskey/settings')).json();expect(blocked.settings.blockedUsers).toEqual(['user1']);
  await request.post('http://127.0.0.1:31341/',{data:{action:'live'}});await request.post('http://127.0.0.1:31341/',{data:{action:'seed',count:1}});
  await expect(page.locator('.misskey-note')).toHaveCount(1);await page.locator('#misskey-clear').click();await expect(page.locator('.misskey-note')).toHaveCount(0);
@@ -82,8 +105,119 @@ test('Dock pause and clear remain available while a source change is awaiting sa
  }finally{release();}
 });
 
+test('Dock shows recent rejected notes with reasons without publishing their previews to the overlay',async({page,request,context})=>{
+ test.setTimeout(90000);
+ const errors:string[]=[],auditRequests:string[]=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ page.on('request',req=>{if(req.url().endsWith('/api/misskey/rejections'))auditRequests.push(req.url());});
+ await page.goto('/dock');await expect(page.locator('#misskey-save')).toBeEnabled();
+ await page.locator('#misskey-advanced > summary').click();
+ await page.locator('#misskey-words').locator('..').evaluate((el:HTMLDetailsElement)=>el.open=true);
+ await page.locator('#misskey-words').fill('DOCK_ONLY_REJECT');
+ await page.locator('#misskey-users').fill('audit-blocked');
+ await page.locator('#misskey-save').click();await expect(page.locator('#misskey-feedback')).toContainText('保存しました');
+ await request.post('http://127.0.0.1:31341/',{data:{action:'seed',count:1}});
+ const onAir=await (await request.get('/api/misskey')).json(),createdAt=onAir.cards[0].createdAt;
+ const note=(id:string,patch:Record<string,unknown>={})=>({id,
+  user:{id:'audit-user-'+id,username:'audit_user',name:'除外確認の投稿者'},visibility:'public',createdAt,cw:null,
+  tags:['音朝生'],files:[],text:'#音朝生 合成ノート '+id,...patch});
+ const publicMarker='DOCK_ONLY_REJECT <img src="https://invalid.example/a" onerror="alert(1)">';
+ const hidden=['FOLLOWERS_BODY_PRIVATE','CW_BODY_PRIVATE','SENSITIVE_BODY_PRIVATE','DUPLICATE_BODY_PRIVATE'];
+ for(const raw of [
+  note('audit-blocked-word',{text:'#音朝生 '+publicMarker}),
+  note('audit-private',{visibility:'followers',text:hidden[0]}),
+  note('audit-cw',{user:{id:'audit-blocked',username:'blocked_author',name:'CW確認'},cw:'伏せる本文',text:hidden[1]}),
+  note('audit-sensitive',{isSensitive:true,text:hidden[2]}),
+  note(onAir.cards[0].id,{visibility:'specified',visibleUserIds:['private-recipient'],text:hidden[3]}),
+ ])await request.post('http://127.0.0.1:31341/',{data:{action:'note',note:raw}});
+ expect(auditRequests).toHaveLength(0);
+ await page.locator('#misskey-rejections-panel > summary').click();
+ const list=page.locator('#misskey-rejections-list');
+ await expect(list.locator('li')).toHaveCount(5);
+ await expect(list.locator('[data-reason="blocked-word"]')).toContainText('DOCK_ONLY_REJECT');
+ await expect(list.locator('[data-reason="blocked-word"]')).toContainText('除外語句');
+ await expect(list.locator('[data-reason="not-public"]')).toContainText('公開範囲');
+ await expect(list.locator('[data-reason="blocked-user"]')).toContainText('除外する投稿者');
+ await expect(list.locator('[data-reason="sensitive"]')).toContainText('センシティブ');
+ await expect(list.locator('[data-reason="duplicate"]')).toContainText('重複');
+ await expect(list.locator('img,script,iframe')).toHaveCount(0);
+ const audit=await (await request.get('/api/misskey/rejections')).json();
+ expect(audit.entries).toHaveLength(5);
+ expect(audit.entries.find((entry:{reason:string})=>entry.reason==='blocked-word').preview).toContain('DOCK_ONLY_REJECT');
+ for(const marker of hidden){expect(JSON.stringify(audit)).not.toContain(marker);await expect(list).not.toContainText(marker);}
+ const state=await (await request.get('/api/misskey')).json();
+ expect(state.cards.map((card:{id:string})=>card.id)).toEqual(onAir.cards.map((card:{id:string})=>card.id));
+ expect(JSON.stringify(state)).not.toContain('DOCK_ONLY_REJECT');expect(state).not.toHaveProperty('entries');
+
+ const overlay=await context.newPage(),overlayUrls:string[]=[],frames:string[]=[];
+ overlay.on('pageerror',error=>errors.push(error.message));overlay.on('request',req=>overlayUrls.push(req.url()));
+ overlay.on('websocket',socket=>socket.on('framereceived',frame=>frames.push(String(frame.payload))));
+ await overlay.goto('/overlay');await expect(overlay.locator('#scene')).toHaveAttribute('data-misskey-cards','1');
+ expect(overlayUrls.some(url=>url.endsWith('/api/misskey/rejections'))).toBe(false);
+ expect(frames.join('\n')).not.toContain('DOCK_ONLY_REJECT');
+ await page.locator('#misskey-panel').screenshot({path:'.work/misskey-rejected-notes.png'});
+ await page.locator('#misskey-clear').click();
+ await expect(overlay.locator('#scene')).toHaveAttribute('data-misskey-cards','0');
+ await expect(list.locator('li')).toHaveCount(5);
+ expect((await (await request.get('/api/misskey/rejections')).json()).entries).toHaveLength(5);
+ expect(errors).toEqual([]);
+});
+
+test('a delayed rejected-note response cannot restore the old subscription history',async({page,request})=>{
+ await page.goto('/dock');await expect(page.locator('#misskey-save')).toBeEnabled();
+ await request.post('http://127.0.0.1:31341/',{data:{action:'seed',count:1}});
+ const createdAt=(await (await request.get('/api/misskey')).json()).cards[0].createdAt;
+ const reject=async(id:string,text:string)=>request.post('http://127.0.0.1:31341/',{data:{action:'note',note:{id,
+  user:{id:'audit-user-'+id,username:'audit_user',name:'履歴確認'},visibility:'public',createdAt,cw:null,files:[],tags:['対象外'],text}}});
+ await reject('old-scope-first','OLD_SCOPE_REJECT_1');
+ await page.locator('#misskey-rejections-panel > summary').click();
+ const list=page.locator('#misskey-rejections-list');await expect(list).toContainText('OLD_SCOPE_REJECT_1');
+ let held=false,holdNext=true,release=()=>{};const pending=new Promise<void>(resolve=>{release=resolve;});
+ await page.route('**/api/misskey/rejections',async route=>{
+  if(!holdNext){await route.continue();return;}
+  holdNext=false;const response=await route.fetch();held=true;await pending;
+  await route.fulfill({response}).catch(()=>{});
+ });
+ try{
+  await reject('old-scope-second','OLD_SCOPE_REJECT_2');await expect.poll(()=>held).toBe(true);
+  await page.locator('#misskey-tag').fill('変更後のタグ');await page.locator('#misskey-save').click();
+  await expect(page.locator('#misskey-feedback')).toContainText('保存しました');
+  await expect(page.locator('#misskey-tag')).toHaveValue('変更後のタグ');
+  await expect(list).not.toContainText('OLD_SCOPE_REJECT_1');
+  await reject('new-scope','NEW_SCOPE_REJECT');release();
+  await expect(list).toContainText('NEW_SCOPE_REJECT');
+  await expect(list).not.toContainText('OLD_SCOPE_REJECT');
+  const audit=await (await request.get('/api/misskey/rejections')).json();
+  expect(audit.hashtag).toBe('変更後のタグ');expect(audit.entries).toHaveLength(1);
+ }finally{release();}
+});
+
 test.describe('Dock source configuration without external connections',()=>{
  test.use({misskeyFixture:false});
+ test('numerical defaults and manual values are independent of slider bounds',async({page,request})=>{
+  await page.goto('/dock');await expect(page.locator('#misskey-save')).toBeEnabled();
+  await page.locator('#misskey-advanced > summary').click();
+  const fields=[['max','30','45','30'],['per-user','3','8','3'],['lifetime','0','240','120'],['characters','400','1200','400']] as const;
+  for(const [id,initial,value,sliderMax] of fields){
+   const input=page.locator('#misskey-'+id);
+   await expect(input).toHaveValue(initial);
+   expect(await input.getAttribute('max')).toBeNull();
+   await expect(page.locator('#misskey-'+id+'-slider')).toHaveAttribute('max',sliderMax);
+   await input.fill(value);
+  }
+  await page.locator('#misskey-save').click();
+  await expect(page.locator('#misskey-feedback')).toContainText('保存しました');
+  expect((await (await request.get('/api/misskey/settings')).json()).settings).toMatchObject({
+   maxCards:45,maxPerUser:8,lifetimeMs:240_000,maxCharacters:1200,
+  });
+  await page.reload();await expect(page.locator('#misskey-save')).toBeEnabled();
+  for(const [id,,value] of fields)await expect(page.locator('#misskey-'+id)).toHaveValue(value);
+  await page.locator('#misskey-advanced > summary').click();
+  await page.locator('#misskey-lifetime').fill('1');await page.locator('#misskey-characters').fill('12');
+  await page.locator('#misskey-save').click();
+  await expect(page.locator('#misskey-feedback')).toContainText('保存しました');
+  expect((await (await request.get('/api/misskey/settings')).json()).settings).toMatchObject({lifetimeMs:1000,maxCharacters:12});
+ });
  test('instance and hashtag inputs normalize, persist across reload, and reject invalid sources without changing settings',async({page,request})=>{
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
   await page.goto('/dock');await expect(page.locator('#transport')).toHaveText('接続済み');
@@ -139,6 +273,41 @@ test.describe('Dock source configuration without external connections',()=>{
   await expect(page.locator('#misskey-tag')).toHaveValue(saved.settings.hashtag);
   await expect(page.locator('#misskey-status')).toContainText('停止中');expect(errors).toEqual([]);
  });
+});
+
+test('saving display settings preserves visible cards and supports more than thirty cards',async({page,request,context})=>{
+ test.setTimeout(90000);
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/dock');await expect(page.locator('#misskey-save')).toBeEnabled();
+ await page.locator('#misskey-advanced > summary').click();
+ await page.locator('#misskey-lifetime').fill('0');await page.locator('#misskey-save').click();
+ await expect(page.locator('#misskey-feedback')).toContainText('保存しました');
+ const overlay=await context.newPage();overlay.on('pageerror',error=>errors.push(error.message));
+ await overlay.goto('/overlay');const scene=overlay.locator('#scene');
+ await expect(scene).toHaveAttribute('data-studio-status','READY');
+ await request.post('http://127.0.0.1:31341/',{data:{action:'seed',count:5}});
+ await expect(scene).toHaveAttribute('data-misskey-cards','5');
+ const before=(await (await request.get('/api/misskey')).json()).cards;
+ await page.locator('#misskey-max').fill('45');await page.locator('#misskey-per-user').fill('8');
+ await page.locator('#misskey-characters').fill('800');await page.locator('#misskey-lifetime').fill('240');
+ const saved=page.waitForResponse(response=>response.url().endsWith('/api/misskey/settings')&&response.request().method()==='POST');
+ await page.locator('#misskey-save').click();expect((await saved).ok()).toBe(true);
+ await expect(page.locator('#misskey-status')).toContainText('受信中');
+ await expect(scene).toHaveAttribute('data-misskey-cards','5');
+ const after=(await (await request.get('/api/misskey')).json()).cards;
+ expect(after.map((card:{id:string})=>card.id)).toEqual(before.map((card:{id:string})=>card.id));
+ expect(after.every((card:{expiresAt:number|null})=>card.expiresAt!==null)).toBe(true);
+ await request.post('http://127.0.0.1:31341/',{data:{action:'seed',count:30}});
+ await expect(scene).toHaveAttribute('data-misskey-cards','35');
+ await expect(scene).toHaveAttribute('data-misskey-allocated','35');
+ const expanded=(await (await request.get('/api/misskey')).json()).cards;
+ expect(new Set(expanded.map((card:{slot:number})=>card.slot)).size).toBe(35);
+ await overlay.screenshot({path:'.work/misskey-settings-retained.png'});
+ await page.locator('#misskey-max').fill('2');await page.locator('#misskey-save').click();
+ await expect(scene).toHaveAttribute('data-misskey-cards','2');
+ const retained=(await (await request.get('/api/misskey')).json()).cards;
+ expect(retained.map((card:{id:string})=>card.id)).toEqual(expanded.slice(-2).map((card:{id:string})=>card.id));
+ expect(errors).toEqual([]);
 });
 
 test('zero seconds is saved and oldest cards are replaced at the configured capacity',async({page,request,context})=>{

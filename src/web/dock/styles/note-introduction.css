@@ -7,8 +7,7 @@
 #note-introduction-source{margin:6px 0 0;font-size:11px}
 #note-introduction-dismiss{width:100%;margin:4px 0 12px}
 #note-introduction-settings>summary{cursor:pointer;font-size:12px;padding:4px 0}
-#note-introduction-settings .controls{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-#note-introduction-settings .controls button{min-width:0;padding:0 5px;font-size:12px}
-#note-introduction-instances{padding:0;list-style:none;margin:4px 0 12px;max-height:130px;overflow:auto}
-#note-introduction-instances li{font-size:12px;overflow-wrap:anywhere;padding:3px 0}
+.note-introduction-check{display:flex;gap:8px;align-items:flex-start}.note-introduction-check input{flex:0 0 16px;margin:0}
+#note-introduction-instances{margin:4px 0;min-height:90px;resize:vertical}
+#note-introduction-save{width:100%;margin-top:8px;background:var(--primary);color:var(--on-primary);border-color:transparent}
 #note-introduction-feedback{overflow-wrap:anywhere}

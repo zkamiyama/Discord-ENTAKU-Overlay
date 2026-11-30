@@ -1,7 +1,7 @@
 import {misskeyAvatarSource,type MisskeyAvatarSource} from './avatar-source.ts';
 import {createHash} from 'node:crypto';
 import {parse,type MfmNode} from 'mfm-js';
-import type {MisskeyCard,MisskeyRejectReason,MisskeySettings} from '../contracts/misskey.ts';
+import {MISSKEY_MAX_TEXT_UNITS,type MisskeyCard,type MisskeyRejectReason,type MisskeySettings} from '../contracts/misskey.ts';
 
 export const MISSKEY_MAX_INPUT_UNITS=16_000;
 export const MISSKEY_MAX_AGE_MS=120_000;
@@ -30,7 +30,7 @@ interface StaticMfm {text:string;tags:string[]}
 function staticMfm(input:string,preserveWhitespace=false):StaticMfm {
   const tree=parse(input,{nestLimit:8}),stack:Array<MfmNode|string>=[...tree].reverse();
   const out:string[]=[],tags:string[]=[];let visited=0,units=0;
-  const append=(text:string)=>{units+=text.length;if(units>MISSKEY_MAX_INPUT_UNITS+1024)throw Error('MFM_TOO_LARGE');out.push(text);};
+  const append=(text:string)=>{units+=text.length;if(units>MISSKEY_MAX_TEXT_UNITS)throw Error('MFM_TOO_LARGE');out.push(text);};
   while(stack.length){
     const node=stack.pop()!;
     if(typeof node==='string'){append(node);continue;}
@@ -63,7 +63,7 @@ export function staticMfmText(input:string,options:{preserveWhitespace?:boolean}
 
 /** Count visible grapheme clusters, preserving emoji sequences and combining
  * marks. The unit ceiling additionally bounds the wire and texture input. */
-export function truncateGraphemes(value:string,limit:number,maxUnits=1900):{text:string;truncated:boolean} {
+export function truncateGraphemes(value:string,limit:number,maxUnits=MISSKEY_MAX_TEXT_UNITS):{text:string;truncated:boolean} {
   const pieces:string[]=[];let units=0;
   for(const item of segmenter.segment(value)){
     if(pieces.length>=limit||units+item.segment.length>maxUnits){
@@ -114,9 +114,32 @@ export function hasMechanicalRepetition(text:string):boolean {
 }
 
 export type MisskeyCandidate=Omit<MisskeyCard,'shownAt'|'expiresAt'|'slot'>;
+/** Sanitized in-memory policy inputs. Never retain raw network objects or
+ * include this full text in persisted settings or the displayed state. */
+export interface MisskeyRetainedContent {text:string;authorName:string;local:boolean;visibility:'public'|'home'}
 export type ModeratedMisskeyNote=
-  | {ok:true;note:MisskeyCandidate;fingerprint:string;createdAtMs:number;avatarSource?:MisskeyAvatarSource}
+  | {ok:true;note:MisskeyCandidate;content:MisskeyRetainedContent;fingerprint:string;createdAtMs:number;avatarSource?:MisskeyAvatarSource}
   | {ok:false;reason:MisskeyRejectReason};
+
+/** Recheck policy without reparsing or retaining the original network object. */
+export function retainedMisskeyRejectReason(note:MisskeyCandidate,content:MisskeyRetainedContent,settings:MisskeySettings):MisskeyRejectReason|null {
+  if(!settings.includeHome&&content.visibility==='home')return 'not-public';
+  if(settings.localOnly&&!content.local)return 'remote';
+  if(settings.blockedUsers.includes(note.userId))return 'blocked-user';
+  const text=normalizeModerationText(content.text),name=normalizeModerationText(content.authorName),username=normalizeModerationText(note.username);
+  if([...DEFAULT_BLOCKED_PHRASES,...settings.blockedWords].some(word=>{
+    const needle=normalizeModerationText(word);return !!needle&&(text.includes(needle)||name.includes(needle)||username.includes(needle));
+  }))return 'blocked-word';
+  return null;
+}
+
+/** A display setting may change without reconnecting or re-fetching notes.
+ * Recheck changeable policy against the full already-sanitized text. */
+export function reformatMisskeyNote(note:MisskeyCandidate,content:MisskeyRetainedContent,settings:MisskeySettings):MisskeyCandidate|null {
+  if(retainedMisskeyRejectReason(note,content,settings))return null;
+  const display=truncateGraphemes(content.text,settings.maxCharacters);
+  return {...note,text:display.text,truncated:display.truncated};
+}
 
 export function moderateMisskeyNote(raw:unknown,settings:MisskeySettings,now:number,history=false):ModeratedMisskeyNote {
   const reject=(reason:MisskeyRejectReason):ModeratedMisskeyNote=>({ok:false,reason});
@@ -167,7 +190,7 @@ export function moderateMisskeyNote(raw:unknown,settings:MisskeySettings,now:num
   if(hasMechanicalRepetition(repetitionText)||hasMechanicalRepetition(name))return reject('repetition');
   const display=truncateGraphemes(parsed.text,settings.maxCharacters);
   const avatarSource=misskeyAvatarSource(user.avatarUrl,settings.instanceUrl);
-  return {ok:true,createdAtMs,fingerprint:createHash('sha256').update(normalized).digest('hex'),...(avatarSource?{avatarSource}:{}),note:{
+  return {ok:true,createdAtMs,content:{text:parsed.text,authorName,local:user.host==null,visibility:raw.visibility as 'public'|'home'},fingerprint:createHash('sha256').update(normalized).digest('hex'),...(avatarSource?{avatarSource}:{}),note:{
     ...(avatarSource?{avatarKey:avatarSource.key}:{}),
     id:raw.id,userId,username:user.username,authorName:truncateGraphemes(authorName,64,256).text,
     text:display.text,url:`${settings.instanceUrl}/notes/${raw.id}`,createdAt:new Date(createdAtMs).toISOString(),truncated:display.truncated,

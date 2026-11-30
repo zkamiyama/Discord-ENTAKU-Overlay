@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import type { MisskeySettings, MisskeyStatus } from '../../src/contracts/misskey.ts';
 import { MisskeyStream, misskeyProxyFor } from '../../src/misskey/stream.ts';
 import type { MisskeySocket, MisskeyStreamFeed } from '../../src/misskey/stream.ts';
+import {MisskeyFeed} from '../../src/misskey/feed.ts';
 
 const BASE = 1_800_000_000_000;
 const settings = (): MisskeySettings => ({ enabled: true, instanceUrl: 'https://otomad.site', hashtag: '音朝生', localOnly: true, includeHome: false,
@@ -270,7 +271,7 @@ test('a long recovery cooldown cannot retry early after a reconnect and remains 
   await stopped.clock.advance(7_200_000); expect(stopped.requests).toHaveLength(1);
 });
 
-test('capture subscriptions are unique and bounded; deleted and edited cards unsubscribe immediately', async () => {
+test('capture subscriptions match the active feed; deleted and edited cards unsubscribe immediately', async () => {
   const f = setup(); f.stream.start(); const socket = await f.connect();
   socket.note(note(1)); socket.note(note(1)); f.feed.emit();
   expect(socket.sent.filter(message => message.type === 'subNote')).toEqual([{ type: 'subNote', body: { id: 'n00001' } }]);
@@ -282,8 +283,8 @@ test('capture subscriptions are unique and bounded; deleted and edited cards uns
   expect(f.feed.removed).toEqual(['n00001', 'n00002']);
   for (let i = 1; i <= 150; i++) f.feed.tracked.set(note(i).id, note(i));
   f.feed.emit();
-  expect(socket.sent.filter(message => message.type === 'subNote')).toHaveLength(92);
-  f.feed.clear(); expect(socket.sent.filter(message => message.type === 'unsubNote')).toHaveLength(92);
+  expect(socket.sent.filter(message => message.type === 'subNote')).toHaveLength(152);
+  f.feed.clear(); expect(socket.sent.filter(message => message.type === 'unsubNote')).toHaveLength(152);
   f.stream.stop();
 });
 
@@ -391,4 +392,34 @@ test('indefinite startup requests recent history without a two-minute cutoff, ne
  expect(f.requests[0]?.body).toEqual({tag:'音朝生',limit:100});
  expect(f.feed.seeded[0]?.map(n=>(n as {id:string}).id)).toEqual(['n00003','n00002','n00001']);
  expect(f.feed.ingested).toEqual([]);f.stream.dispose();
+});
+
+test('saving display policy keeps the live socket and cards while an initial history request is pending',async()=>{
+ const clock=new Clock(),feed=new MisskeyFeed({...settings(),lifetimeMs:0,maxPerUser:3},()=>clock.now),sockets:Socket[]=[];
+ let finish!:(response:Response)=>void;
+ const response=new Promise<Response>(resolve=>{finish=resolve;});
+ const stream=new MisskeyStream(feed,{now:()=>clock.now,random:()=>1,setTimeout:clock.setTimeout,clearTimeout:clock.clearTimeout,
+  createSocket:url=>{const socket=new Socket(url);sockets.push(socket);return socket;},fetch:async()=>response});
+ try{
+  stream.start();const socket=sockets[0]!;socket.open();socket.ack();await clock.advance(0);
+  socket.note(note(1));const card=feed.snapshot().cards[0]!,generation=feed.historyGeneration;
+  const next={...feed.settings,maxCards:60,maxCharacters:1000};feed.configure(next);stream.configure(next);
+  expect(sockets).toHaveLength(1);expect(socket.terminated).toBe(0);expect(feed.snapshot().cards).toEqual([card]);
+  expect(feed.historyGeneration).toBe(generation);
+  finish(Response.json([note(2)]));await clock.advance(0);
+  expect(feed.snapshot().cards.map(card=>card.id)).toEqual(['n00002','n00001']);
+  expect(socket.sent.filter(message=>message.type==='unsubNote')).toEqual([]);
+  socket.message({type:'noteUpdated',body:{id:'n00001',type:'deleted'}});
+  expect(feed.snapshot().cards.map(card=>card.id)).toEqual(['n00002']);
+ }finally{finish(Response.json([]));stream.dispose();feed.dispose();}
+});
+
+test('cards beyond ninety still subscribe to edits and removals',async()=>{
+ const f=setup();f.stream.start();const socket=await f.connect();
+ for(let i=0;i<105;i++)f.feed.tracked.set(note(i).id,note(i));
+ f.feed.emit();
+ expect(socket.sent.filter(message=>message.type==='subNote')).toHaveLength(105);
+ socket.message({type:'noteUpdated',body:{id:'n00104',type:'deleted'}});
+ expect(f.feed.tracked.has('n00104')).toBe(false);expect(f.feed.removed).toContain('n00104');
+ expect(socket.sent.at(-1)).toEqual({type:'unsubNote',body:{id:'n00104'}});f.stream.dispose();
 });

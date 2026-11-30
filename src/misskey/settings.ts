@@ -2,7 +2,7 @@ import {DEFAULT_MISSKEY_HASHTAG,type MisskeySettings} from '../contracts/misskey
 
 export const DEFAULT_MISSKEY_SETTINGS:Readonly<MisskeySettings> = Object.freeze({
   enabled:false, instanceUrl:'https://otomad.site', hashtag:DEFAULT_MISSKEY_HASHTAG, localOnly:true,
-  includeHome:false, maxCards:30, maxPerUser:1, lifetimeMs:0, maxCharacters:180,
+  includeHome:false, maxCards:30, maxPerUser:3, lifetimeMs:0, maxCharacters:400,
   blockedWords:[], blockedUsers:[],
 });
 
@@ -11,8 +11,8 @@ const keys = new Set<keyof MisskeySettings>([
   'lifetimeMs','maxCharacters','blockedWords','blockedUsers',
 ]);
 const invalid = ():never => {throw new Error('MISSKEY_SETTINGS_INVALID');};
-const integer = (value:unknown,min:number,max:number):number => {
-  if(typeof value!=='number'||!Number.isSafeInteger(value)||value<min||value>max)return invalid();
+const integer = (value:unknown,min:number):number => {
+  if(typeof value!=='number'||!Number.isSafeInteger(value)||value<min)return invalid();
   return value;
 };
 
@@ -41,9 +41,9 @@ export function normalizeMisskeyTag(value:unknown):string {
   return tag;
 }
 
-/** Keep the existing timed range; zero is the only indefinite mode. */
+/** Slider bounds are presentation hints; zero is the only indefinite mode. */
 export function validateMisskeyLifetime(value:unknown):number {
-  return value===0?0:integer(value,5_000,120_000);
+  return integer(value,0);
 }
 
 export function validateMisskeySettings(value:unknown):MisskeySettings {
@@ -64,8 +64,8 @@ export function validateMisskeySettings(value:unknown):MisskeySettings {
   return {
     enabled:v.enabled,instanceUrl:normalizeMisskeyInstance(v.instanceUrl),hashtag:normalizeMisskeyTag(v.hashtag),
     localOnly:v.localOnly,includeHome:v.includeHome,
-    maxCards:integer(v.maxCards,1,30),maxPerUser:integer(v.maxPerUser,1,3),
-    lifetimeMs:validateMisskeyLifetime(v.lifetimeMs),maxCharacters:integer(v.maxCharacters,40,400),
+    maxCards:integer(v.maxCards,1),maxPerUser:integer(v.maxPerUser,1),
+    lifetimeMs:validateMisskeyLifetime(v.lifetimeMs),maxCharacters:integer(v.maxCharacters,1),
     blockedWords:[...new Set(words)],blockedUsers:[...new Set(users)],
   };
 }

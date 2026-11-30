@@ -39,6 +39,24 @@ test('layout follows the desk offset without changing the radius or slot identit
   }
 });
 
+test('counts above the slider range extend distinct balanced rows without changing the first thirty positions',()=>{
+  for(const length of [0,6,100]){
+    const points=Array.from({length:120},(_,slot)=>misskeyCardPosition(slot,length,4));
+    expect(new Set(points.map(p=>`${p.x},${p.y},${p.z}`)).size).toBe(120);
+    for(let slot=0;slot<points.length;slot++){
+      const p=points[slot]!;
+      expect(Object.values(p).every(Number.isFinite)).toBe(true);
+      expect(Math.hypot(p.x,Math.max(0,Math.abs(p.z-4)-length/2))).toBeCloseTo(MISSKEY_CARD_RADIUS,8);
+      if(slot>=30){
+        const lower=points[slot-30]!;
+        expect(p.x).toBe(lower.x);expect(p.z).toBe(lower.z);expect(p.y-lower.y).toBeCloseTo(3,8);
+      }
+      if(slot%2===0){const opposite=points[slot+1]!;expect(p.x+opposite.x).toBeCloseTo(0,8);expect(p.z+opposite.z).toBeCloseTo(8,8);}
+    }
+  }
+  expect(Object.values(misskeyCardPosition(Number.MAX_SAFE_INTEGER,0)).every(Number.isFinite)).toBe(true);
+});
+
 test('per-view suppression removes the near side and preserves the far side',()=>{
   for(let i=0;i<MISSKEY_CARD_LIMIT;i++){
     const p=misskeyCardPosition(i,6,5);
@@ -50,8 +68,8 @@ test('per-view suppression removes the near side and preserves the far side',()=
   }
 });
 
-test('invalid slot and layout input cannot produce unbounded or non-finite positions',()=>{
-  for(const slot of [-1,.5,30,Infinity,NaN])expect(()=>misskeyCardPosition(slot,0)).toThrow('MISSKEY_SLOT_INVALID');
+test('invalid slot and layout input cannot produce non-finite positions',()=>{
+  for(const slot of [-1,.5,Number.MAX_SAFE_INTEGER+1,Infinity,NaN])expect(()=>misskeyCardPosition(slot,0)).toThrow('MISSKEY_SLOT_INVALID');
   for(const length of [-1,101,Infinity,NaN])expect(()=>misskeyCardPosition(0,length)).toThrow('MISSKEY_LAYOUT_INVALID');
   for(const offset of [-201,201,Infinity,NaN])expect(()=>misskeyCardPosition(0,0,offset)).toThrow('MISSKEY_LAYOUT_INVALID');
 });

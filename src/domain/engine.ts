@@ -272,6 +272,7 @@ export class AppEngine {
     this.revision++;this.seq++;this.tick(this.now);
   }
   private protect(plan:CameraPlan):CameraPlan{
+    if(!this.studio.camera?.blockers?.length)return plan;
     const extents=this.avatarExtents();
     const points=[...this.byUser()].flatMap(([id,seat])=>avatarFramePoints(seat,extents.get(id)??{halfWidth:.35,topY:1.6,bottomY:.85}));
     return protectStudioCamera(plan,this.studio,widePose(this.layout.straightLength,extents.values(),this.layout.offsetZ??0,(this.studio.direction??DEFAULT_DIRECTION).wideHeightRatio,wideFaces(this.byUser(),extents),(this.studio.direction??DEFAULT_DIRECTION).nearClip),pose=>pose.position[2]>=moderatorRearLimit(this.layout.straightLength,this.layout.offsetZ??0)&&Math.abs(pose.position[0])<1e-6&&Math.abs(pose.target[0])<1e-6&&fitsCameraFrame(pose,points,.90,(this.studio.direction??DEFAULT_DIRECTION).nearClip));
@@ -283,8 +284,7 @@ export class AppEngine {
     this.advance(now);
     this.membership.expire(this.now);
     if (this.membershipDue !== null && this.now >= this.membershipDue) this.allocate();
-    const byUser = this.byUser();
-    const present = this.allocator.snapshot(false).reservations.filter(r => this.membership.participants.get(r.userId)?.presence === 'present').sort((a, b) => a.slotIndex - b.slotIndex).map(r => r.userId);
+    const {seats:byUser,extents,presentIds:present}=this.cameraContext.geometry(()=>this.allocator.snapshot(false),this.layout,this.membership.participants,this.profiles,this.studio);
     if(this.pendingManual&&this.connection==='ready'&&this.now>=this.layoutHoldUntil){
       const shot=this.pendingManual;this.cancelPendingManual();
       if(shot.userIds.every(id=>present.includes(id))){
@@ -293,7 +293,6 @@ export class AppEngine {
         this.seq++;
       }
     }
-    const extents=this.avatarExtents();
     this.decision = this.director.update(this.now, this.membership.tracker, {
       presentIds: present, sourceReady: this.connection === 'ready', layoutMoving: this.now < this.layoutHoldUntil, layoutReason:this.layoutHoldReason,
       splitEnabled:(this.studio.direction??DEFAULT_DIRECTION).splitEnabled,

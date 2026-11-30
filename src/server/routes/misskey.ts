@@ -18,6 +18,7 @@ export function misskeyRoutes(context:RouteContext):HttpRoute {
       }
     }
     if(request.method==='GET'&&url.pathname==='/api/misskey')return json(misskey.snapshot());
+    if(request.method==='GET'&&url.pathname==='/api/misskey/rejections')return json(misskey.rejections());
     if(request.method==='GET'&&url.pathname==='/api/misskey/settings')return json(settings.misskey());
     if(request.method!=='POST'||!['/api/misskey/settings','/api/misskey/control'].includes(url.pathname))return;
     if(!validOrigin(request,port))return json({error:'ORIGIN_REJECTED'},403);

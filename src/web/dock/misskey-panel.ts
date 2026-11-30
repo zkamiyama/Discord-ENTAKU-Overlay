@@ -1,32 +1,117 @@
-import type {MisskeySettings,MisskeyState,MisskeyRejectReason} from '../../contracts/misskey.ts';
-import {normalizeMisskeyInstance,normalizeMisskeyTag,validateMisskeyLifetime} from '../../misskey/settings.ts';
+import {MISSKEY_REJECTION_LOG_LIMIT,type MisskeySettings,type MisskeyState,type MisskeyRejectReason,type MisskeyRejectionLog} from '../../contracts/misskey.ts';
+import {normalizeMisskeyInstance,normalizeMisskeyTag,validateMisskeyLifetime,validateMisskeySettings} from '../../misskey/settings.ts';
 import {StudioClient} from '../shared/client.ts';
 const get=<T extends HTMLElement>(id:string)=>document.getElementById('misskey-'+id) as T;
 const labels:Record<string,string>={disabled:'停止中',connecting:'購読を接続中',live:'受信中',reconnecting:'再接続を待機中',error:'接続を確認してください'};
 const reasons:Record<MisskeyRejectReason,string>={'invalid':'不正なデータ','not-public':'公開範囲','remote':'別インスタンス','wrong-tag':'対象外タグ','sensitive':'CW・センシティブ','empty':'本文なし','blocked-word':'除外語句','blocked-user':'除外投稿者','repetition':'反復','duplicate':'重複','user-limit':'投稿者の上限','queue-full':'待機上限','too-old':'期限外','rate-limit':'短時間の大量投稿'};
-const errors:Record<string,string>={SETTINGS_CONFLICT:'設定が別の操作で更新されました。現在の値を読み直しました。変更を確認してもう一度保存してください。',MISSKEY_INSTANCE_INVALID:'インスタンスは公開ホスト名か https:// で始まるURLを入力してください。ポート・認証情報・パスは指定できません。',MISSKEY_TAG_INVALID:'ハッシュタグは1つ入力してください。先頭の # は省略できます。空白や途中の # は使えません。',MISSKEY_LIFETIME_INVALID:'表示時間は0秒（時間制限なし）または5〜120秒で指定してください。',MISSKEY_SETTINGS_INVALID:'接続先・タグ・表示上限・除外リストを確認してください。',SETTINGS_WRITE_FAILED:'設定を保存できませんでした。以前の設定を維持しています。'};
+const rejectionDescriptions:Record<MisskeyRejectReason,string>={
+ 'invalid':'ノートの形式を確認できませんでした','not-public':'設定で許可していない公開範囲です','remote':'指定インスタンス以外の投稿者です',
+ 'wrong-tag':'対象のハッシュタグがありません','sensitive':'CWまたはセンシティブ指定があります','empty':'表示できる本文がありません',
+ 'blocked-word':'除外語句に一致しました','blocked-user':'除外する投稿者に登録されています','repetition':'同じ表現の反復を検出しました',
+ 'duplicate':'すでに受信した内容と重複しています','user-limit':'同じ投稿者の表示上限、または投稿間隔の制限に該当しました','queue-full':'待機中のノートが上限に達しています',
+ 'too-old':'取得対象の時間範囲外です','rate-limit':'短時間の投稿数が上限に達しています',
+};
+const errors:Record<string,string>={SETTINGS_CONFLICT:'設定が別の操作で更新されました。現在の値を読み直しました。変更を確認してもう一度保存してください。',MISSKEY_INSTANCE_INVALID:'インスタンスは公開ホスト名か https:// で始まるURLを入力してください。ポート・認証情報・パスは指定できません。',MISSKEY_TAG_INVALID:'ハッシュタグは1つ入力してください。先頭の # は省略できます。空白や途中の # は使えません。',MISSKEY_LIFETIME_INVALID:'表示時間は0秒以上で指定してください。0秒は時間制限なしです。',MISSKEY_SETTINGS_INVALID:'接続先・タグ・表示上限・除外リストを確認してください。',SETTINGS_WRITE_FAILED:'設定を保存できませんでした。以前の設定を維持しています。'};
+/** Keep integer milliseconds exact when editing decimal seconds. Binary
+ * multiplication would reject values such as 1.001 and lose large saved values. */
+function lifetimeMilliseconds(seconds:string):number {
+ const match=/^([+-]?)(\d*\.?\d+)(?:e([+-]?\d+))?$/i.exec(seconds);
+ if(!match)throw new Error('MISSKEY_LIFETIME_INVALID');
+ const [whole,fraction='']=match[2]!.split('.'),digits=(whole!+fraction).replace(/^0+/,'');
+ if(!digits)return 0;
+ const shift=3+Number(match[3]??0)-fraction.length,length=digits.length+shift;
+ if(match[1]==='-'||!Number.isSafeInteger(shift)||length<1||length>16||shift<0&&!/^0+$/.test(digits.slice(shift)))throw new Error('MISSKEY_LIFETIME_INVALID');
+ const milliseconds=shift<0?digits.slice(0,shift):digits+'0'.repeat(shift);
+ return validateMisskeyLifetime(Number(milliseconds));
+}
+function lifetimeSeconds(milliseconds:number):string {
+ const value=BigInt(milliseconds),fraction=(value%1000n).toString().padStart(3,'0').replace(/0+$/,'');
+ return String(value/1000n)+(fraction?'.'+fraction:'');
+}
 export class MisskeyPanel {
  private current:{generation:number;settings:MisskeySettings}|null=null;
  private loading=false;private busy=false;private request=0;private controlRequest=0;private stopped=false;
  private lastState:MisskeyState|null=null;
+ private rejectionsLoading=false;private rejectionsPending=false;private rejectionsRequest=0;
+ private rejectionsAbort:AbortController|null=null;
  constructor(private client:StudioClient){
-  client.onMisskey=state=>{this.lastState=state;this.render(state);if(state&&!this.current)void this.load();};
+  client.onMisskey=state=>{
+   const previous=this.lastState,sourceChanged=!state||!previous||state.instanceUrl!==previous.instanceUrl||state.hashtag!==previous.hashtag;
+   this.lastState=state;this.render(state);
+   if(sourceChanged)this.resetRejections();
+   if(state&&(sourceChanged||state.revision!==previous?.revision||JSON.stringify(state.rejected)!==JSON.stringify(previous?.rejected)))this.refreshRejections();
+   if(state&&!this.current)void this.load();
+  };
   client.watchMisskey();
   get<HTMLFormElement>('form').onsubmit=e=>{e.preventDefault();void this.save();};
   get<HTMLButtonElement>('clear').onclick=()=>void this.control('clear');
   get<HTMLButtonElement>('pause').onclick=()=>void this.control('pause',!this.lastState?.paused);
-  get<HTMLDetailsElement>('panel').addEventListener('toggle',()=>{if(!this.current&&!this.loading)void this.load();});
-  window.addEventListener('pagehide',()=>{this.stopped=true;this.request++;},{once:true});
+  get<HTMLDetailsElement>('panel').addEventListener('toggle',()=>{if(!this.current&&!this.loading)void this.load();this.rejectionsToggled();});
+  get<HTMLDetailsElement>('rejections-panel').addEventListener('toggle',()=>this.rejectionsToggled());
+  window.addEventListener('pagehide',()=>{this.stopped=true;this.request++;this.resetRejections();},{once:true});
  }
  reloadSettings():void {
-  this.request++;this.loading=false;this.current=null;
+  this.request++;this.loading=false;this.current=null;this.resetRejections();this.refreshRejections();
   void this.load();
+ }
+ private rejectionsExpanded():boolean{return get<HTMLDetailsElement>('panel').open&&get<HTMLDetailsElement>('rejections-panel').open;}
+ private rejectionsToggled():void {
+  if(this.rejectionsExpanded())this.refreshRejections();else this.resetRejections();
+ }
+ private rejectionsStatus(message:string,error=false):void {
+  const status=get('rejections-status');status.textContent=message;status.dataset.error=String(error);
+ }
+ private resetRejections():void {
+  this.rejectionsRequest++;this.rejectionsPending=false;this.rejectionsAbort?.abort();
+  get('rejections-list').replaceChildren();get('rejections-panel').setAttribute('aria-busy','false');
+  this.rejectionsStatus(this.lastState?`開くと直近${MISSKEY_REJECTION_LOG_LIMIT}件までの除外履歴を確認できます。`:'ENTAKUとの接続待ちです。');
+ }
+ private refreshRejections():void {
+  if(this.stopped||!this.lastState||!this.rejectionsExpanded())return;
+  this.rejectionsPending=true;void this.loadRejections();
+ }
+ private async loadRejections():Promise<void> {
+  if(this.rejectionsLoading||!this.rejectionsPending||this.stopped||!this.lastState||!this.rejectionsExpanded())return;
+  this.rejectionsLoading=true;this.rejectionsPending=false;
+  const request=this.rejectionsRequest,abort=new AbortController();this.rejectionsAbort=abort;
+  get('rejections-panel').setAttribute('aria-busy','true');this.rejectionsStatus('除外されたノートを読み込んでいます…');
+  try{
+   const log=await this.client.misskeyRejections(abort.signal);
+   if(this.stopped||request!==this.rejectionsRequest||!this.rejectionsExpanded())return;
+   if(log.instanceUrl!==this.lastState?.instanceUrl||log.hashtag!==this.lastState.hashtag)throw new Error('MISSKEY_REJECTIONS_CONTEXT_CHANGED');
+   this.renderRejections(log);
+  }catch{
+   if(!this.stopped&&request===this.rejectionsRequest&&this.rejectionsExpanded()){
+    get('rejections-list').replaceChildren();this.rejectionsStatus('除外されたノートを取得できませんでした。接続を確認し、閉じて開き直してください。',true);
+   }
+  }finally{
+   this.rejectionsLoading=false;if(this.rejectionsAbort===abort)this.rejectionsAbort=null;
+   if(request===this.rejectionsRequest)get('rejections-panel').setAttribute('aria-busy','false');
+   if(this.rejectionsPending)void this.loadRejections();
+  }
+ }
+ private renderRejections(log:MisskeyRejectionLog):void {
+  const list=get('rejections-list');list.replaceChildren();
+  for(const entry of log.entries){
+   const item=document.createElement('li');item.className='misskey-rejection';item.dataset.reason=entry.reason;item.dataset.sequence=String(entry.sequence);
+   const reason=document.createElement('p');reason.className='misskey-rejection-reason';reason.textContent=rejectionDescriptions[entry.reason];
+   const author=document.createElement('p');author.className='misskey-rejection-author';
+   author.textContent=entry.username?`${entry.authorName?entry.authorName+' ':''}@${entry.username}`:entry.authorName??(entry.userId?'投稿者ID: '+entry.userId:'投稿者不明');
+   const date=new Date(entry.at),time=document.createElement('time');
+   if(Number.isNaN(date.getTime()))time.textContent='時刻不明';else{time.dateTime=date.toISOString();time.textContent=date.toLocaleString('ja-JP');}
+   const body=document.createElement('p');body.className='misskey-rejection-preview';body.textContent=entry.preview??'本文は表示しません。';
+   item.append(reason,author,time,body);
+   if(entry.truncated){const truncated=document.createElement('small');truncated.textContent='本文は一部を省略しています。';item.append(truncated);}
+   if(entry.url){const link=document.createElement('a');link.href=entry.url;link.target='_blank';link.rel='noopener noreferrer';link.textContent='元のノートを開く';item.append(link);}
+   list.append(item);
+  }
+  this.rejectionsStatus(log.entries.length?`直近${log.entries.length}件を表示しています。`:'除外されたノートはありません。');
  }
  private fill(settings:MisskeySettings):void{
   get<HTMLInputElement>('enabled').checked=settings.enabled;get<HTMLInputElement>('instance').value=settings.instanceUrl;
   get<HTMLInputElement>('tag').value=settings.hashtag;get<HTMLInputElement>('local').checked=settings.localOnly;get<HTMLInputElement>('home').checked=settings.includeHome;
   get<HTMLInputElement>('max').value=String(settings.maxCards);get<HTMLInputElement>('per-user').value=String(settings.maxPerUser);
-  get<HTMLInputElement>('lifetime').value=String(settings.lifetimeMs/1000);get<HTMLInputElement>('characters').value=String(settings.maxCharacters);
+  get<HTMLInputElement>('lifetime').value=lifetimeSeconds(settings.lifetimeMs);get<HTMLInputElement>('characters').value=String(settings.maxCharacters);
   get<HTMLTextAreaElement>('words').value=settings.blockedWords.join('\n');get<HTMLTextAreaElement>('users').value=settings.blockedUsers.join('\n');
  }
  private read():MisskeySettings{
@@ -39,11 +124,11 @@ export class MisskeyPanel {
   try{hashtag=normalizeMisskeyTag(get<HTMLInputElement>('tag').value);}
   catch{throw new Error('MISSKEY_TAG_INVALID');}
   let lifetimeMs:number;
-  try{lifetimeMs=validateMisskeyLifetime(get<HTMLInputElement>('lifetime').valueAsNumber*1000);}
+  try{lifetimeMs=lifetimeMilliseconds(get<HTMLInputElement>('lifetime').value);}
   catch{throw new Error('MISSKEY_LIFETIME_INVALID');}
-  return {enabled:get<HTMLInputElement>('enabled').checked,instanceUrl,hashtag,
+  return validateMisskeySettings({enabled:get<HTMLInputElement>('enabled').checked,instanceUrl,hashtag,
    localOnly:get<HTMLInputElement>('local').checked,includeHome:get<HTMLInputElement>('home').checked,maxCards:get<HTMLInputElement>('max').valueAsNumber,maxPerUser:get<HTMLInputElement>('per-user').valueAsNumber,
-   lifetimeMs,maxCharacters:get<HTMLInputElement>('characters').valueAsNumber,blockedWords:lines('words'),blockedUsers:lines('users')};
+   lifetimeMs,maxCharacters:get<HTMLInputElement>('characters').valueAsNumber,blockedWords:lines('words'),blockedUsers:lines('users')});
  }
  private async load():Promise<void>{
   if(this.loading||this.stopped)return;this.loading=true;const request=++this.request;
@@ -88,7 +173,7 @@ export class MisskeyPanel {
    // them as its baseline would silently approve overwriting them on Save.
    this.current={generation:next.generation,settings:{...baseline.settings,blockedUsers:[...new Set([...baseline.settings.blockedUsers,userId])]}};
    const draft=get<HTMLTextAreaElement>('users');draft.value=[...new Set([...draft.value.split(/\r?\n/).filter(Boolean),userId])].join('\n');
-   get('feedback').textContent='この投稿者を除外しました。表示中・待機中のノートを消去し、以後の投稿も除外します。';get('feedback').dataset.error='false';
+   get('feedback').textContent='この投稿者の表示中・待機中のノートを取り下げ、以後の投稿も除外します。';get('feedback').dataset.error='false';
   }catch(error){if(!this.stopped&&this.current===baseline)this.feedback(error);}
   finally{this.busy=false;get<HTMLButtonElement>('save').disabled=!this.current;}
  }

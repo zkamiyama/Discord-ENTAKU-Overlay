@@ -5,6 +5,7 @@ import {join} from 'node:path';
 import {AppEngine} from '../../src/domain/engine.ts';
 import {startServer} from '../../src/server/app.ts';
 import {MisskeyFeed} from '../../src/misskey/feed.ts';
+import {parseMisskeyRejectionLog} from '../../src/contracts/misskey.ts';
 import {DEFAULT_MISSKEY_SETTINGS} from '../../src/misskey/settings.ts';
 import {SettingsStore} from '../../src/storage/settings-store.ts';
 import {defaultSettings} from '../../src/storage/settings-schema.ts';
@@ -40,6 +41,56 @@ test('Misskey is an independently subscribed bounded feed, absent from voice sta
   f.feed.update('1',{text:'changed'});await until(()=>packets.filter(m=>m.type==='misskey').at(-1).state.cards.length===0);
  }finally{ws.close();idle.close();await f.app.stop();}
 });
+test('rejected notes are available only through the dedicated no-store audit API, with private bodies masked',async()=>{
+ let avatarRequests=0;
+ const f=fixture(undefined,undefined,undefined,(async(_input:RequestInfo|URL):Promise<Response>=>{avatarRequests++;throw Error('UNEXPECTED_AVATAR_REQUEST');}) as typeof fetch),packets:any[]=[];
+ const ws=new BunWS(f.origin.replace('http:','ws:')+'/ws',{headers:{Origin:f.origin}});
+ ws.onmessage=event=>packets.push(JSON.parse(String(event.data)));
+ try{
+  await until(()=>packets.some(packet=>packet.type==='hello'));ws.send(JSON.stringify({type:'misskey-subscribe'}));
+  expect((await f.post('/api/commands',{type:'record-start',requestId:'audit-record-start',expectedRevision:f.engine.currentRevision})).status).toBe(200);
+  const excerpt='AUDIT_EXCERPT_ONLY 殺してやる #音朝生',privateBody='AUDIT_PRIVATE_BODY',cwBody='AUDIT_CW_BODY';
+  f.feed.ingest({...note('rejected'),text:excerpt,url:'javascript:RAW_URL_SECRET',extra:{secret:'RAW_OBJECT_SECRET'},
+   user:{...note('rejected').user,avatarUrl:'https://untrusted.example/AVATAR_SECRET'},files:[{url:'https://untrusted.example/FILE_SECRET'}]});
+  f.feed.ingest({...note('private'),visibility:'followers',text:privateBody});
+  f.feed.ingest({...note('cw'),cw:'AUDIT_CW_WARNING',text:cwBody});
+  await until(()=>packets.some(packet=>packet.type==='misskey'&&packet.state.rejected.sensitive===1));
+  const response=await fetch(f.origin+'/api/misskey/rejections');expect(response.status).toBe(200);
+  expect(response.headers.get('cache-control')).toBe('no-store');expect(response.headers.get('access-control-allow-origin')).toBeNull();
+  const text=await response.text(),log=parseMisskeyRejectionLog(JSON.parse(text));expect(log).not.toBeNull();
+  expect(log!.entries.map(entry=>entry.reason)).toEqual(['sensitive','not-public','blocked-word']);
+  expect(log!.entries[2]).toMatchObject({noteId:'rejected',username:'user_rejected',authorName:'Synthetic author',preview:excerpt,url:'https://otomad.site/notes/rejected'});
+  for(const marker of [privateBody,cwBody,'AUDIT_CW_WARNING','RAW_URL_SECRET','RAW_OBJECT_SECRET','AVATAR_SECRET','FILE_SECRET'])expect(text).not.toContain(marker);
+  expect(avatarRequests).toBe(0);
+  expect((await f.post('/api/commands',{type:'record-stop',requestId:'audit-record-stop',expectedRevision:f.engine.currentRevision})).status).toBe(200);
+  for(const path of ['/api/misskey','/api/diagnostics','/api/replay/export','/api/misskey/settings']){
+   const result=await fetch(f.origin+path);expect(result.status).toBe(200);expect(await result.text()).not.toContain('AUDIT_EXCERPT_ONLY');
+  }
+  expect(JSON.stringify(packets)).not.toContain('AUDIT_EXCERPT_ONLY');
+  expect(JSON.stringify(capturePreset(f.engine.snapshot(),'dark'))).not.toContain('AUDIT_EXCERPT_ONLY');
+  expect(JSON.stringify(f.settingsStore.snapshot())).not.toContain('AUDIT_EXCERPT_ONLY');
+  const logRevision=log!.revision;
+  expect((await f.post('/api/misskey/control',{action:'clear'})).status).toBe(200);
+  expect((await (await fetch(f.origin+'/api/misskey/rejections')).json()).revision).toBe(logRevision);
+  expect((await f.post('/api/misskey/settings',{generation:f.settingsStore.generation,settings:{...f.feed.settings,hashtag:'NewSource'}})).status).toBe(200);
+  expect(await (await fetch(f.origin+'/api/misskey/rejections')).json()).toMatchObject({instanceUrl:'https://otomad.site',hashtag:'NewSource',entries:[]});
+ }finally{ws.close();await f.app.stop();}
+});
+
+test('rejection audit text never enters SQLite and a restarted service begins with an empty log',async()=>{
+ const directory=await mkdtemp(join(tmpdir(),'entaku-misskey-audit-')),store=new SettingsStore(directory);await store.initialize();
+ const f=fixture(store);
+ try{
+  expect((await f.post('/api/misskey/settings',{generation:store.generation,settings:{...f.feed.settings,enabled:true}})).status).toBe(200);
+  const marker='REJECTED_TEXT_MUST_NOT_PERSIST';f.feed.ingest({...note('persistent'),text:marker+' 殺してやる #音朝生'});
+  expect((await (await fetch(f.origin+'/api/misskey/rejections')).json()).entries[0].preview).toContain(marker);
+  const state=f.engine.snapshot();
+  expect((await f.post('/api/commands',{type:'studio-set',scene:state.studio,requestId:'save-after-rejection',expectedRevision:state.revision})).status).toBe(200);
+  const restored=await new SettingsStore(directory).initialize();expect(JSON.stringify(restored)).not.toContain(marker);
+  expect(Buffer.from(await Bun.file(join(directory,'settings.sqlite')).arrayBuffer()).includes(Buffer.from(marker))).toBe(false);
+  const restarted=new MisskeyFeed(restored.misskey);expect(restarted.rejections()).toMatchObject({revision:0,entries:[]});restarted.dispose();
+ }finally{await f.app.stop();await rm(directory,{recursive:true,force:true});}
+});
 test('Misskey settings use durable generations, enforce Origin and preserve previous settings on write failure',async()=>{
  const f=fixture();
  try{
@@ -62,12 +113,33 @@ test('Misskey configuration survives restart and an unrelated studio setting tra
  const directory=await mkdtemp(join(tmpdir(),'entaku-misskey-'));
  const store=new SettingsStore(directory);await store.initialize();const f=fixture(store);
  try{
-  const initial=store.snapshot();const settings={...initial.misskey,maxCards:17,lifetimeMs:0,blockedUsers:['abc123'],blockedWords:['custom phrase']};
+  const initial=store.snapshot();const settings={...initial.misskey,maxCards:45,maxPerUser:7,lifetimeMs:300_000,maxCharacters:3000,blockedUsers:['abc123'],blockedWords:['custom phrase']};
   expect((await f.post('/api/misskey/settings',{settings,generation:initial.generation})).status).toBe(200);
   const state=f.engine.snapshot();
   const result=await f.post('/api/commands',{type:'studio-set',scene:state.studio,requestId:crypto.randomUUID(),expectedRevision:state.revision});expect(result.status).toBe(200);
   expect((await new SettingsStore(directory).initialize()).misskey).toEqual(settings);
  }finally{await f.app.stop();await rm(directory,{recursive:true,force:true});}
+});
+
+test('saving Misskey display settings preserves visible cards and broadcasts their updated text',async()=>{
+ const f=fixture(),packets:any[]=[];
+ const ws=new BunWS(f.origin.replace('http:','ws:')+'/ws',{headers:{Origin:f.origin}});
+ ws.onmessage=event=>packets.push(JSON.parse(String(event.data)));
+ try{
+  await until(()=>packets.some(packet=>packet.type==='hello'));
+  ws.send(JSON.stringify({type:'misskey-subscribe'}));
+  const raw={...note('kept'),text:'w'.repeat(2500)+' #音朝生'};f.feed.ingest(raw);
+  await until(()=>packets.some(packet=>packet.type==='misskey'&&packet.state.cards.length===1));
+  const original=f.feed.snapshot().cards[0]!,settings={...f.feed.settings,maxCards:50,maxPerUser:5,maxCharacters:3000,lifetimeMs:300_000};
+  const response=await f.post('/api/misskey/settings',{settings,generation:f.settingsStore.generation});
+  expect(response.status).toBe(200);
+  await until(()=>packets.filter(packet=>packet.type==='misskey').at(-1)?.state.cards[0]?.text===raw.text);
+  const current=f.feed.snapshot().cards[0]!;
+  expect(current).toMatchObject({id:original.id,slot:original.slot,shownAt:original.shownAt,text:raw.text,truncated:false});
+  expect(current.expiresAt! - current.shownAt).toBeGreaterThanOrEqual(300_000);
+  expect(packets.filter(packet=>packet.type==='misskey'&&packet.state.revision>1).every(packet=>packet.state.cards.length===1)).toBe(true);
+  expect(JSON.stringify(f.settingsStore.snapshot())).not.toContain(raw.text);
+ }finally{ws.close();await f.app.stop();}
 });
 
 for(const action of ['clear','pause'] as const)test(`on-air Misskey ${action} remains available while a settings transaction is pending`,async()=>{

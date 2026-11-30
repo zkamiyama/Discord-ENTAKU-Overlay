@@ -146,6 +146,14 @@ test('grapheme truncation preserves family emoji and combining marks and counts 
   expect(result.ok).toBe(true);if(result.ok){expect(result.note.truncated).toBe(true);expect([...new Intl.Segmenter('ja',{granularity:'grapheme'}).segment(result.note.text)]).toHaveLength(40);}
 });
 
+test('manual character limits beyond the slider and old wire preview retain all eligible text',()=>{
+  const text='w'.repeat(3000)+' #音朝生';
+  const result=moderateMisskeyNote(note({text}),{...settings,maxCharacters:4000},now);
+  expect(result.ok).toBe(true);if(result.ok){expect(result.note.text).toBe(text);expect(result.note.truncated).toBe(false);}
+  const limited=moderateMisskeyNote(note({text}),{...settings,maxCharacters:2100},now);
+  expect(limited.ok).toBe(true);if(limited.ok){expect(limited.note.text).toHaveLength(2100);expect(limited.note.truncated).toBe(true);}
+});
+
 test('invalid, too old, huge, empty and malformed metadata fail closed',()=>{
   rejected(null,'invalid');rejected(note({id:'../secret'}),'invalid');rejected(note({createdAt:'bad'}),'invalid');
   rejected(note({createdAt:new Date(now+60_001).toISOString()}),'invalid');
