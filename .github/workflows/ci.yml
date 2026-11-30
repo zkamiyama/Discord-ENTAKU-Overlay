@@ -1,5 +1,10 @@
 name: CI
-on: [push, pull_request]
+on:
+  # PRs test the merge result; avoid running the same branch twice on each push.
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:
@@ -42,7 +47,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        # Keep each spec file on one runner; SwiftShader is CPU-bound.
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,7 +70,7 @@ jobs:
           if-no-files-found: error
       - run: bunx playwright install --with-deps chromium
       - run: bun run build:web
-      - run: bunx playwright test --shard=${{ matrix.shard }}/2
+      - run: bunx playwright test --shard=${{ matrix.shard }}/${{ strategy.job-total }} --reporter=list
 
       - name: Upload browser evidence
         if: always()
