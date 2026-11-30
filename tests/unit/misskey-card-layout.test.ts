@@ -1,5 +1,5 @@
 import {expect,test} from 'bun:test';
-import {MISSKEY_CARD_HEIGHT,MISSKEY_CARD_RADIUS,MISSKEY_CARD_WIDTH,misskeyCardFacing,misskeyCardPosition} from '../../src/geometry/misskey-card-layout.ts';
+import {MISSKEY_CARD_RADIUS,MISSKEY_CARD_WIDTH,misskeyCardFacing,misskeyCardPosition} from '../../src/geometry/misskey-card-layout.ts';
 import {MISSKEY_CARD_LIMIT} from '../../src/contracts/misskey.ts';
 
 test('all 30 slots are finite, outside the seated capsule, and distinct across desk lengths',()=>{
@@ -14,7 +14,9 @@ test('all 30 slots are finite, outside the seated capsule, and distinct across d
     for(let i=0;i<points.length;i++)for(let j=i+1;j<points.length;j++){
       const a=points[i]!,b=points[j]!;
       if(a.y===b.y)expect(Math.hypot(a.x-b.x,a.z-b.z)).toBeGreaterThan(MISSKEY_CARD_WIDTH);
-      else expect(Math.abs(a.y-b.y)).toBeGreaterThan(MISSKEY_CARD_HEIGHT+.07);
+      // These are stable row anchors, not a promise that content-sized cards
+      // cannot overlap. Recency controls the drawing order of overlapping cards.
+      else expect(Math.abs(a.y-b.y)).toBeGreaterThanOrEqual(1);
     }
   }
 });

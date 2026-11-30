@@ -1,12 +1,15 @@
 import {StaticMisskeyAvatar,loadMisskeyAvatar,type MisskeyAvatarLoader} from '../shared/misskey-avatar.ts';
 import * as THREE from 'three';
 import type {MisskeyCard,MisskeyState} from '../../contracts/misskey.ts';
-import {MISSKEY_CARD_DEPTH_SPACING,MISSKEY_CARD_HEIGHT,MISSKEY_CARD_WIDTH,misskeyCardFacing,misskeyCardPosition,type MisskeyCardPosition} from '../../geometry/misskey-card-layout.ts';
+import {MISSKEY_CARD_DEPTH_SPACING,MISSKEY_CARD_WIDTH,misskeyCardFacing,misskeyCardPosition,type MisskeyCardPosition} from '../../geometry/misskey-card-layout.ts';
 import {protectDisplayObject} from '../studio/exposure-renderer.ts';
 
 export const MISSKEY_TEXTURE_WIDTH=512;
-export const MISSKEY_TEXTURE_HEIGHT=256;
-export const MISSKEY_TEXTURE_BYTES=MISSKEY_TEXTURE_WIDTH*MISSKEY_TEXTURE_HEIGHT*4;
+export const MISSKEY_CARD_MAX_LINES=20;
+const bodyLineHeight=27,cardFixedHeight=121;
+export const MISSKEY_TEXTURE_MIN_HEIGHT=cardFixedHeight+bodyLineHeight;
+export const MISSKEY_TEXTURE_MAX_HEIGHT=cardFixedHeight+bodyLineHeight*MISSKEY_CARD_MAX_LINES;
+export const MISSKEY_TEXTURE_MAX_BYTES=MISSKEY_TEXTURE_WIDTH*MISSKEY_TEXTURE_MAX_HEIGHT*4;
 const font='"Yu Gothic",Meiryo,"Noto Sans CJK JP",sans-serif';
 const graphemes=new Intl.Segmenter('ja',{granularity:'grapheme'});
 const ease=(n:number)=>{const t=Math.max(0,Math.min(1,n));return t*t*(3-2*t);};
@@ -32,8 +35,8 @@ function fitText(text:string,maxWidth:number,measure:(text:string)=>number):stri
 
 /** Width and line limits are independent of the server's character limit.
  * A single grapheme is never split, even when it consists of many code points. */
-export function misskeyCardLines(text:string,measure:(text:string)=>number,maxWidth:number,maxLines=5):{lines:string[];truncated:boolean} {
-  if(!Number.isFinite(maxWidth)||maxWidth<=0||!Number.isInteger(maxLines)||maxLines<1||maxLines>10)throw new RangeError('MISSKEY_TEXT_LAYOUT_INVALID');
+export function misskeyCardLines(text:string,measure:(text:string)=>number,maxWidth:number,maxLines=MISSKEY_CARD_MAX_LINES):{lines:string[];truncated:boolean} {
+  if(!Number.isFinite(maxWidth)||maxWidth<=0||!Number.isInteger(maxLines)||maxLines<1||maxLines>MISSKEY_CARD_MAX_LINES)throw new RangeError('MISSKEY_TEXT_LAYOUT_INVALID');
   const lines:string[]=[];let line='',truncated=false;
   const iterator=graphemes.segment(text.replace(/\r\n?/g,'\n'))[Symbol.iterator]();
   for(let next=iterator.next();!next.done;next=iterator.next()){
@@ -72,8 +75,20 @@ export function misskeyCardLines(text:string,measure:(text:string)=>number,maxWi
   return {lines,truncated};
 }
 
-/** One fixed-size canvas texture per live slot. Transforms and material opacity
- * animate; pixels only change when a card's display content or the font changes. */
+function bodyLayout(context:CanvasRenderingContext2D,card:MisskeyCard):{lines:string[];truncated:boolean} {
+  context.font=`700 22px ${font}`;
+  const content=card.truncated&&!card.text.endsWith('…')?card.text+'…':card.text;
+  return misskeyCardLines(content,value=>context.measureText(value).width,472);
+}
+const textureHeight=(lineCount:number)=>cardFixedHeight+bodyLineHeight*Math.max(1,lineCount);
+function cardTexture(canvas:HTMLCanvasElement):THREE.CanvasTexture {
+  const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
+  texture.generateMipmaps=false;texture.minFilter=THREE.LinearFilter;texture.magFilter=THREE.LinearFilter;
+  return texture;
+}
+
+/** One canvas texture per live slot, sized to its wrapped body. Transforms and
+ * opacity animate; pixels only change with display content or the font. */
 export class MisskeyCards {
   readonly root=new THREE.Group();
   private readonly geometry=new THREE.PlaneGeometry(1,1);
@@ -102,7 +117,11 @@ export class MisskeyCards {
     }
   }
   get stats():MisskeyCardStats {
-    return {visible:this.active,allocated:this.slots.size,textures:this.slots.size,textureBytes:this.slots.size*MISSKEY_TEXTURE_BYTES,textureUpdates:this.updates};
+    let textureBytes=0;
+    for(const slot of this.slots.values()){
+      const canvas=slot.texture.image as HTMLCanvasElement;textureBytes+=canvas.width*canvas.height*4;
+    }
+    return {visible:this.active,allocated:this.slots.size,textures:this.slots.size,textureBytes,textureUpdates:this.updates};
   }
   get readyAvatars():number {let count=0;for(const slot of this.slots.values())if(slot.mesh.visible&&slot.avatar.image)count++;return count;}
   setState(state:MisskeyState|null):void {
@@ -145,7 +164,7 @@ export class MisskeyCards {
     }
     for(let index=0;index<live.length;index++){
       const card=live[index]!,rank=live.length-index-1;
-      const slot=this.slots.get(card.slot)??this.allocate(card.slot);
+      const slot=this.slots.get(card.slot)??this.allocate(card.slot,card);
       slot.avatar.set(card.avatarKey);
       if(this.dirty||slot.card!==card||!slot.signature){
         const signature=JSON.stringify([card.id,card.authorName,card.username,card.text,card.truncated,state.hashtag,this.fontRevision,card.avatarKey,!!slot.avatar.image]);
@@ -167,7 +186,8 @@ export class MisskeyCards {
       const phase=card.slot*2.399963229728653,time=wallNow/1000;
       slot.mesh.position.set(slot.position.x-slot.position.inwardX*slot.outward,slot.position.y+Math.sin(time*.45+phase)*.035+(1-ease(age/420))*.08,slot.position.z-slot.position.inwardZ*slot.outward);
       const scale=.965+.035*ease(age/420);
-      slot.mesh.scale.set(MISSKEY_CARD_WIDTH*scale,MISSKEY_CARD_HEIGHT*scale,1);
+      const height=(slot.texture.image as HTMLCanvasElement).height;
+      slot.mesh.scale.set(MISSKEY_CARD_WIDTH*scale,MISSKEY_CARD_WIDTH*height/MISSKEY_TEXTURE_WIDTH*scale,1);
       // Transparent sorting happens before onBeforeRender. Keep the centered
       // plane's translation and recency order current before rendering any view.
       slot.mesh.matrix.setPosition(slot.mesh.position);slot.mesh.matrixWorldNeedsUpdate=true;
@@ -176,11 +196,11 @@ export class MisskeyCards {
     this.dirty=false;
     this.root.visible=this.active>0;
   }
-  private allocate(index:number):CardSlot {
-    const canvas=this.canvasFactory();canvas.width=MISSKEY_TEXTURE_WIDTH;canvas.height=MISSKEY_TEXTURE_HEIGHT;
+  private allocate(index:number,card:MisskeyCard):CardSlot {
+    const canvas=this.canvasFactory();canvas.width=MISSKEY_TEXTURE_WIDTH;
     const context=canvas.getContext('2d');if(!context)throw new Error('MISSKEY_CANVAS_UNAVAILABLE');
-    const texture=new THREE.CanvasTexture(canvas);texture.colorSpace=THREE.SRGBColorSpace;
-    texture.generateMipmaps=false;texture.minFilter=THREE.LinearFilter;texture.magFilter=THREE.LinearFilter;
+    canvas.height=textureHeight(bodyLayout(context,card).lines.length);
+    const texture=cardTexture(canvas);
     const material=new THREE.MeshBasicMaterial({map:texture,toneMapped:false,depthTest:true,depthWrite:false,transparent:true,side:THREE.FrontSide,fog:false});
     const mesh=new THREE.Mesh(this.geometry,material);mesh.name=`Misskey card slot ${index}`;mesh.visible=false;
     // Spark batches all Gaussian avatars into one scene-origin draw node, so
@@ -219,8 +239,15 @@ export class MisskeyCards {
   }
   private draw(slot:CardSlot,card:MisskeyCard,hashtag:string):void {
     const x=slot.context,c=slot.texture.image as HTMLCanvasElement;
+    const layout=bodyLayout(x,card),height=textureHeight(layout.lines.length);
+    if(c.height!==height){
+      // r187 Texture dimensions cannot change after the first GPU upload.
+      // Keep the mesh/material/canvas, replacing only a differently sized map.
+      slot.texture.dispose();c.height=height;
+      slot.texture=cardTexture(c);slot.mesh.material.map=slot.texture;
+    }
     x.clearRect(0,0,c.width,c.height);x.textAlign='left';x.textBaseline='alphabetic';
-    x.fillStyle='#fbfcf7';x.beginPath();x.roundRect(2,2,508,252,18);x.fill();
+    x.fillStyle='#fbfcf7';x.beginPath();x.roundRect(2,2,508,c.height-4,18);x.fill();
     x.strokeStyle='#bed8d6';x.lineWidth=1.5;x.stroke();
     x.fillStyle='#24b7b2';x.beginPath();x.roundRect(20,18,4,38,2);x.fill();
     x.fillStyle='#e2f1e9';x.beginPath();x.arc(51,37,20,0,Math.PI*2);x.fill();
@@ -235,14 +262,12 @@ export class MisskeyCards {
     x.fillText(fitText('@'+card.username,410,value=>x.measureText(value).width),82,53);
     x.fillStyle='#e3ebe4';x.fillRect(20,66,472,1);
     x.font=`700 22px ${font}`;x.fillStyle='#172f2c';
-    const content=card.truncated&&!card.text.endsWith('…')?card.text+'…':card.text;
-    const layout=misskeyCardLines(content,value=>x.measureText(value).width,472);
-    layout.lines.forEach((line,i)=>x.fillText(line,20,92+i*27));
+    layout.lines.forEach((line,i)=>x.fillText(line,20,92+i*bodyLineHeight));
     x.font=`800 14px ${font}`;
     const tag=fitText('#'+hashtag,280,value=>x.measureText(value).width),width=x.measureText(tag).width+20;
-    x.fillStyle='#e9f1d8';x.beginPath();x.roundRect(20,222,width,23,9);x.fill();
-    x.fillStyle='#45602b';x.fillText(tag,30,239);
-    x.fillStyle='#899893';x.font=`800 11px ${font}`;x.textAlign='right';x.fillText('MISSKEY',490,239);x.textAlign='left';
+    x.fillStyle='#e9f1d8';x.beginPath();x.roundRect(20,c.height-34,width,23,9);x.fill();
+    x.fillStyle='#45602b';x.fillText(tag,30,c.height-17);
+    x.fillStyle='#899893';x.font=`800 11px ${font}`;x.textAlign='right';x.fillText('MISSKEY',490,c.height-17);x.textAlign='left';
     slot.texture.needsUpdate=true;this.updates++;
   }
   private release(index:number,slot:CardSlot):void {

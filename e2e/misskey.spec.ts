@@ -17,7 +17,10 @@ async function thirtyCards(page:Page,request:APIRequestContext,context:BrowserCo
 test('thirty public hashtag cards use bounded resources and retain their textures across rendered frames',async({page,request,context})=>{
  test.setTimeout(90000);
  const {errors,overlay,scene}=await thirtyCards(page,request,context);
- expect(Number(await scene.getAttribute('data-misskey-texture-bytes'))).toBe(30*512*256*4);
+ const textureBytes=Number(await scene.getAttribute('data-misskey-texture-bytes'));
+ expect(textureBytes).toBeGreaterThanOrEqual(30*512*148*4);
+ // These short fixture notes no longer reserve the old five-line height.
+ expect(textureBytes).toBeLessThan(30*512*256*4);
  const updates=await scene.getAttribute('data-misskey-texture-updates');
  // The production render loop completes before the next rAF boundary. Observe
  // two rendered frames instead of assuming a fixed sleep produced any frames.
@@ -26,6 +29,105 @@ test('thirty public hashtag cards use bounded resources and retain their texture
  await overlay.screenshot({path:'.work/misskey-cards-overlay.png'});
  expect(errors).toEqual([]);
 });
+
+test('body limits use ellipsis and retained cards grow and shrink with their displayed text',async({page,request,context})=>{
+ test.setTimeout(90000);
+ type Draw={width:number;height:number;lines:string[];font:string;lastBaseline:number;footerBaseline:number;pixel:number[]};
+ type DisplayCard={id:string;text:string;truncated:boolean};
+ const errors:string[]=[],createdAt=new Date().toISOString();
+ await page.goto('/dock');await expect(page.locator('#misskey-save')).toBeEnabled();
+ await page.locator('#misskey-advanced > summary').click();
+ await page.locator('#misskey-lifetime').fill('0');await page.locator('#misskey-save').click();
+ await expect(page.locator('#misskey-feedback')).toContainText('保存しました');
+ const characters=page.getByRole('spinbutton',{name:/^本文の表示文字数(?:\s|$)/});
+ await expect(characters).toHaveValue('400');
+ await expect(characters).toHaveAccessibleDescription(/…/);
+ const overlay=await context.newPage();
+ overlay.on('pageerror',error=>errors.push(error.message));
+ overlay.on('console',message=>{if(/OVERLAY_FRAME_FAILED|GL_INVALID|THREE\.WebGL/.test(message.text()))errors.push(message.text());});
+ // Observe the production card canvases without exposing synthetic text in
+ // application diagnostics. The final footer draw marks a complete repaint.
+ await overlay.addInitScript(()=>{
+  const draws:Record<string,Draw>={},current=new WeakMap<HTMLCanvasElement,{name:string;draw:Draw}>();
+  (window as any).misskeyBodyDraws=draws;
+  const original=CanvasRenderingContext2D.prototype.fillText;
+  CanvasRenderingContext2D.prototype.fillText=function(this:CanvasRenderingContext2D,text:string,x:number,y:number,maxWidth?:number){
+   Reflect.apply(original,this,maxWidth===undefined?[text,x,y]:[text,x,y,maxWidth]);
+   if(this.canvas.width!==512)return;
+   if(text.startsWith('@adaptive_'))current.set(this.canvas,{name:text.slice(1),draw:{width:this.canvas.width,height:this.canvas.height,lines:[],font:'',lastBaseline:0,footerBaseline:0,pixel:[]}});
+   const value=current.get(this.canvas);if(!value)return;
+   if(x===20&&this.font.includes('22px')){value.draw.lines.push(text);value.draw.font=this.font;value.draw.lastBaseline=y;}
+   if(text==='MISSKEY'){
+    value.draw.footerBaseline=y;value.draw.pixel=Array.from(this.getImageData(10,Math.floor(this.canvas.height/2),1,1).data);
+    draws[value.name]=value.draw;current.delete(this.canvas);
+   }
+  } as typeof original;
+ });
+ await overlay.setViewportSize({width:960,height:540});await overlay.goto('/overlay');
+ const scene=overlay.locator('#scene');await expect(scene).toHaveAttribute('data-studio-status','READY');
+ const samples=[
+  {name:'short',text:'短いノートです。'},
+  {name:'medium',text:'最初の話題です。\n次の作品も楽しみです。\nみんなで観ています。'},
+  {name:'long',text:Array.from({length:20},(_,i)=>`${i+1}番目の話題です。`).join('\n')},
+ ];
+ const notes=samples.map(sample=>({id:'adaptive-'+sample.name,
+  user:{id:'adaptive-user-'+sample.name,username:'adaptive_'+sample.name,name:sample.name},
+  visibility:'public',createdAt,cw:null,tags:['音朝生'],files:[],text:sample.text}));
+ for(const note of notes){
+  const result=await request.post('http://127.0.0.1:31341/',{data:{action:'note',note}});
+  expect(result.ok()).toBe(true);
+ }
+ // A note call advances this fixture's clock by 250 ms. Replaying the final
+ // ID advances its queued arrival to the 500 ms spacing without adding a card.
+ const replay=await request.post('http://127.0.0.1:31341/',{data:{action:'note',note:notes[2]}});
+ expect((await replay.json()).state).toMatchObject({accepted:3,queued:0,rejected:{duplicate:1}});
+ await expect(scene).toHaveAttribute('data-misskey-cards','3');
+ const capture=()=>overlay.evaluate(()=>((window as any).misskeyBodyDraws as Record<string,Draw>));
+ await expect.poll(async()=>Object.keys(await capture()).length).toBe(3);
+ const initial=await capture(),before:DisplayCard[]=(await (await request.get('/api/misskey')).json()).cards;
+ for(const [index,sample] of samples.entries()){
+  const draw=initial['adaptive_'+sample.name]!;
+  expect(draw.width).toBe(512);expect(draw.height).toBe([148,202,661][index]);
+  expect(draw.lines.join('\n')).toBe(sample.text);expect(draw.font).toContain('22px');
+  expect(draw.lastBaseline).toBeLessThan(draw.footerBaseline-20);expect(draw.pixel).toEqual([251,252,247,255]);
+ }
+ expect(before.map(card=>card.id)).toEqual(samples.map(sample=>'adaptive-'+sample.name));
+ expect(before.every(card=>!card.truncated)).toBe(true);
+ const initialBytes=512*(148+202+661)*4;
+ await expect(scene).toHaveAttribute('data-misskey-texture-bytes',String(initialBytes));
+ const textureCount=await scene.getAttribute('data-render-textures');
+ await overlay.screenshot({path:'.work/misskey-content-sized-cards.png'});
+
+ const saveLimit=async(limit:number)=>{
+  await characters.fill(String(limit));
+  const saved=page.waitForResponse(response=>response.url().endsWith('/api/misskey/settings')&&response.request().method()==='POST');
+  await page.locator('#misskey-save').click();expect((await saved).ok()).toBe(true);
+ };
+ await saveLimit(40);
+ await expect.poll(async()=>(await capture()).adaptive_long?.height).toBeLessThan(661);
+ const shortened=await capture(),shortState:DisplayCard[]=(await (await request.get('/api/misskey')).json()).cards;
+ expect(shortState.map(card=>card.id)).toEqual(before.map(card=>card.id));
+ expect(shortState[2]!.truncated).toBe(true);expect(shortState[2]!.text.endsWith('…')).toBe(true);
+ expect([...new Intl.Segmenter('ja',{granularity:'grapheme'}).segment(shortState[2]!.text)]).toHaveLength(40);
+ expect(shortened.adaptive_long!.lines.at(-1)).toMatch(/…$/);
+ expect(shortened.adaptive_short).toEqual(initial.adaptive_short);
+ await expect(scene).toHaveAttribute('data-misskey-allocated','3');
+ expect(Number(await scene.getAttribute('data-misskey-texture-bytes'))).toBeLessThan(initialBytes);
+ await expect(scene).toHaveAttribute('data-render-textures',textureCount!);
+
+ await saveLimit(400);
+ await expect.poll(capture).toEqual(initial);
+ expect((await (await request.get('/api/misskey')).json()).cards).toEqual(before);
+ await expect(scene).toHaveAttribute('data-misskey-texture-bytes',String(initialBytes));
+ await expect(scene).toHaveAttribute('data-render-textures',textureCount!);
+ const updates=await scene.getAttribute('data-misskey-texture-updates');
+ await overlay.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+ expect(await scene.getAttribute('data-misskey-texture-updates')).toBe(updates);
+ await page.locator('#misskey-clear').click();
+ await expect(scene).toHaveAttribute('data-misskey-allocated','0');await expect(scene).toHaveAttribute('data-misskey-texture-bytes','0');
+ expect(errors).toEqual([]);
+});
+
 test('thirty public hashtag cards keep their textures when entering and leaving split views',async({page,request,context})=>{
  test.setTimeout(90000);
  const {errors,scene}=await thirtyCards(page,request,context);
