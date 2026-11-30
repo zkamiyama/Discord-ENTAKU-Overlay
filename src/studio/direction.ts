@@ -2,11 +2,14 @@
 export interface DirectionSettings {
  manualReturnSeconds:number;portraitFov:number;wideHeightRatio:number;nearClip:number;splitEnabled:boolean;
  startGraceSeconds:number;endConfirmSeconds:number;endGraceSeconds:number;leadershipWindowSeconds:number;
+ reactionIntervalSeconds:number;reactionDurationSeconds:number;closeupScale:number;reactionWideScale:number;reactionHandheldDegrees:number;
 }
 export const DEFAULT_DIRECTION:DirectionSettings={manualReturnSeconds:10,portraitFov:22,wideHeightRatio:.3,nearClip:.15,splitEnabled:true,
- startGraceSeconds:1.5,endConfirmSeconds:2.5,endGraceSeconds:5,leadershipWindowSeconds:10};
+ startGraceSeconds:.5,endConfirmSeconds:.8,endGraceSeconds:1.5,leadershipWindowSeconds:3,
+ reactionIntervalSeconds:15,reactionDurationSeconds:5,closeupScale:1.3,reactionWideScale:1.2,reactionHandheldDegrees:.3};
 export const DIRECTION_LIMITS={manualReturnSeconds:[1,120],portraitFov:[16,35],wideHeightRatio:[.15,1],nearClip:[.02,1],
- startGraceSeconds:[.5,10],endConfirmSeconds:[0,10],endGraceSeconds:[0,15],leadershipWindowSeconds:[3,30]} as const;
+ startGraceSeconds:[.5,10],endConfirmSeconds:[0,10],endGraceSeconds:[0,15],leadershipWindowSeconds:[3,30],
+ reactionIntervalSeconds:[0,120],reactionDurationSeconds:[1,15],closeupScale:[1,2],reactionWideScale:[1,1.5],reactionHandheldDegrees:[0,1]} as const;
 export function validateDirection(value:unknown):DirectionSettings {
  if(value===undefined)return {...DEFAULT_DIRECTION};
  if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('STUDIO_DIRECTION_INVALID');

@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
 import { SpeakerTracker } from '../../src/domain/speaker-tracker.ts';
-test('qualifies at 1000ms of active speech, not before', () => {
+import {DEFAULT_DIRECTION} from '../../src/studio/direction.ts';
+test('qualifies at 500ms of active speech, not before', () => {
   const t = new SpeakerTracker(); t.update('1','active',0);
-  expect(t.stats('1',999).qualified).toBe(false);
-  expect(t.stats('1',1000).qualified).toBe(true);
+  expect(t.stats('1',499).qualified).toBe(false);
+  expect(t.stats('1',500).qualified).toBe(true);
 });
 test('duplicate START does not reset duration; STOP is idempotent', () => {
   const t = new SpeakerTracker(); t.update('1','active',0); t.update('1','active',700);
@@ -13,10 +14,10 @@ test('duplicate START does not reset duration; STOP is idempotent', () => {
   expect(t.stats('1',1300).qualified).toBe(false);
 });
 test('brief silence connects an episode but adds no active time', () => {
-  const t = new SpeakerTracker(); t.update('1','active',0); t.update('1','inactive',600); t.update('1','active',800);
-  expect(t.stats('1',1000).qualified).toBe(false);
-  expect(t.stats('1',1200).qualified).toBe(true);
-  expect(t.stats('1',1200).activeMs).toBe(1000);
+  const t = new SpeakerTracker(); t.update('1','active',0); t.update('1','inactive',300); t.update('1','active',400);
+  expect(t.stats('1',599).qualified).toBe(false);
+  expect(t.stats('1',600).qualified).toBe(true);
+  expect(t.stats('1',600).activeMs).toBe(500);
 });
 test('repeated separated backchannels do not accumulate into a qualified turn', () => {
   const t = new SpeakerTracker();
@@ -38,10 +39,14 @@ test('clock regressions are not silently converted into speech', () => {
 
 
 test('ten-second speech integration clips both interval ends and counts overlaps per person',()=>{
- const t=new SpeakerTracker();t.update('1','active',0);t.update('2','active',1000);
+ const t=new SpeakerTracker({...DEFAULT_DIRECTION,leadershipWindowSeconds:10});t.update('1','active',0);t.update('2','active',1000);
  t.update('1','inactive',3000);t.update('1','active',4000);t.update('2','inactive',6000);t.update('1','inactive',8000);
  expect(t.stats('1',10000).windowMs).toBe(7000);expect(t.stats('2',10000).windowMs).toBe(5000);
  expect(t.stats('1',12000).windowMs).toBe(5000);expect(t.stats('2',12000).windowMs).toBe(4000);
  expect(t.stats('1',18000).windowMs).toBe(0);t.update('1','active',19000);expect(t.stats('1',100000).windowMs).toBe(10000);
  t.update('1','unknown',100001);expect(t.stats('1',100001).windowMs).toBe(0);
+});
+test('the default leadership window counts only the latest three seconds of actual speech',()=>{
+ const t=new SpeakerTracker();t.update('1','active',0);t.update('1','inactive',5000);
+ expect(t.stats('1',5000).windowMs).toBe(3000);expect(t.stats('1',7000).windowMs).toBe(1000);expect(t.stats('1',8000).windowMs).toBe(0);
 });

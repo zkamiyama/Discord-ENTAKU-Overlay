@@ -1,5 +1,5 @@
 import {expect,test} from 'bun:test';
-import {DEFAULT_DIRECTION,validateDirection} from '../../src/studio/direction.ts';
+import {DEFAULT_DIRECTION,DIRECTION_LIMITS,validateDirection} from '../../src/studio/direction.ts';
 import {DEFAULT_QUALITY} from '../../src/studio/quality.ts';
 import {DEFAULT_EXPOSURE} from '../../src/studio/exposure.ts';
 import {DEFAULT_POST} from '../../src/studio/post-effects.ts';
@@ -12,15 +12,22 @@ import {adjacentSeats} from '../../src/geometry/seat-relations.ts';
 import {pairPose,avatarFramePoints,fitsCameraFrame} from '../../src/domain/camera-planner.ts';
 import {naturalVibrance} from '../../src/web/studio/vibrance-shader.ts';
 const ctx:DirectorContext={presentIds:['1','2','3'],sourceReady:true,layoutMoving:false,canPair:()=>true};
-test('RC15 defaults match the requested onsets, image grade and eight-light quality',()=>{
- expect(DEFAULT_DIRECTION).toMatchObject({startGraceSeconds:1.5,endConfirmSeconds:2.5,endGraceSeconds:5,leadershipWindowSeconds:10,splitEnabled:true});
+test('live defaults shorten speech grace, add reactions and retain the image grade and eight-light quality',()=>{
+ expect(DEFAULT_DIRECTION).toMatchObject({startGraceSeconds:.5,endConfirmSeconds:.8,endGraceSeconds:1.5,leadershipWindowSeconds:3,splitEnabled:true,
+  reactionIntervalSeconds:15,reactionDurationSeconds:5,closeupScale:1.3,reactionWideScale:1.2,reactionHandheldDegrees:.3});
  expect(DEFAULT_QUALITY).toMatchObject({nameplates:'blue',shadows:'soft',shadowSize:1024,shadowLights:8,ao:'gtao',reflections:true,fxaa:true});
  expect(DEFAULT_POST).toMatchObject({saturation:1.2,contrast:1.1,excludeAvatars:true});expect(DEFAULT_EXPOSURE.compensationEV).toBe(.5);
  for(const input of [{startGraceSeconds:NaN},{endConfirmSeconds:-1},{endGraceSeconds:16},{leadershipWindowSeconds:31}])expect(()=>validateDirection(input)).toThrow('STUDIO_DIRECTION_INVALID');
 });
-test('default onset is exactly 1500ms; configurable onset and both end phases use one clock',()=>{
+test('default onset is exactly 500ms and END holds for 800ms plus 1500ms',()=>{
  const t=new SpeakerTracker(),d=new ShotDirector();t.update('1','active',0);
- expect(d.update(1499,t,ctx).shot.kind).toBe('WIDE');expect(d.update(1500,t,ctx).shot.kind).toBe('SINGLE');
+ expect(d.update(499,t,ctx).shot.kind).toBe('WIDE');expect(d.update(500,t,ctx).shot.kind).toBe('SINGLE');
+ t.update('1','inactive',1000);
+ expect(d.update(1799,t,ctx)).toMatchObject({reason:'SPEECH_END_CONFIRM',switchAtMs:1800});
+ expect(d.update(1800,t,ctx)).toMatchObject({reason:'SPEECH_END_GRACE',switchAtMs:3300});
+ expect(d.update(3299,t,ctx).shot.kind).toBe('SINGLE');expect(d.update(3300,t,ctx).shot.kind).toBe('WIDE');
+});
+test('configurable onset and both end phases use one clock',()=>{
  for(const onset of [.5,1.5,3]){
   const setting=validateDirection({startGraceSeconds:onset,endConfirmSeconds:1,endGraceSeconds:2});
   const a=new SpeakerTracker(setting),b=new ShotDirector(setting);a.update('1','active',0);a.update('2','active',0);
@@ -30,11 +37,25 @@ test('default onset is exactly 1500ms; configurable onset and both end phases us
  }
 });
 test('changing integration window uses retained intervals, never silence, and can change leadership',()=>{
- const t=new SpeakerTracker();t.update('1','active',0);t.update('1','inactive',7000);t.update('2','active',7000);
+ const t=new SpeakerTracker(validateDirection({leadershipWindowSeconds:10}));t.update('1','active',0);t.update('1','inactive',7000);t.update('2','active',7000);
  expect(t.stats('1',12000).windowMs).toBe(5000);expect(t.stats('2',12000).windowMs).toBe(5000);
  t.configure(validateDirection({leadershipWindowSeconds:3}));expect(t.stats('1',12000).windowMs).toBe(0);expect(t.stats('2',12000).windowMs).toBe(3000);
  t.configure(validateDirection({leadershipWindowSeconds:20}));expect(t.stats('1',12000).windowMs).toBe(7000);expect(t.stats('2',12000).windowMs).toBe(5000);
  const d=new ShotDirector(validateDirection({leadershipWindowSeconds:3}));t.configure(validateDirection({leadershipWindowSeconds:3}));expect(d.update(12000,t,ctx).leaderUserId).toBe('2');
+});
+test('older explicit camera settings are retained while missing reaction settings use the new defaults',()=>{
+ const older={manualReturnSeconds:20,portraitFov:25,wideHeightRatio:.6,nearClip:.2,splitEnabled:false,startGraceSeconds:1.5,endConfirmSeconds:2.5,endGraceSeconds:5,leadershipWindowSeconds:10};
+ const before=structuredClone(older),normalized=validateDirection(older);
+ expect(normalized).toEqual({...DEFAULT_DIRECTION,...older});expect(older).toEqual(before);
+ const customized={...normalized,reactionIntervalSeconds:0,reactionDurationSeconds:7,closeupScale:1.6,reactionWideScale:1.4,reactionHandheldDegrees:0};
+ expect(validateDirection(customized)).toEqual(customized);
+});
+test('reaction and closeup parameters accept their endpoints and reject non-finite or out-of-range values',()=>{
+ for(const key of ['reactionIntervalSeconds','reactionDurationSeconds','closeupScale','reactionWideScale','reactionHandheldDegrees'] as const){
+  const [low,high]=DIRECTION_LIMITS[key];
+  for(const value of [low,high])expect(validateDirection({[key]:value})[key]).toBe(value);
+  for(const value of [low-.01,high+.01,NaN,Infinity,'1',null])expect(()=>validateDirection({[key]:value})).toThrow('STUDIO_DIRECTION_INVALID');
+ }
 });
 test('adjacent cohosts and same-row neighbours use a central pair, opposite rows may split',()=>{
  const layout=makeLayout(8,1.1,[0,1]),hosts=layout.seats.slice(0,2),ext={halfWidth:.28,topY:1.53,bottomY:.97};

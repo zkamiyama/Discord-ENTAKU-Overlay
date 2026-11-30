@@ -1,6 +1,6 @@
 import {DEFAULT_DIRECTION} from '../studio/direction.ts';
 import {plateFramePoints} from '../geometry/desk-props.ts';
-import {Box3,Matrix4,PerspectiveCamera,Ray,Vector3} from 'three';
+import {Box3,MathUtils,Matrix4,PerspectiveCamera,Ray,Vector3} from 'three';
 import type {CameraPlan,CameraPose,SeatTransform,Shot,Vec3} from '../contracts/domain.ts';
 import type {AvatarExtent} from './camera-planner.ts';
 const v=(p:Vec3)=>new Vector3().fromArray(p);
@@ -59,11 +59,44 @@ function foregroundArea(pose:CameraPose,seat:SeatTransform,extent:AvatarExtent,n
  return Math.max(0,right-left)*Math.max(0,top-bottom)/4;
 }
 export interface Composition {pose:CameraPose;composition:NonNullable<CameraPlan['composition']>;foregroundUserId?:string;visibilityReason?:string}
-export function chooseComposition(shot:Shot,seats:ReadonlyMap<string,SeatTransform>,extents:ReadonlyMap<string,AvatarExtent>,clean:CameraPose,portraitFov=22,rearLimit=-Infinity,near=DEFAULT_DIRECTION.nearClip,aspect=16/9):Composition {
+export interface CompositionOptions {allowForeground?:boolean;closeupScale?:number}
+
+/** Optical magnification never moves the tripod. Recenter the complete visible
+ * envelope with Three.js projection/unprojection so the face and nearer nameplate
+ * retain their margin. Unusually wide/tall assets reduce magnification safely. */
+function magnifyCleanPortrait(base:CameraPose,id:string,seats:ReadonlyMap<string,SeatTransform>,extents:ReadonlyMap<string,AvatarExtent>,scale:number,near:number,aspect:number):CameraPose {
+ if(scale<=1)return base;
+ const seat=seats.get(id);if(!seat)return base;
+ const points=targets(seat,extents.get(id)??DEFAULT_EXTENT),origin=v(base.position),distance=origin.distanceTo(v(base.target));
+ const attempt=(factor:number):CameraPose|null=>{
+  const fov=MathUtils.radToDeg(2*Math.atan(Math.tan(MathUtils.degToRad(base.fov)/2)/factor));
+  const camera=new PerspectiveCamera(fov,aspect,near,1000);camera.position.copy(origin);
+  let pose:CameraPose={...base,fov};
+  for(let i=0;i<4;i++){
+   if(subjectsVisible(pose,[id],seats,extents,near,aspect))return pose;
+   camera.lookAt(...pose.target);camera.updateMatrixWorld(true);
+   const projected=points.map(point=>point.clone().project(camera));
+   if(projected.some(point=>![point.x,point.y,point.z].every(Number.isFinite)||point.z< -1||point.z>1))return null;
+   const center=new Box3().setFromPoints(projected).getCenter(new Vector3());center.z=0;
+   const target=center.unproject(camera).sub(origin).normalize().multiplyScalar(distance).add(origin);
+   pose={...pose,target:tuple(target)};
+  }
+  return null;
+ };
+ const full=attempt(scale);if(full)return full;
+ let low=1,high=scale,best=base;
+ for(let i=0;i<10;i++){
+  const factor=(low+high)/2,candidate=attempt(factor);
+  if(candidate){low=factor;best=candidate;}else high=factor;
+ }
+ return best;
+}
+
+export function chooseComposition(shot:Shot,seats:ReadonlyMap<string,SeatTransform>,extents:ReadonlyMap<string,AvatarExtent>,clean:CameraPose,portraitFov=22,rearLimit=-Infinity,near=DEFAULT_DIRECTION.nearClip,aspect=16/9,options:CompositionOptions={}):Composition {
  if(shot.kind==='WIDE')return {pose:clean,composition:'WIDE'};
  const primary=seats.get(shot.userIds[0]);if(!primary)return {pose:clean,composition:'SINGLE_CLEAN',visibilityReason:'TARGET_UNAVAILABLE'};
  const host=primary.zone==='moderator';
- if(shot.kind==='SINGLE'){
+ if(shot.kind==='SINGLE'&&options.allowForeground!==false){
   const foreground=[...seats].filter(([id,s])=>id!==shot.userIds[0]&&v(s.inward).dot(v(primary.inward))<-.15)
    .sort(([,a],[,b])=>Number(b.slotIndex===primary.oppositeSlot)-Number(a.slotIndex===primary.oppositeSlot)||v(a.faceAnchor).distanceTo(v(primary.faceAnchor))-v(b.faceAnchor).distanceTo(v(primary.faceAnchor))).slice(0,3);
   let best:{score:number;value:Composition}|undefined;
@@ -97,7 +130,9 @@ export function chooseComposition(shot:Shot,seats:ReadonlyMap<string,SeatTransfo
   const position=direction.clone().applyAxisAngle(new Vector3(0,1,0),angle).multiplyScalar(scale).add(v(clean.target));position.y+=rise;
   if(position.z<rearLimit)continue;
   const pose={...clean,position:tuple(position)};
-  if(subjectsVisible(pose,shot.userIds,seats,extents,near,aspect))return {pose,composition,visibilityReason:rise?'ELEVATED_TO_AVOID_OCCLUSION':shot.kind==='SINGLE'?'FALLBACK_TO_CLEAN_SINGLE':undefined};
+  if(subjectsVisible(pose,shot.userIds,seats,extents,near,aspect))return {
+   pose:shot.kind==='SINGLE'?magnifyCleanPortrait(pose,shot.userIds[0],seats,extents,options.closeupScale??DEFAULT_DIRECTION.closeupScale,near,aspect):pose,
+   composition,visibilityReason:rise?'ELEVATED_TO_AVOID_OCCLUSION':shot.kind==='SINGLE'?'FALLBACK_TO_CLEAN_SINGLE':undefined};
  }
  return {pose:clean,composition,visibilityReason:'NO_CLEAR_COMPOSITION'};
 }

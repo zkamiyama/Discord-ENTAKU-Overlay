@@ -26,8 +26,8 @@ test('unknown speaker does not allocate a seat; delayed metadata may resolve the
   expect(e.snapshot().session.reservations).toHaveLength(0);
   e.apply(snapshot(['9'], 300));
   expect(e.snapshot().participants[0]?.speaking).toBe('active');
-  e.tick(1000); expect(e.snapshot().camera.shot.kind).toBe('WIDE');
-  e.tick(1300); e.tick(6300); expect(e.snapshot().camera.shot.kind).toBe('SINGLE');
+  e.tick(799); expect(e.snapshot().camera.shot.kind).toBe('WIDE');
+  e.tick(800); expect(e.snapshot().camera.shot).toEqual({kind:'SINGLE',userIds:['9']});
 });
 test('source loss preserves seats, return restores identities, stale timestamps never rewind speech', () => {
   const e = setup(); e.apply(snapshot(['1','2','3','4','5'])); const seats = e.snapshot().session.reservations;

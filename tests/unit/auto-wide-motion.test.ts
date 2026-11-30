@@ -82,20 +82,20 @@ test('a qualified speaker interrupts a long sweep at the usual grace and the nex
  const {engine}=begin();
  engine.tick(40000);const sweep=engine.snapshot().camera;
  speak(engine,'active',45000);
- engine.tick(46499);expect(engine.snapshot().camera.shot.kind).toBe('WIDE');
- engine.tick(46500);const single=engine.snapshot().camera;
+ engine.tick(45499);expect(engine.snapshot().camera.shot.kind).toBe('WIDE');
+ engine.tick(45500);const single=engine.snapshot().camera;
  expect(single.shot).toEqual({kind:'SINGLE',userIds:['101']});
  expect(single.from).toEqual(single.to);
- expect(single.from).not.toEqual(samplePlan(sweep,46500));
+ expect(single.from).not.toEqual(samplePlan(sweep,45500));
  expect(single.switchStyle).toBeDefined();
  speak(engine,'inactive',47000);
- // Raw END confirmation (2.5s) and the ordinary five-second end grace both apply.
- engine.tick(49500);engine.tick(54500);
+ // Raw END confirmation (0.8s) and the ordinary 1.5-second end grace both apply.
+ engine.tick(47800);engine.tick(49300);
  const wide=engine.snapshot().camera;
  expect(wide.shot.kind).toBe('WIDE');
  expect(wide.reason).not.toBe('AUTO_WIDE_MOTION');
- engine.tick(84499);expect(engine.snapshot().camera).toEqual(wide);
- engine.tick(84500);expect(engine.snapshot().camera.reason).toBe('AUTO_WIDE_MOTION');
+ engine.tick(79299);expect(engine.snapshot().camera).toEqual(wide);
+ engine.tick(79300);expect(engine.snapshot().camera.reason).toBe('AUTO_WIDE_MOTION');
 });
 
 test('HOLD freezes the sampled motion pose and AUTO starts a fresh 30-second dwell',()=>{

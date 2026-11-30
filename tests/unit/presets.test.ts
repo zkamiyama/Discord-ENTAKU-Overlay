@@ -6,6 +6,7 @@ import {PresetStore} from '../../src/presets/store.ts';
 import {capturePreset,presetFilename,seatingSession,validatePreset} from '../../src/presets/schema.ts';
 import {AppEngine} from '../../src/domain/engine.ts';
 import {demoEvents} from '../../src/replay/demo.ts';
+import {DEFAULT_DIRECTION} from '../../src/studio/direction.ts';
 const fixture=()=>{const e=new AppEngine({source:'demo',serverEpoch:'test'});for(const v of demoEvents())e.apply(v);return e;};
 test('preset captures every settings group and role/seat assignments but not live state',()=>{
  const e=fixture(),p=capturePreset(e.snapshot(),'light');
@@ -14,6 +15,17 @@ test('preset captures every settings group and role/seat assignments but not liv
  expect(JSON.stringify(p)).not.toContain('speaking');expect(JSON.stringify(p)).not.toContain('avatarUrl');expect(JSON.stringify(p)).not.toContain('channelId');
  expect(validatePreset(p)).toEqual(p);expect(()=>validatePreset({...p,schemaVersion:99})).toThrow('PRESET_INVALID');
  expect(()=>seatingSession({...p.seating,channelId:'999'} as any,'1','x')).toThrow('PRESET_SEATING_INVALID');
+});
+test('older presets retain explicit direction settings and newly captured reactions round-trip',()=>{
+ const engine=fixture(),preset=capturePreset(engine.snapshot(),'system');
+ const older={manualReturnSeconds:30,portraitFov:26,wideHeightRatio:.5,nearClip:.3,splitEnabled:false,startGraceSeconds:1.5,endConfirmSeconds:2.5,endGraceSeconds:5,leadershipWindowSeconds:10};
+ const upgraded=validatePreset({...preset,studio:{...preset.studio,direction:older}});
+ expect(upgraded.studio.direction).toEqual({...DEFAULT_DIRECTION,...older});
+ const direction={...upgraded.studio.direction!,reactionIntervalSeconds:0,reactionDurationSeconds:8,closeupScale:1.7,reactionWideScale:1.35,reactionHandheldDegrees:.6};
+ engine.applyPreset({...upgraded,studio:{...upgraded.studio,direction}},engine.currentRevision,3000);
+ const captured=capturePreset(engine.snapshot(),'system');
+ expect(captured.studio.direction).toEqual(direction);
+ expect(validatePreset(JSON.parse(JSON.stringify(captured))).studio.direction).toEqual(direction);
 });
 test('file-backed preset list reflects external edits; bad JSON is isolated; create cannot overwrite',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'entaku-presets-'));try{

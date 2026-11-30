@@ -82,3 +82,28 @@ test('camera entrances survive full snapshots and deltas while malformed styles 
   expect(receiver.accept(delta)?.camera).toEqual(json(next.camera));
  }
 });
+
+test('reaction cuts retain their speaker and frozen clock across full frames and deltas',()=>{
+ const sender=new StatePublisher(),receiver=new StateReceiver(),state=make();
+ const camera={...state.camera,shot:{kind:'SINGLE' as const,userIds:['2'] as [string]},startMs:1000,
+  reaction:{speakerUserId:'1',kind:'CLOSE' as const,endMs:6000}};
+ expect(receiver.accept(JSON.parse(sender.publish({...state,camera}).full()))?.camera.reaction).toEqual(camera.reaction);
+ const frozen={...camera,reaction:{...camera.reaction,frozenAtMs:2500}};
+ const delta=JSON.parse(sender.publish({...state,seq:1,serverNowMs:3000,camera:frozen}).delta!);
+ for(const reaction of [
+  {...frozen.reaction,kind:'SPLIT'}, {...frozen.reaction,speakerUserId:'not-an-id'},
+  {...frozen.reaction,speakerUserId:'2'}, {...frozen.reaction,endMs:1000},
+  {...frozen.reaction,endMs:Infinity}, {...frozen.reaction,frozenAtMs:999},
+  {...frozen.reaction,frozenAtMs:6001}, {...frozen.reaction,kind:'WIDE'},
+ ])expect(receiver.accept({...delta,changes:{...delta.changes,camera:{...frozen,reaction}}})).toBeNull();
+ expect(receiver.accept(delta)?.camera.reaction).toEqual(frozen.reaction);
+ const wide={...camera,shot:{kind:'TWO_SHOT' as const,userIds:['1','2'] as [string,string]},reaction:{...camera.reaction,kind:'WIDE' as const}};
+ const wideDelta=JSON.parse(sender.publish({...state,seq:2,serverNowMs:4000,camera:wide}).delta!);
+ for(const invalid of [
+  {...wide,shot:{kind:'TWO_SHOT',userIds:['2','3']}},
+  {...wide,transition:'MOVE',durationMs:5000},
+ ])expect(receiver.accept({...wideDelta,changes:{...wideDelta.changes,camera:invalid}})).toBeNull();
+ expect(receiver.accept(wideDelta)?.camera).toEqual(json(wide));
+ const returned={...state.camera,id:3,startMs:6500};
+ expect(receiver.accept(JSON.parse(sender.publish({...state,seq:3,serverNowMs:6500,camera:returned}).delta!))?.camera.reaction).toBeUndefined();
+});

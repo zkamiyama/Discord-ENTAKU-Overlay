@@ -38,9 +38,16 @@ export type DirectorMode = 'AUTO' | 'MANUAL' | 'HOLD';
 export interface Decision { phase?:DecisionPhase; shot: Shot; reason: string; changed: boolean; holdRemainingMs: number; pendingShot?: Shot; switchAtMs?: number; leaderUserId?:string; dialogue?:DialogueEvidence }
 export interface CameraPose { position: Vec3; target: Vec3; fov: number }
 export type CameraSwitchStyle = 'CUT' | 'LEFT_IN' | 'RIGHT_IN' | 'ZOOM_IN';
+/** A temporary program cut; the conversational director still follows the speaker. */
+export interface CameraReaction {
+  speakerUserId:string;kind:'CLOSE'|'WIDE';endMs:number;
+  /** HOLD freezes both physical travel and the camera-local angular motion. */
+  frozenAtMs?:number;
+}
 export interface SplitPanel {userId:string;pose:CameraPose;foregroundUserId?:string;visibilityReason?:string}
 export interface CameraPlan {
   panels?:[SplitPanel,SplitPanel];
+  reaction?:CameraReaction;
   /** One server-selected entrance, shared by every rendered view of this shot. */
   switchStyle?: CameraSwitchStyle;
   id: number; shot: Shot; reason: string; transition: 'CUT' | 'MOVE';

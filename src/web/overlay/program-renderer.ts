@@ -11,7 +11,7 @@ import {SceneEffectsIndex,visibleCasterKey} from '../studio/scene-effects-index.
 import {disposeObject} from '../studio/dispose.ts';
 import type {StudioVisual} from '../studio/visual.ts';
 import type {Avatar} from './avatar.ts';
-import {applyCameraSwitch,type CameraSwitchFrame} from './camera-switch.ts';
+import {applyCameraSwitch,hasCameraRotation,type CameraSwitchFrame} from './camera-switch.ts';
 /** Own single/split GPU pipelines and their lifetime. Exposure is shared across
  * panels; world shadow revisions never reset the metering history. */
 export class ProgramRenderer {
@@ -36,10 +36,10 @@ export class ProgramRenderer {
     const post=state?.studio.post??DEFAULT_POST;
     const selected=state?.camera.shot.userIds.length?state.camera.shot.userIds:state?.participants.filter(p=>p.presence==='present').map(p=>p.userId)??[];
     const subjects=selected.flatMap(id=>{const a=avatars.get(id);return a&&a.user.presence==='present'?[a.root.position.toArray() as [number,number,number]]:[];});
-    const angularSwitch=cameraSwitch.pan!==0||cameraSwitch.tilt!==0||cameraSwitch.roll!==0;
+    const angularSwitch=hasCameraRotation(cameraSwitch);
     if(angularSwitch)stage.getWorldQuaternion(this.worldToStageRotation).invert();
     // Keep subject focus on the final optical axis, including the entrance's
-    // pan/tilt. Pose and subjects are table-local; camera orientation is world-space.
+    // pan/tilt and reaction drift. Pose and subjects are table-local; camera orientation is world-space.
     const focus=resolvePostFocus(post,pose,subjects,angularSwitch?camera.getWorldDirection(this.focusDirection).applyQuaternion(this.worldToStageRotation).toArray():undefined);
     debug.focusDistance=String(focus.distance);debug.focusRange=String(focus.range);debug.excludeAvatars=String(post.excludeAvatars);
     const panels=state?.camera.shot.kind==='SPLIT'&&connected&&visual.readyForCamera?state.camera.panels:undefined;

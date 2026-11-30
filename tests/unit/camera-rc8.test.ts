@@ -11,8 +11,8 @@ test('manual lease lives on the server, renews and survives settings snapshots',
  e.control({type:'shot',shot:{kind:'SINGLE',userIds:[id]}},0,2100);
  expect(e.snapshot().autoResumeAtMs).toBe(12100);e.tick(12099);expect(e.snapshot().mode).toBe('MANUAL');
  e.tick(12100);expect(e.snapshot().mode).toBe('AUTO');expect(e.snapshot().camera.shot.userIds).toEqual([id]);
- expect(e.snapshot().decision.switchAtMs).toBe(17100);e.tick(17099);expect(e.snapshot().camera.shot.kind).toBe('SINGLE');
- e.tick(17100);expect(e.snapshot().camera.shot.kind).toBe('WIDE');
+ expect(e.snapshot().decision.switchAtMs).toBe(13600);e.tick(13599);expect(e.snapshot().camera.shot.kind).toBe('SINGLE');
+ e.tick(13600);expect(e.snapshot().camera.shot.kind).toBe('WIDE');
 });
 test('queued shots start the lease on execution; AUTO off cancels a deadline',()=>{
  const e=new AppEngine({source:'demo',serverEpoch:'queued'});for(const event of demoEvents())e.apply(event);
