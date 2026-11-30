@@ -1,7 +1,7 @@
 import {expect,test} from 'bun:test';
 import {MisskeyFeed} from '../../src/misskey/feed.ts';
 import {DEFAULT_MISSKEY_SETTINGS} from '../../src/misskey/settings.ts';
-import {parseMisskeyState,type MisskeySettings} from '../../src/contracts/misskey.ts';
+import {MISSKEY_QUEUE_LIMIT,MISSKEY_REJECTION_LOG_LIMIT,parseMisskeyRejectionLog,parseMisskeyState,type MisskeySettings} from '../../src/contracts/misskey.ts';
 
 function fixture(patch:Partial<MisskeySettings>={}){
   let now=1_800_000_000_000;
@@ -184,16 +184,27 @@ test('connection reporting is sanitized and disposal prevents late activity',()=
 
 test('many rejected users and note IDs leave no unbounded retained payload',()=>{
   const f=fixture();
-  for(let i=0;i<12_000;i++){f.feed.ingest(f.note(String(i)));if(i%20===0)f.advance(500);}
+  for(let i=0;i<12_000;i++){
+    f.feed.ingest({...f.note(String(i)),rawOnly:{marker:'RAW_REJECTED_PAYLOAD'},files:[{url:'https://untrusted.example/RAW_ATTACHMENT_SECRET'}]});
+    if(i%20===0)f.advance(500);
+  }
   expect(f.feed.trackedNoteIds.length).toBeLessThanOrEqual(90);
+  expect(f.feed.snapshot().cards.length).toBeLessThanOrEqual(f.settings.maxCards);
+  expect(f.feed.snapshot().queued).toBeLessThanOrEqual(MISSKEY_QUEUE_LIMIT);
   // Inspect all retained collections, not a process-wide memory reading affected
   // by the test runner's own allocations. Raw notes must never be retained.
-  for(const value of Object.values(f.feed)){
+  for(const [key,value] of Object.entries(f.feed)){
     if(value instanceof Map)expect(value.size).toBeLessThanOrEqual(4096);
-    if(Array.isArray(value))expect(value.length).toBeLessThanOrEqual(60);
+    if(Array.isArray(value))expect(value.length).toBeLessThanOrEqual(key==='rejectionEntries'?MISSKEY_REJECTION_LOG_LIMIT:MISSKEY_QUEUE_LIMIT);
   }
-  f.advance(600_001);f.feed.clear();
+  const retained=JSON.stringify(f.feed,(_key,value)=>value instanceof Map?[...value.values()]:value);
+  expect(retained).not.toContain('RAW_REJECTED_PAYLOAD');expect(retained).not.toContain('RAW_ATTACHMENT_SECRET');
+  expect(parseMisskeyRejectionLog(f.feed.rejections())).not.toBeNull();
+  f.advance(600_001);const audit=f.feed.rejections();f.feed.clear();
   for(const value of Object.values(f.feed))if(value instanceof Map)expect(value.size).toBe(0);
+  expect(f.feed.rejections()).toEqual(audit);
+  f.feed.dispose();
+  for(const value of Object.values(f.feed))if(Array.isArray(value))expect(value).toEqual([]);
 });
 
 test('zero lifetime retains thirty cards beyond the old deadline and evicts in display order',()=>{

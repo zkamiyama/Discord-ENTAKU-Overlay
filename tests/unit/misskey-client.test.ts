@@ -1,5 +1,5 @@
 import {expect,test} from 'bun:test';
-import {emptyMisskeyState,parseMisskeyState,MISSKEY_MAX_TEXT_UNITS,type MisskeyState} from '../../src/contracts/misskey.ts';
+import {emptyMisskeyState,parseMisskeyState,MISSKEY_MAX_TEXT_UNITS,type MisskeyState,type MisskeyRejectionLog} from '../../src/contracts/misskey.ts';
 import {StudioClient} from '../../src/web/shared/client.ts';
 class Socket {
  readyState=1;onmessage:WebSocket['onmessage']=null;onclose:WebSocket['onclose']=null;onerror:WebSocket['onerror']=null;sent:string[]=[];
@@ -48,4 +48,47 @@ test('only an explicit null means indefinite on the wire; invalid finite or abse
  expect(parseMisskeyState({...good,cards:[{...card,expiresAt:null}]})).not.toBeNull();
  for(const expiresAt of [undefined,NaN,Infinity,-1,0,card.shownAt,Number.MAX_SAFE_INTEGER+1,'null'])
    expect(parseMisskeyState({...good,cards:[{...card,expiresAt}]})).toBeNull();
+});
+
+const rejectionLog=():MisskeyRejectionLog=>({revision:1,instanceUrl:state().instanceUrl,hashtag:state().hashtag,
+ entries:[{sequence:1,at:1_000_000,reason:'blocked-word',noteId:'excluded1',username:'viewer',
+  url:'https://otomad.site/notes/excluded1',preview:'Excluded synthetic note',truncated:false}]});
+function rejectionClient(){
+ const socket=new Socket(),client=new StudioClient(()=>socket as unknown as WebSocket,()=> 'ws://localhost/ws');
+ client.watchMisskey();client.connect();socket.receive({type:'hello'});socket.receive({type:'misskey',state:state()});
+ return {client,socket};
+}
+
+test('Dock rejection GET validates the dedicated response without adding excluded content to shared social state',async()=>{
+ const {client}=rejectionClient(),original=globalThis.fetch,before=structuredClone(client.misskey);
+ let response=Response.json(rejectionLog());
+ globalThis.fetch=(async(url,init)=>{expect(url).toBe('/api/misskey/rejections');expect(init?.method??'GET').toBe('GET');return response;}) as typeof fetch;
+ try{
+  expect(await client.misskeyRejections()).toEqual(rejectionLog());expect(client.misskey).toEqual(before);
+  response=Response.json({...rejectionLog(),entries:[{...rejectionLog().entries[0],url:'javascript:alert(1)'}]});
+  await expect(client.misskeyRejections()).rejects.toThrow('MISSKEY_REJECTIONS_INVALID');
+  response=Response.json({...rejectionLog(),hashtag:'AnotherTag',entries:[]});
+  await expect(client.misskeyRejections()).rejects.toThrow('MISSKEY_REJECTIONS_CONTEXT_CHANGED');
+  response=Response.json({error:'HISTORY_UNAVAILABLE'},{status:503});
+  await expect(client.misskeyRejections()).rejects.toThrow('HISTORY_UNAVAILABLE');
+  expect(client.misskey).toEqual(before);
+ }finally{globalThis.fetch=original;client.disconnect();}
+});
+
+test('a rejection GET from an earlier source cannot be returned after a same-socket hashtag change',async()=>{
+ const {client,socket}=rejectionClient(),original=globalThis.fetch;let resolve!:(response:Response)=>void;
+ globalThis.fetch=(()=>new Promise<Response>(done=>{resolve=done;})) as unknown as typeof fetch;
+ try{
+  const result=client.misskeyRejections();socket.receive({type:'misskey',state:{...state(),revision:2,hashtag:'NewTag'}});
+  resolve(Response.json(rejectionLog()));await expect(result).rejects.toThrow('MISSKEY_REJECTIONS_CONTEXT_CHANGED');
+ }finally{globalThis.fetch=original;client.disconnect();}
+});
+
+test('an old rejection GET cannot populate a replacement connection when fetch ignores cancellation',async()=>{
+ const {client}=rejectionClient(),original=globalThis.fetch;let resolve!:(response:Response)=>void;
+ globalThis.fetch=(()=>new Promise<Response>(done=>{resolve=done;})) as unknown as typeof fetch;
+ try{
+  const result=client.misskeyRejections();client.connect();resolve(Response.json(rejectionLog()));
+  await expect(result).rejects.toThrow('接続が切り替わりました');
+ }finally{globalThis.fetch=original;client.disconnect();}
 });

@@ -32,5 +32,11 @@
   </details>
  </form>
  <details><summary>表示中のノートと除外状況</summary><div id="misskey-notes" aria-label="表示中のMisskeyノート"></div><p id="misskey-rejections" class="metadata"></p></details>
+ <details id="misskey-rejections-panel">
+  <summary>除外されたノート</summary>
+  <p class="metadata">直近100件の除外理由を確認できます。接続先・タグの変更や再起動で消去されます。非公開・CW・センシティブな本文は表示しません。</p>
+  <p id="misskey-rejections-status" class="metadata" role="status" aria-live="polite">開くと除外履歴を確認できます。</p>
+  <ul id="misskey-rejections-list" aria-label="除外されたMisskeyノート"></ul>
+ </details>
  <p class="metadata">本文は保存しません。受信したノートは重複・反復・語句を検査し、長文を省略します。一時停止すると表示と待機中のノートを消し、再開後の新着から表示します。</p>
 </details>

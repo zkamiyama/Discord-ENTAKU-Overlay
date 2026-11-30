@@ -6,6 +6,9 @@ export const MISSKEY_CARD_LIMIT = 30;
 export const MISSKEY_QUEUE_LIMIT = 60;
 /** Maximum expansion of a valid, moderated input note; not a display setting. */
 export const MISSKEY_MAX_TEXT_UNITS = 17_024;
+/** Dock-only, in-memory moderation history; never part of MisskeyState. */
+export const MISSKEY_REJECTION_LOG_LIMIT = 100;
+export const MISSKEY_REJECTION_PREVIEW_UNITS = 800;
 export interface MisskeySettings {
   enabled:boolean;
   instanceUrl:string;
@@ -22,6 +25,15 @@ export interface MisskeySettings {
 }
 export type MisskeyStatus='disabled'|'connecting'|'live'|'reconnecting'|'error';
 export type MisskeyRejectReason='invalid'|'not-public'|'remote'|'wrong-tag'|'sensitive'|'empty'|'blocked-word'|'blocked-user'|'repetition'|'duplicate'|'user-limit'|'queue-full'|'too-old'|'rate-limit';
+export interface MisskeyRejectionEntry {
+  sequence:number;at:number;reason:MisskeyRejectReason;
+  noteId?:string;userId?:string;username?:string;authorName?:string;url?:string;
+  /** Plain text only. Omitted for private, sensitive or unrecognizable input. */
+  preview?:string;truncated?:boolean;
+}
+export interface MisskeyRejectionLog {
+  revision:number;instanceUrl:string;hashtag:string;entries:MisskeyRejectionEntry[];
+}
 export interface MisskeyCard {
   id:string;userId:string;username:string;authorName:string;text:string;url:string;
   avatarKey?:string;
@@ -42,6 +54,29 @@ export function emptyMisskeyState():MisskeyState {
 const reasons=new Set<MisskeyRejectReason>(['invalid','not-public','remote','wrong-tag','sensitive','empty','blocked-word','blocked-user','repetition','duplicate','user-limit','queue-full','too-old','rate-limit']);
 const integer=(v:unknown,max=Number.MAX_SAFE_INTEGER):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=0&&v<=max;
 const short=(v:unknown,max:number):v is string=>typeof v==='string'&&v.length<=max;
+export function parseMisskeyRejectionLog(value:unknown):MisskeyRejectionLog|null {
+  if(!value||typeof value!=='object'||Array.isArray(value))return null;
+  const v=value as MisskeyRejectionLog;
+  if(Object.keys(v).some(key=>!['revision','instanceUrl','hashtag','entries'].includes(key))||
+    !integer(v.revision)||!short(v.instanceUrl,255)||!short(v.hashtag,128)||!v.hashtag||
+    !Array.isArray(v.entries)||v.entries.length>MISSKEY_REJECTION_LOG_LIMIT)return null;
+  let origin:string;
+  try{const u=new URL(v.instanceUrl);if(u.protocol!=='https:'||u.origin!==v.instanceUrl||u.username||u.password)return null;origin=u.origin;}catch{return null;}
+  const id=(v:unknown)=>short(v,128)&&/^[A-Za-z0-9_-]+$/.test(v);
+  let previous=Number.POSITIVE_INFINITY;
+  for(const entry of v.entries){
+    if(!entry||typeof entry!=='object'||Array.isArray(entry)||
+      Object.keys(entry).some(key=>!['sequence','at','reason','noteId','userId','username','authorName','url','preview','truncated'].includes(key))||
+      !integer(entry.sequence)||entry.sequence<1||entry.sequence>v.revision||entry.sequence>=previous||!integer(entry.at)||!reasons.has(entry.reason)||
+      !(entry.noteId===undefined||id(entry.noteId))||!(entry.userId===undefined||id(entry.userId))||
+      !(entry.username===undefined||short(entry.username,128)&&/^[A-Za-z0-9_]+$/.test(entry.username))||
+      !(entry.authorName===undefined||short(entry.authorName,256))||
+      !(entry.url===undefined||entry.noteId!==undefined&&entry.url===`${origin}/notes/${entry.noteId}`)||
+      !(entry.preview===undefined?entry.truncated===undefined:short(entry.preview,MISSKEY_REJECTION_PREVIEW_UNITS)&&typeof entry.truncated==='boolean'))return null;
+    previous=entry.sequence;
+  }
+  return v;
+}
 export function parseMisskeyState(value:unknown):MisskeyState|null {
   if(!value||typeof value!=='object'||Array.isArray(value))return null;
   const v=value as MisskeyState;

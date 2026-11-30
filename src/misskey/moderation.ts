@@ -121,14 +121,22 @@ export type ModeratedMisskeyNote=
   | {ok:true;note:MisskeyCandidate;content:MisskeyRetainedContent;fingerprint:string;createdAtMs:number;avatarSource?:MisskeyAvatarSource}
   | {ok:false;reason:MisskeyRejectReason};
 
-/** A display setting may change without reconnecting or re-fetching notes.
- * Recheck changeable policy against the full already-sanitized text. */
-export function reformatMisskeyNote(note:MisskeyCandidate,content:MisskeyRetainedContent,settings:MisskeySettings):MisskeyCandidate|null {
-  if(settings.localOnly&&!content.local||!settings.includeHome&&content.visibility==='home'||settings.blockedUsers.includes(note.userId))return null;
+/** Recheck policy without reparsing or retaining the original network object. */
+export function retainedMisskeyRejectReason(note:MisskeyCandidate,content:MisskeyRetainedContent,settings:MisskeySettings):MisskeyRejectReason|null {
+  if(!settings.includeHome&&content.visibility==='home')return 'not-public';
+  if(settings.localOnly&&!content.local)return 'remote';
+  if(settings.blockedUsers.includes(note.userId))return 'blocked-user';
   const text=normalizeModerationText(content.text),name=normalizeModerationText(content.authorName),username=normalizeModerationText(note.username);
   if([...DEFAULT_BLOCKED_PHRASES,...settings.blockedWords].some(word=>{
     const needle=normalizeModerationText(word);return !!needle&&(text.includes(needle)||name.includes(needle)||username.includes(needle));
-  }))return null;
+  }))return 'blocked-word';
+  return null;
+}
+
+/** A display setting may change without reconnecting or re-fetching notes.
+ * Recheck changeable policy against the full already-sanitized text. */
+export function reformatMisskeyNote(note:MisskeyCandidate,content:MisskeyRetainedContent,settings:MisskeySettings):MisskeyCandidate|null {
+  if(retainedMisskeyRejectReason(note,content,settings))return null;
   const display=truncateGraphemes(content.text,settings.maxCharacters);
   return {...note,text:display.text,truncated:display.truncated};
 }

@@ -4,7 +4,7 @@ import {StateReceiver} from '../../contracts/state-stream.ts';
 import type {Command} from '../../contracts/commands.ts';
 import {parseSeatMemberPage,parseSeatMemberLookup,parseSeatUserId,type SeatMemberPage,type SeatMemberLookup} from '../../contracts/seat-members.ts';
 import type {VcChatState} from '../../contracts/vc-chat.ts';
-import {parseMisskeyState,type MisskeyState,type MisskeySettings} from '../../contracts/misskey.ts';
+import {parseMisskeyState,parseMisskeyRejectionLog,type MisskeyState,type MisskeySettings,type MisskeyRejectionLog} from '../../contracts/misskey.ts';
 import {parseNoteIntroductionState,type NoteIntroductionState,type NoteIntroductionSettings} from '../../contracts/note-introduction.ts';
 import {validateNoteIntroductionSettings} from '../../note-introduction/settings.ts';
 import type { StudioBundle } from '../../studio/store.ts';
@@ -200,6 +200,17 @@ export class StudioClient {
     if(!this.lifetime)throw new Error('サーバーとの接続を確認してください');
     return this.request('/api/misskey/settings',{},async response=>{
       const value=await response.json();if(!response.ok)throw new Error(value.error??'REQUEST_FAILED');return value;
+    });
+  }
+  async misskeyRejections(signal?:AbortSignal):Promise<MisskeyRejectionLog>{
+    const source=this.misskey;
+    if(!this.lifetime||!source)throw new Error('サーバーとの接続を確認してください');
+    return this.request('/api/misskey/rejections',{signal},async response=>{
+      const value=await response.json();if(!response.ok)throw new Error(value?.error??'MISSKEY_REJECTIONS_REQUEST_FAILED');
+      const log=parseMisskeyRejectionLog(value);if(!log)throw new Error('MISSKEY_REJECTIONS_INVALID');
+      if(log.instanceUrl!==source.instanceUrl||log.hashtag!==source.hashtag||
+        this.misskey?.instanceUrl!==source.instanceUrl||this.misskey?.hashtag!==source.hashtag)throw new Error('MISSKEY_REJECTIONS_CONTEXT_CHANGED');
+      return log;
     });
   }
   async setMisskeySettings(settings:MisskeySettings,generation:number):Promise<{generation:number;settings:MisskeySettings}>{
