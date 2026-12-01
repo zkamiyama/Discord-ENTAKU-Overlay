@@ -109,13 +109,15 @@ test('reaction cuts retain their speaker and frozen clock across full frames and
   {...frozen.reaction,speakerUserId:'2'}, {...frozen.reaction,endMs:1000},
   {...frozen.reaction,endMs:Infinity}, {...frozen.reaction,frozenAtMs:999},
   {...frozen.reaction,frozenAtMs:6001}, {...frozen.reaction,kind:'WIDE'},
+  {...frozen.reaction,slideTo:[.6,1,4]},
  ])expect(receiver.accept({...delta,changes:{...delta.changes,camera:{...frozen,reaction}}})).toBeNull();
  expect(receiver.accept(delta)?.camera.reaction).toEqual(frozen.reaction);
- const wide={...camera,shot:{kind:'TWO_SHOT' as const,userIds:['1','2'] as [string,string]},reaction:{...camera.reaction,kind:'WIDE' as const}};
+ const wide={...camera,shot:{kind:'TWO_SHOT' as const,userIds:['1','2'] as [string,string]},reaction:{...camera.reaction,kind:'WIDE' as const,slideTo:[.6,1,4] as const}};
  const wideDelta=JSON.parse(sender.publish({...state,seq:2,serverNowMs:4000,camera:wide}).delta!);
  for(const invalid of [
   {...wide,shot:{kind:'TWO_SHOT',userIds:['2','3']}},
   {...wide,transition:'MOVE',durationMs:5000},
+  ...[[1,2],[1,NaN,3],[1,2,'3'],null].map(slideTo=>({...wide,reaction:{...wide.reaction,slideTo}})),
  ])expect(receiver.accept({...wideDelta,changes:{...wideDelta.changes,camera:invalid}})).toBeNull();
  expect(receiver.accept(wideDelta)?.camera).toEqual(json(wide));
  const returned={...state.camera,id:3,startMs:6500};

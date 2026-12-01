@@ -5,7 +5,7 @@ import type {AppSnapshot} from '../../contracts/domain.ts';
 import type {StudioClient} from '../shared/client.ts';
 import {numericEditing,syncNumericControls} from './numeric-controls.ts';
 const fields={'camera-return':'manualReturnSeconds','camera-fov':'portraitFov','camera-wide-height':'wideHeightRatio','camera-near':'nearClip','camera-onset':'startGraceSeconds','camera-end-confirm':'endConfirmSeconds','camera-end-grace':'endGraceSeconds','camera-lead-window':'leadershipWindowSeconds',
- 'camera-reaction-interval':'reactionIntervalSeconds','camera-reaction-duration':'reactionDurationSeconds','camera-closeup-scale':'closeupScale','camera-reaction-wide-scale':'reactionWideScale','camera-reaction-handheld':'reactionHandheldDegrees'} as const;
+ 'camera-reaction-interval':'reactionIntervalSeconds','camera-reaction-duration':'reactionDurationSeconds','camera-closeup-scale':'closeupScale','camera-reaction-wide-scale':'reactionWideScale','camera-reaction-slide':'reactionSlideDistance'} as const;
 const get=(id:string)=>document.getElementById(id) as HTMLInputElement;
 export class DirectionPanel {
  private form:SettingForm<'direction'>;

@@ -19,7 +19,7 @@ import { moderatorRearLimit, pairPose, planCamera, samplePlan, widePose, wideFac
 import { AUTO_WIDE_DWELL_MS, planWideMotion } from './wide-motion-planner.ts';
 import {withCameraSwitch} from './camera-switch.ts';
 import {ReactionDirector,type ReactionContext} from './reaction-director.ts';
-import {planReactionCamera} from './reaction-camera.ts';
+import {planReactionCamera,reactionSlideCandidates} from './reaction-camera.ts';
 
 interface AutoWideState {
   since: number | null;
@@ -389,6 +389,17 @@ export class AppEngine {
       if(plan.safetyReason||plan.studioHidden||plan.visibilityReason==='NO_CLEAR_COMPOSITION'||plan.visibilityReason==='TARGET_UNAVAILABLE')continue;
       plan.reaction={speakerUserId:action.speakerUserId,kind:candidate.kind,
         endMs:this.now+plan.durationMs+settings.reactionDurationSeconds*1000};
+      if(candidate.kind==='WIDE'){
+        for(const slide of reactionSlideCandidates(plan,action.speakerUserId,candidate.listenerUserId,
+          seats,this.layout.straightLength,extents,this.layout.offsetZ??0,settings,context.seed)){
+          const safe=this.protect(slide);
+          // The safety layer's emergency fallback is not the intended lateral
+          // path. Try the opposite or shorter path before keeping a static view.
+          if(safe.transition==='MOVE'&&!safe.safetyReason&&!safe.studioHidden){
+            plan.reaction.slideTo=safe.to.position;break;
+          }
+        }
+      }
       this.reactions.begin(plan,candidate,context);this.camera=plan;this.seq++;
       // Reaction duration is an editorial deadline, never a speech/director hold.
       return;

@@ -41,7 +41,9 @@ export type CameraSwitchStyle = 'CUT' | 'LEFT_IN' | 'RIGHT_IN' | 'ZOOM_IN';
 /** A temporary program cut; the conversational director still follows the speaker. */
 export interface CameraReaction {
   speakerUserId:string;kind:'CLOSE'|'WIDE';endMs:number;
-  /** HOLD freezes both physical travel and the camera-local angular motion. */
+  /** One-way camera travel after the entrance; plan.to keeps the speaker target. */
+  slideTo?:Vec3;
+  /** HOLD freezes the entrance and the subsequent lateral travel together. */
   frozenAtMs?:number;
 }
 export interface SplitPanel {userId:string;pose:CameraPose;foregroundUserId?:string;visibilityReason?:string}

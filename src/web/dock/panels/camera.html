@@ -19,8 +19,8 @@
   <label>リアクションの間隔（秒、0でOFF）<input id="camera-reaction-interval" type="number" min="0" max="120" step="1" value="15"></label>
   <label>リアクションの表示時間（秒）<input id="camera-reaction-duration" type="number" min="1" max="15" step="0.5" value="5"></label>
   <label>リアクションの引き倍率<input id="camera-reaction-wide-scale" type="number" min="1" max="1.5" step="0.05" value="1.2"></label>
-  <label>引きカットの手ブレ角（度）<input id="camera-reaction-handheld" type="number" min="0" max="1" step="0.05" value="0.3"></label>
-  <p class="metadata">同じ人の発話が続くと、聞き手の表情や少し引いた構図を挟んで発話者へ戻ります。手ブレはカメラの向きで表現します。</p>
+  <label>引きカットの横移動距離（m）<input id="camera-reaction-slide" type="number" min="0" max="1.5" step="0.05" value="0.6"></label>
+  <p class="metadata">同じ人の発話が続くと、聞き手の表情や少し引いた構図を挟んで発話者へ戻ります。引きカットでは話者を見ながらゆっくり横へ移動します。移動距離を0にすると動きを止めます。</p>
  </div>
  <button id="camera-reset" type="button">生放送向けの初期値に戻す</button>
  <p class="metadata">発話の切替・倍率・リアクションなど、カメラ設定全体を初期値へ戻します。</p>

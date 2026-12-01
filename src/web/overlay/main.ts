@@ -62,7 +62,7 @@ function frame(time:number):void{
   const summary=world.gaussian.frameSummary();
   const cards=world.misskey.stats;
   publish({...debug,cameraNear:String(near),cameraSwitch:cameraSwitch.style,cameraSwitchProgress:String(cameraSwitch.progress),
-   cameraReaction:state?.camera.reaction?.kind??'',cameraHandheld:JSON.stringify(cameraSwitch.handheld??null),cameraStateTimeMs:String(state?.serverNowMs??0),
+   cameraReaction:state?.camera.reaction?.kind??'',cameraReactionSlide:JSON.stringify(state?.camera.reaction?.slideTo??null),cameraStateTimeMs:String(state?.serverNowMs??0),
    cameraQuaternion:world.camera.quaternion.toArray().join(','),cameraZoom:String(world.camera.zoom),cameraProjectionScale:String(world.camera.projectionMatrix.elements[5]),
    studioStatus,gaussianRenderStatus:world.gaussian.renderFailed?'FAILED':'READY',gaussianInstances:String(summary.instances),
    gaussianAssets:String(summary.assets),gaussianSelectedSplats:String(summary.selectedSplats),

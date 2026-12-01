@@ -35,6 +35,7 @@ function camera(v:unknown):boolean {
   pose(v.from)&&pose(v.to)&&number(v.startMs)&&nonnegative(v.durationMs)&&optional(v.via,vector)&&
   optional(v.reaction,r=>record(r)&&id(r.speakerUserId)&&oneOf(r.kind,['CLOSE','WIDE'])&&
    number(r.endMs)&&r.endMs>(v.startMs as number)+(v.durationMs as number)&&
+   optional(r.slideTo,p=>r.kind==='WIDE'&&vector(p))&&
    optional(r.frozenAtMs,t=>number(t)&&t>=(v.startMs as number)&&t<=(r.endMs as number))&&
    record(v.shot)&&(r.kind==='CLOSE'?v.shot.kind==='SINGLE'&&(v.shot.userIds as string[])[0]!==r.speakerUserId:
     v.shot.kind==='WIDE'||v.shot.kind==='TWO_SHOT'&&(v.shot.userIds as string[]).includes(r.speakerUserId as string)))&&

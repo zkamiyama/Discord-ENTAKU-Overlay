@@ -6,7 +6,8 @@ export const MISSKEY_CARD_RADIUS=TABLE.innerRadius+TABLE.ringWidth+TABLE.avatarO
 /** Each newer live note moves an older card's target this far outward. */
 export const MISSKEY_CARD_DEPTH_SPACING=.08;
 const columns=[0,5,2,7,4,9,1,6,3,8] as const;
-const firstRowHeight=1.95,rowSpacing=1;
+// Start near the seated face height (1.25m), so tight portraits retain cards.
+const firstRowHeight=1.45,rowSpacing=1;
 export interface MisskeyCardPosition {x:number;y:number;z:number;inwardX:number;inwardZ:number}
 
 /** Thirty stable anchors: ten equal arc-length positions across three rows.

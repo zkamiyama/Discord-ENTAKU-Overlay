@@ -166,6 +166,15 @@ export function shotPose(shot:Shot,byUser:ReadonlyMap<string,SeatTransform>,stra
 }
 export function samplePlan(plan:CameraPlan,now:number):CameraPose {
   now=plan.reaction?.frozenAtMs??now;
+  const reaction=plan.reaction,arrival=plan.startMs+plan.durationMs;
+  if(reaction?.kind==='WIDE'&&reaction.slideTo&&!plan.safetyReason&&!plan.studioHidden&&now>=arrival){
+    // The validated slide starts after the ordinary entrance. Keep the endpoint
+    // after its deadline so a late tick or a return transition cannot snap back.
+    if(now>=reaction.endMs)return {...plan.to,position:reaction.slideTo};
+    const progress=MathUtils.smootherstep(now,arrival,reaction.endMs);
+    const position=new Vector3().fromArray(plan.to.position).lerp(new Vector3().fromArray(reaction.slideTo),progress).toArray() as [number,number,number];
+    return {...plan.to,position};
+  }
   // Entrance motion changes the selected camera's angles/lens in the renderer;
   // existing physical MOVE plans keep their original shared interpolation.
   if(plan.switchStyle!==undefined||plan.durationMs===0||now>=plan.startMs+plan.durationMs)return plan.to;

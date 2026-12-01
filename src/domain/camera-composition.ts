@@ -6,6 +6,7 @@ import type {AvatarExtent} from './camera-planner.ts';
 const v=(p:Vec3)=>new Vector3().fromArray(p);
 const tuple=(p:Vector3)=>p.toArray() as [number,number,number];
 export const DEFAULT_EXTENT:AvatarExtent={halfWidth:.28,topY:1.53,bottomY:.97};
+const SHOULDER_MAGNIFICATION=1.5;
 /** Conservative envelope includes the rendered front/back image and its +/-30deg
  * yaw, or the actual transformed Gaussian body volume when depth is supplied.
  * Three.js Ray/Box3 handle intersection; transparent pixels are not read in the domain.
@@ -63,7 +64,7 @@ function prepareSubjectVisibility(ids:readonly string[],seats:ReadonlyMap<string
 export function subjectsVisible(pose:CameraPose,ids:readonly string[],seats:ReadonlyMap<string,SeatTransform>,extents:ReadonlyMap<string,AvatarExtent>,near=DEFAULT_DIRECTION.nearClip,aspect=16/9):boolean {
  return prepareSubjectVisibility(ids,seats,extents,near,aspect)(pose);
 }
-function prepareForegroundArea(seat:SeatTransform,extent:AvatarExtent,near:number,aspect:number):(pose:CameraPose)=>number {
+function prepareForegroundArea(seat:SeatTransform,extent:AvatarExtent,near:number,aspect:number,requireFace=true):(pose:CameraPose)=>number {
  const camera=new PerspectiveCamera(22,aspect,near,1000),box=avatarOccluder(seat,extent),corners:Vector3[]=[];
  for(const x of [box.min.x,box.max.x])for(const y of [box.min.y,box.max.y])for(const z of [box.min.z,box.max.z])corners.push(new Vector3(x,y,z));
  const points=corners.map(point=>point.clone()),projectedFace=new Vector3();
@@ -76,7 +77,7 @@ function prepareForegroundArea(seat:SeatTransform,extent:AvatarExtent,near:numbe
   if(points.some(p=>p.z< -1||p.z>1))return 0;
   const left=Math.max(-1,Math.min(...points.map(p=>p.x))),right=Math.min(1,Math.max(...points.map(p=>p.x)));
   const bottom=Math.max(-1,Math.min(...points.map(p=>p.y))),top=Math.min(1,Math.max(...points.map(p=>p.y)));
-  if(!face.some(point=>{const p=projectedFace.copy(point).project(camera);return p.z> -1&&p.z<1&&Math.abs(p.x)<.99&&Math.abs(p.y)<.99;}))return 0;
+  if(requireFace&&!face.some(point=>{const p=projectedFace.copy(point).project(camera);return p.z> -1&&p.z<1&&Math.abs(p.x)<.99&&Math.abs(p.y)<.99;}))return 0;
   return Math.max(0,right-left)*Math.max(0,top-bottom)/4;
  };
 }
@@ -86,7 +87,7 @@ export interface CompositionOptions {allowForeground?:boolean;closeupScale?:numb
 /** Optical magnification never moves the tripod. Recenter the complete visible
  * envelope with Three.js projection/unprojection so the face and nearer nameplate
  * retain their margin. Unusually wide/tall assets reduce magnification safely. */
-function magnifyCleanPortrait(base:CameraPose,id:string,seats:ReadonlyMap<string,SeatTransform>,extents:ReadonlyMap<string,AvatarExtent>,scale:number,near:number,aspect:number):CameraPose {
+function magnifyPortrait(base:CameraPose,id:string,seats:ReadonlyMap<string,SeatTransform>,extents:ReadonlyMap<string,AvatarExtent>,scale:number,near:number,aspect:number,accept:(pose:CameraPose)=>boolean=()=>true):CameraPose {
  if(scale<=1)return base;
  const seat=seats.get(id);if(!seat)return base;
  const points=targets(seat,extents.get(id)??DEFAULT_EXTENT),origin=v(base.position),distance=origin.distanceTo(v(base.target));
@@ -102,7 +103,7 @@ function magnifyCleanPortrait(base:CameraPose,id:string,seats:ReadonlyMap<string
    camera.lookAt(...pose.target);camera.updateMatrixWorld(true);
    const projected=points.map(point=>point.clone().project(camera));
    if(projected.some(point=>![point.x,point.y,point.z].every(Number.isFinite)||point.z< -1||point.z>1))return null;
-   if(projected.every(point=>Math.abs(point.x)<=.86&&Math.abs(point.y)<=.86))return pose;
+   if(projected.every(point=>Math.abs(point.x)<=.86&&Math.abs(point.y)<=.86))return accept(pose)?pose:null;
    const center=new Box3().setFromPoints(projected).getCenter(new Vector3());center.z=0;
    const target=center.unproject(camera).sub(origin).normalize().multiplyScalar(distance).add(origin);
    pose={...pose,target:tuple(target)};
@@ -123,7 +124,16 @@ export function chooseComposition(shot:Shot,seats:ReadonlyMap<string,SeatTransfo
  const primary=seats.get(shot.userIds[0]);if(!primary)return {pose:clean,composition:'SINGLE_CLEAN',visibilityReason:'TARGET_UNAVAILABLE'};
  const host=primary.zone==='moderator';
  const visible=prepareSubjectVisibility(shot.userIds,seats,extents,near,aspect);
- if(shot.kind==='SINGLE'&&options.allowForeground!==false){
+ if(shot.kind==='SINGLE'&&!host&&options.allowForeground!==false){
+  const magnifyShoulder=(selected:Composition):Composition=>{
+   const foreground=seats.get(selected.foregroundUserId!)!;
+   // Tight OTS framing may crop the foreground face; a visible shoulder/body
+   // edge is sufficient. The speaking subject still keeps its full envelope.
+   const area=prepareForegroundArea(foreground,extents.get(selected.foregroundUserId!)??DEFAULT_EXTENT,near,aspect,false);
+   const pose=magnifyPortrait(selected.pose,shot.userIds[0],seats,extents,SHOULDER_MAGNIFICATION,near,aspect,
+    candidate=>{const occupied=area(candidate);return occupied>=.01&&occupied<=.38;});
+   return {...selected,pose};
+  };
   const foreground=[...seats].filter(([id,s])=>id!==shot.userIds[0]&&v(s.inward).dot(v(primary.inward))<-.15)
    .sort(([,a],[,b])=>Number(b.slotIndex===primary.oppositeSlot)-Number(a.slotIndex===primary.oppositeSlot)||v(a.faceAnchor).distanceTo(v(primary.faceAnchor))-v(b.faceAnchor).distanceTo(v(primary.faceAnchor))).slice(0,3);
   let best:{score:number;value:Composition}|undefined;
@@ -142,11 +152,11 @@ export function chooseComposition(shot:Shot,seats:ReadonlyMap<string,SeatTransfo
     for(const fov of [portraitFov,Math.min(35,portraitFov+4)]){const candidate={position:tuple(position),target:tuple(target),fov};const area=foregroundArea(candidate);if(area>=.01&&area<=.38&&visible(candidate)){pose=candidate;break;}}
     if(!pose)continue;
     const score=rise*3+lateral*.7+(seat.slotIndex===primary.oppositeSlot?0:1.3)+(pose.fov-portraitFov)*.25+back*.06;
-    if(!best||score<best.score)best={score,value:{pose,composition:host?'MODERATOR_SINGLE':'SINGLE_OTS',foregroundUserId:id,visibilityReason:rise>0?'ELEVATED_TO_AVOID_OCCLUSION':lateral>width?'SHIFTED_TO_AVOID_OCCLUSION':'OVER_SHOULDER'}};
-    if(score<1.5)return best.value;
+    if(!best||score<best.score)best={score,value:{pose,composition:'SINGLE_OTS',foregroundUserId:id,visibilityReason:rise>0?'ELEVATED_TO_AVOID_OCCLUSION':lateral>width?'SHIFTED_TO_AVOID_OCCLUSION':'OVER_SHOULDER'}};
+    if(score<1.5)return magnifyShoulder(best.value);
    }
   }
-  if(best)return best.value;
+  if(best)return magnifyShoulder(best.value);
  }
  // Clean fallback is also checked. A tall foreground cannot cover the face
  // merely because the OTS candidate search was exhausted.
@@ -159,7 +169,7 @@ export function chooseComposition(shot:Shot,seats:ReadonlyMap<string,SeatTransfo
   if(position.z<rearLimit)continue;
   const pose={...clean,position:tuple(position)};
   if(visible(pose))return {
-   pose:shot.kind==='SINGLE'?magnifyCleanPortrait(pose,shot.userIds[0],seats,extents,options.closeupScale??DEFAULT_DIRECTION.closeupScale,near,aspect):pose,
+   pose:shot.kind==='SINGLE'?magnifyPortrait(pose,shot.userIds[0],seats,extents,options.closeupScale??DEFAULT_DIRECTION.closeupScale,near,aspect):pose,
    composition,visibilityReason:rise?'ELEVATED_TO_AVOID_OCCLUSION':shot.kind==='SINGLE'?'FALLBACK_TO_CLEAN_SINGLE':undefined};
  }
  return {pose:clean,composition,visibilityReason:'NO_CLEAR_COMPOSITION'};
