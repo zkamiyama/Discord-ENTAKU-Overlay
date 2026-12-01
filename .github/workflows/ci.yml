@@ -11,7 +11,38 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  prepare:
+    # PR and manual CI remain read-only tests of their original checkout.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      bundle: ${{ steps.plan.outputs.bundle }}
+      build_sha: ${{ steps.plan.outputs.build_sha }}
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/auto_release.py prepare
+      - if: steps.plan.outputs.bundle == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: entaku-release-source
+          path: ${{ runner.temp }}/entaku-release-source.bundle
+          if-no-files-found: error
+          retention-days: 14
+          overwrite: true
+
   check:
+    needs: prepare
+    if: ${{ !cancelled() && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -19,6 +50,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - if: needs.prepare.outputs.bundle == 'true'
+        uses: ./.github/actions/release-source
+        with:
+          source-sha: ${{ github.sha }}
+          build-sha: ${{ needs.prepare.outputs.build_sha }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
@@ -44,6 +83,8 @@ jobs:
           compression-level: 0
           overwrite: true
   browser:
+    needs: prepare
+    if: ${{ !cancelled() && (needs.prepare.result == 'success' || needs.prepare.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -52,6 +93,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - if: needs.prepare.outputs.bundle == 'true'
+        uses: ./.github/actions/release-source
+        with:
+          source-sha: ${{ github.sha }}
+          build-sha: ${{ needs.prepare.outputs.build_sha }}
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
@@ -86,24 +135,33 @@ jobs:
           overwrite: true
           retention-days: 14
 
-  release-candidate:
-    # PR jobs and failed/cancelled CI never receive release write access.
-    if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-    needs: [check, browser]
+  release:
+    # Only a successful main push can write a release or update main.
+    if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.prepare.outputs.publish == 'true' }}
+    needs: [prepare, check, browser]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
+      statuses: write
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-          persist-credentials: false
+          fetch-depth: 0
+      - if: needs.prepare.outputs.bundle == 'true'
+        uses: ./.github/actions/release-source
+        with:
+          source-sha: ${{ github.sha }}
+          build-sha: ${{ needs.prepare.outputs.build_sha }}
       - uses: actions/download-artifact@v4
         with:
           name: entaku-windows-development
-          path: dist
-      - name: Publish verified Windows candidate
+          path: ${{ runner.temp }}/entaku-release-dist
+      - name: Publish verified Windows release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/publish-candidate.py
+          RELEASE_SHA: ${{ needs.prepare.outputs.build_sha }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_DIST: ${{ runner.temp }}/entaku-release-dist
+        run: python3 -B scripts/auto_release.py publish
