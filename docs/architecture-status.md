@@ -1,6 +1,6 @@
 # アーキテクチャの現状
 
-この文書と同じコミットの実装を説明する。接続・操作・保存・描画に関わる監査修正とDockのMisskey設定は、[PR #10](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/pull/10)でmainの`535a2f3`へ統合済み。その後、mainのCI成功時にWindows実行ファイルをプレリリースへ自動公開する処理と、Dockでメンバーを選んで席を予約する処理を追加した。配布への反映は[リリース](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases)に記載されたコミットで確認する。
+この文書と同じコミットの実装を説明する。接続・操作・保存・描画に関わる監査修正とDockのMisskey設定は、[PR #10](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/pull/10)でmainの`535a2f3`へ統合済み。その後、mainのCIで次のバージョンのWindows実行ファイルを検証し、正式Releaseへ自動公開する処理と、Dockでメンバーを選んで席を予約する処理を追加した。配布への反映は[リリース](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/releases)に記載されたコミットで確認する。
 
 最新HEADの検証結果は[GitHub Actions](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/actions)で対象コミットの実行を参照する。再現条件と回帰試験は[追加エッジケース監査](edge-case-audit-2026-11-29.md)と[前回の堅牢性監査](broadcast-robustness-audit-2026-11-29.md)に記録した。過去の合格を新しいHEADへ流用しない。[2026-11-27の引き継ぎ](handoff-2026-11-27.md)はa160eac／67bac9e時点の記録として保持する。
 

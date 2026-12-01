@@ -1,0 +1,30 @@
+name: Checkout verified release source
+description: Import the version-only commit prepared in this CI run
+inputs:
+  source-sha:
+    required: true
+    description: Original workflow SHA
+  build-sha:
+    required: true
+    description: Exact versioned source SHA
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@v4
+      with:
+        name: entaku-release-source
+        path: ${{ runner.temp }}/entaku-release-source
+    - shell: bash
+      env:
+        SOURCE_SHA: ${{ inputs.source-sha }}
+        BUILD_SHA: ${{ inputs.build-sha }}
+        BUNDLE: ${{ runner.temp }}/entaku-release-source/entaku-release-source.bundle
+      run: |
+        test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+        git bundle verify "$BUNDLE"
+        git fetch --no-tags "$BUNDLE" refs/heads/entaku-release-source
+        test "$(git rev-parse FETCH_HEAD)" = "$BUILD_SHA"
+        test "$(git rev-list --parents -n 1 "$BUILD_SHA")" = "$BUILD_SHA $SOURCE_SHA"
+        test "$(git diff --name-only "$SOURCE_SHA" "$BUILD_SHA")" = package.json
+        git checkout --detach "$BUILD_SHA"
+        test -z "$(git status --porcelain)"
