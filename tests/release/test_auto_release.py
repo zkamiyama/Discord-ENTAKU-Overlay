@@ -52,7 +52,7 @@ class ReleaseTests(unittest.TestCase):
 
     def remote_refs(self):
         result = {}
-        for line in self.remote_git('for-each-ref', '--format=%(refname) %(objectname) %(objecttype)', 'refs/tags/v').splitlines():
+        for line in self.remote_git('for-each-ref', '--format=%(refname) %(objectname) %(objecttype)', 'refs/tags').splitlines():
             name, sha, kind = line.split()
             version = name.removeprefix('refs/tags/v')
             if a.VERSION.fullmatch(version):
