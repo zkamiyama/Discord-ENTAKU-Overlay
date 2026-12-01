@@ -50,6 +50,9 @@ export interface CameraPlan {
   reaction?:CameraReaction;
   /** One server-selected entrance, shared by every rendered view of this shot. */
   switchStyle?: CameraSwitchStyle;
+  /** Per-shot strength in [0.5, 1.5]; omitted by older plans (strength 1).
+   * Playback speed is captured by durationMs rather than sampled in each view. */
+  switchAmplitude?: number;
   id: number; shot: Shot; reason: string; transition: 'CUT' | 'MOVE';
   via?: Vec3; from: CameraPose; to: CameraPose; startMs: number; durationMs: number;
   studioHidden?: boolean; safetyReason?: string; composition?: 'SPLIT' | 'WIDE' | 'SINGLE_OTS' | 'SINGLE_CLEAN' | 'TWO_SHOT' | 'MODERATOR_SINGLE' | 'MODERATOR_TWO'; foregroundUserId?: string; visibilityReason?: string;
