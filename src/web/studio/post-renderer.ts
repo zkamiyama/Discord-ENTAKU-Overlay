@@ -2,7 +2,8 @@ import {renderGaussianSurfaces} from '../gaussian/surface.ts';
 import {saveRenderState} from './render-state.ts';
 import {createFocusMaterial,bloomTexture} from './addon-adapters.ts';
 import {STUDIO_UNLIT_LAYER} from './studio-materials.ts';
-import {GaussianProxyDepthPass,renderSceneWithGaussians} from './gaussian-layers.ts';
+import {GaussianProxyDepthPass} from './gaussian-layers.ts';
+import {renderStudioAndDisplay} from './display-order.ts';
 import * as THREE from 'three';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
@@ -55,7 +56,7 @@ export class PostRenderer {
    this.tone.render(renderer,this.linear,input,0,false);
    (this.depth.material as THREE.ShaderMaterial).uniforms.depth!.value=worldDepth;
    renderer.setRenderTarget(this.linear);renderer.autoClear=false;this.depth.render(renderer);
-   if(unlitStudio||!p.excludeAvatars){camera.layers.mask=0;if(unlitStudio)camera.layers.enable(STUDIO_UNLIT_LAYER);if(!p.excludeAvatars)camera.layers.enable(this.displayLayer);scene.background=null;renderSceneWithGaussians(renderer,scene,camera,'body');}
+   if(unlitStudio||!p.excludeAvatars){camera.layers.mask=0;if(unlitStudio)camera.layers.enable(STUDIO_UNLIT_LAYER);if(!p.excludeAvatars)camera.layers.enable(this.displayLayer);scene.background=null;renderStudioAndDisplay(renderer,scene,camera,this.displayLayer,unlitStudio,'body');}
    if(!p.excludeAvatars&&(p.dof||motionActive)){this.proxyDepth??=new GaussianProxyDepthPass();this.proxyDepth.render(renderer,scene,camera);renderGaussianSurfaces(renderer,scene,camera,'depth');}
    renderer.outputColorSpace=outputSpace;camera.layers.mask=mask;scene.background=background;renderer.autoClear=true;
    let color=this.linear;
