@@ -1,11 +1,13 @@
 const POST_FIXTURE={...DEFAULT_POST,bloom:true,dof:true};
 import {expect,test} from 'bun:test';
-import {Matrix4,Vector3} from 'three';
+import {Group,Matrix4,PerspectiveCamera,Quaternion,Vector3} from 'three';
 import {DEFAULT_POST,validatePost,hasPostEffects,resolvePostFocus} from '../../src/studio/post-effects.ts';
 import {layoutNameGlyphs,nameGraphemes} from '../../src/geometry/nameplate-text.ts';
 import {AppEngine} from '../../src/domain/engine.ts';
 import {demoEvents} from '../../src/replay/demo.ts';
 import {validateStudioScene} from '../../src/studio/manifest.ts';
+import type {CameraPlan,CameraPose} from '../../src/contracts/domain.ts';
+import {applyCameraSwitch,sampleCameraSwitch} from '../../src/web/overlay/camera-switch.ts';
 test('post defaults use selective saturation and contrast, protect display art, and speech glow defaults to four times',()=>{
  expect(validatePost(undefined)).toEqual(DEFAULT_POST);expect(hasPostEffects(DEFAULT_POST)).toBe(true);expect(DEFAULT_POST.excludeAvatars).toBe(true);expect(DEFAULT_POST.speechGlowScale).toBe(4);
  expect(hasPostEffects(POST_FIXTURE)).toBe(true);expect(hasPostEffects({...POST_FIXTURE,enabled:false})).toBe(false);
@@ -20,6 +22,33 @@ test('focus covers both subjects in view depth and can extend behind them or be 
  const m=new Matrix4().makeRotationY(.73).setPosition(8,4,-3),t=(p:readonly number[])=>new Vector3().fromArray(p).applyMatrix4(m).toArray();
  const transformed=resolvePostFocus({...DEFAULT_POST,focusMode:'subject'},{position:t(pose.position),target:t(pose.target),fov:45},subjects.map(t));expect(transformed.distance).toBeCloseTo(9,10);expect(transformed.range).toBeCloseTo(1,10);
  expect(Number.isFinite(resolvePostFocus(DEFAULT_POST,pose,[]).distance)).toBe(true);
+});
+test('angular entrances keep subject focus on the actual optical axis in single and split views',()=>{
+ const stage=new Group();stage.position.set(8,4,-3);stage.rotation.y=.73;stage.updateMatrixWorld(true);
+ const inverse=stage.getWorldQuaternion(new Quaternion()).invert();
+ const pose:CameraPose={position:[0,1,4],target:[0,1,0],fov:45};
+ const subjects:[[number,number,number],[number,number,number]]=[[0,1,0],[1,1,0]];
+ const post={...DEFAULT_POST,dof:true,focusMode:'subject' as const,focusRange:.001};
+ for(const aspect of [16/9,8/9])for(const style of ['LEFT_IN','RIGHT_IN'] as const)for(const elapsed of [0,100,250,499]){
+  const plan:CameraPlan={id:1,shot:{kind:'SINGLE',userIds:['100']},reason:'test',transition:'MOVE',switchStyle:style,from:pose,to:pose,startMs:0,durationMs:500};
+  const camera=new PerspectiveCamera(pose.fov,aspect,.15,1000);
+  camera.position.copy(stage.localToWorld(new Vector3().fromArray(pose.position)));
+  camera.lookAt(stage.localToWorld(new Vector3().fromArray(pose.target)));
+  applyCameraSwitch(camera,sampleCameraSwitch(plan,elapsed));camera.updateMatrixWorld(true);
+  const forward=camera.getWorldDirection(new Vector3()).applyQuaternion(inverse).toArray();
+  const depths=subjects.map(point=>-stage.localToWorld(new Vector3().fromArray(point)).applyMatrix4(camera.matrixWorldInverse).z);
+  const focus=resolvePostFocus(post,pose,subjects,forward);
+  expect(focus.distance).toBeCloseTo((depths[0]!+depths[1]!)/2,12);
+  for(const depth of depths)expect(Math.abs(depth-focus.distance)).toBeLessThanOrEqual(focus.range+1e-12);
+  if(elapsed===0){
+   const single=resolvePostFocus(post,pose,[subjects[0]],forward);
+   expect(single.distance).toBeCloseTo(depths[0]!,12);
+   expect(Math.abs(resolvePostFocus(post,pose,[subjects[0]]).distance-depths[0]!)).toBeGreaterThan(post.focusRange);
+  }
+  expect(resolvePostFocus(post,pose,[],forward)).toEqual(resolvePostFocus(post,pose,[]));
+  const manual={...post,focusMode:'manual' as const,focusDistance:3,focusRange:.3};
+  expect(resolvePostFocus(manual,pose,subjects,forward)).toEqual({distance:3,range:.3});
+ }
 });
 test('short names use tracking with bounded glyph width; long names never truncate',()=>{
  const short=layoutNameGlyphs([264,264],1480);expect(short.scaleX).toBe(1.1);expect(short.gap).toBeGreaterThan(800);expect(short.positions[1]!+264*short.scaleX).toBeCloseTo(1480,8);

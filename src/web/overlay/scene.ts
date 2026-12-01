@@ -20,9 +20,10 @@ import {MisskeyCards} from './misskey-cards.ts';
 import {StudioModelRegistry} from '../studio/model-registry.ts';
 import {loadStudioBundle} from '../studio/loader.ts';
 import {MeshAvatarEnvironment} from '../mesh/environment.ts';
+import {applyCameraSwitch,sampleCameraSwitch,type CameraSwitchFrame} from './camera-switch.ts';
 
 export interface PreparedFrame {
- state:AppSnapshot|null;pose:CameraPose;length:number;offsetZ:number;near:number;studioStatus:RenderStatus;
+ state:AppSnapshot|null;pose:CameraPose;length:number;offsetZ:number;near:number;studioStatus:RenderStatus;cameraSwitch:CameraSwitchFrame;
 }
 
 /** Own the scene graph and project authoritative snapshots into live visuals.
@@ -86,6 +87,7 @@ export class OverlayScene {
   this.table.position.z=offsetZ;
   this.misskey.prepare(length,offsetZ,connected&&!!state,Date.now(),time);
   const pose=cameraPose(state,now,connected&&this.studio.readyForCamera);
+  const cameraSwitch=sampleCameraSwitch(connected&&this.studio.readyForCamera&&state?.connection==='ready'?state.camera:undefined,now,state?.studio.direction??DEFAULT_DIRECTION);
   const near=state?.studio.direction?.nearClip??DEFAULT_DIRECTION.nearClip;
   setLocalCamera(this.camera,pose,near);
   let studioStatus:RenderStatus='STATE_WAITING';
@@ -117,7 +119,10 @@ export class OverlayScene {
    }
    if(this.studio.meshSpeechCount)this.studio.setMeshSpeech(this.meshVoices,state.studio.post?.speechGlowScale??4);
   }
-  return {state,pose,length,offsetZ,near,studioStatus};
+  // World-space lookAt above resets the baseline before the non-accumulating
+  // angular entrance. This also clears zoom on disconnect or a safety frame.
+  applyCameraSwitch(this.camera,cameraSwitch);
+  return {state,pose,length,offsetZ,near,studioStatus,cameraSwitch};
  }
  dispose():void{
   if(this.stopped)return;

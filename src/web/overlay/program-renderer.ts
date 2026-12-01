@@ -11,6 +11,7 @@ import {SceneEffectsIndex,visibleCasterKey} from '../studio/scene-effects-index.
 import {disposeObject} from '../studio/dispose.ts';
 import type {StudioVisual} from '../studio/visual.ts';
 import type {Avatar} from './avatar.ts';
+import {applyCameraSwitch,hasCameraRotation,type CameraSwitchFrame} from './camera-switch.ts';
 /** Own single/split GPU pipelines and their lifetime. Exposure is shared across
  * panels; world shadow revisions never reset the metering history. */
 export class ProgramRenderer {
@@ -18,13 +19,15 @@ export class ProgramRenderer {
  private splitRenderer:SplitRenderer;
  private fallbackLights=createFallbackLights();
  private readonly effectsIndex=new SceneEffectsIndex();
+ private readonly worldToStageRotation=new THREE.Quaternion();
+ private readonly focusDirection=new THREE.Vector3();
  private wasSplit=false;
  private disposed=false;
  constructor(private renderer:THREE.WebGLRenderer,private scene:THREE.Scene,private stage:THREE.Group,private camera:THREE.PerspectiveCamera,private avatars:ReadonlyMap<string,Avatar>,private gaussian:GaussianRuntime){
   scene.add(this.fallbackLights);this.exposureRenderer=new ExposureRenderer(renderer,this.fallbackLights,this.effectsIndex);this.splitRenderer=new SplitRenderer(renderer,this.effectsIndex);
  }
  get report(){return this.exposureRenderer.report;}
- render(state:AppSnapshot|null,pose:CameraPose,visual:StudioVisual,connected:boolean,time:number,length:number,offsetZ:number,near:number):Record<string,string>{
+ render(state:AppSnapshot|null,pose:CameraPose,visual:StudioVisual,connected:boolean,time:number,length:number,offsetZ:number,near:number,cameraSwitch:CameraSwitchFrame):Record<string,string>{
   if(this.disposed)return {};
   // Until the first authoritative snapshot arrives, no scene is ready and no
   // quality/exposure pipeline should be allocated using guessed settings.
@@ -33,7 +36,11 @@ export class ProgramRenderer {
     const post=state?.studio.post??DEFAULT_POST;
     const selected=state?.camera.shot.userIds.length?state.camera.shot.userIds:state?.participants.filter(p=>p.presence==='present').map(p=>p.userId)??[];
     const subjects=selected.flatMap(id=>{const a=avatars.get(id);return a&&a.user.presence==='present'?[a.root.position.toArray() as [number,number,number]]:[];});
-    const focus=resolvePostFocus(post,pose,subjects);
+    const angularSwitch=hasCameraRotation(cameraSwitch);
+    if(angularSwitch)stage.getWorldQuaternion(this.worldToStageRotation).invert();
+    // Keep subject focus on the final optical axis, including the entrance's
+    // pan/tilt and reaction drift. Pose and subjects are table-local; camera orientation is world-space.
+    const focus=resolvePostFocus(post,pose,subjects,angularSwitch?camera.getWorldDirection(this.focusDirection).applyQuaternion(this.worldToStageRotation).toArray():undefined);
     debug.focusDistance=String(focus.distance);debug.focusRange=String(focus.range);debug.excludeAvatars=String(post.excludeAvatars);
     const panels=state?.camera.shot.kind==='SPLIT'&&connected&&visual.readyForCamera?state.camera.panels:undefined;
     const split=!!panels&&splitRenderer.supported;
@@ -54,18 +61,24 @@ export class ProgramRenderer {
     const recoverySource=[visual.renderGeneration,this.gaussian.membershipRevision,meshes.map(a=>a.mesh!.geometryRoot!.uuid).join(',')].join('|');
     this.effectsIndex.update(this.renderer,scene,quality,effectsSource,1);
     let report;
+    const splitCameras:THREE.PerspectiveCamera[]=[];
     if(split&&panels){
       const splitReport=splitRenderer.render(scene,panels,quality,post,effectsSource,(panel,panelCamera)=>{
         const local=new THREE.Vector3().fromArray(panel.pose.position);
         for(const avatar of avatars.values())avatar.faceCamera(local);
         panelCamera.position.copy(stage.localToWorld(local.clone()));panelCamera.lookAt(stage.localToWorld(new THREE.Vector3().fromArray(panel.pose.target)));
         panelCamera.fov=panel.pose.fov;panelCamera.near=near;panelCamera.far=1000;
-        const subject=avatars.get(panel.userId);return resolvePostFocus(post,panel.pose,subject?[subject.root.position.toArray() as [number,number,number]]:[]);
+        applyCameraSwitch(panelCamera,cameraSwitch);
+        splitCameras.push(panelCamera);
+        const subject=avatars.get(panel.userId);return resolvePostFocus(post,panel.pose,subject?[subject.root.position.toArray() as [number,number,number]]:[],
+          angularSwitch?panelCamera.getWorldDirection(this.focusDirection).applyQuaternion(this.worldToStageRotation).toArray():undefined);
       },recoverySource);
       report={...measured,...splitReport};exposureRenderer.report=report;
     }else report=exposureRenderer.renderPrepared(scene,camera,quality,post,focus,effectsSource,recoverySource);
     debug.splitCount=split?'2':'1';debug.splitStatus=panels&&!split?'UNAVAILABLE':split?'ACTIVE':'OFF';
     debug.splitUsers=split?panels!.map(panel=>panel.userId).join(','):'';
+    debug.splitCameraQuaternions=JSON.stringify(splitCameras.map(c=>c.quaternion.toArray()));debug.splitCameraZooms=JSON.stringify(splitCameras.map(c=>c.zoom));
+    debug.splitCameraProjectionScales=JSON.stringify(splitCameras.map(c=>c.projectionMatrix.elements[5]));
     debug.exposure=String(report.exposure);debug.msaaSamples=String(report.msaaSamples??0);debug.renderScale=String(this.renderer.getPixelRatio());debug.qualityStatus=report.qualityStatus??'DIRECT';debug.shadowLights=String(report.shadowLights);debug.exposureStatus=report.exposureStatus;
     debug.authoredLights=String(report.authoredLights);debug.fallbackLights=String(report.fallbackLights);
   return debug;

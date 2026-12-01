@@ -45,7 +45,7 @@ test('cached director membership follows physical seat moves, departures and ret
  expect(engine.snapshot().camera.shot).toEqual({kind:'SPLIT',userIds:['2','1']});
 });
 test('speech caches are invalidated by events and window settings at the same clock',()=>{
- const t=new SpeakerTracker();t.update('1','active',0);
+ const t=new SpeakerTracker({...DEFAULT_DIRECTION,leadershipWindowSeconds:10});t.update('1','active',0);
  const a=t.stats('1',10000);a.windowMs=-1;expect(t.stats('1',10000).windowMs).toBe(10000);
  t.configure({...DEFAULT_DIRECTION,leadershipWindowSeconds:3});expect(t.stats('1',10000).windowMs).toBe(3000);
  const intervals=t.intervals('1',10000);intervals[0]!.start=0;expect(t.intervals('1',10000)[0]!.start).toBe(7000);

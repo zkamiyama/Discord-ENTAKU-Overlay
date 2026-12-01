@@ -1,4 +1,4 @@
-const LEGACY_TIMING={...DEFAULT_DIRECTION,startGraceSeconds:2.5};
+const LEGACY_TIMING={...DEFAULT_DIRECTION,startGraceSeconds:2.5,endConfirmSeconds:2.5,endGraceSeconds:5,leadershipWindowSeconds:10};
 import {expect,test} from 'bun:test';
 import {SpeakerTracker} from '../../src/domain/speaker-tracker.ts';
 import {detectDialogue} from '../../src/domain/dialogue-detector.ts';
@@ -10,7 +10,7 @@ import {protectStudioCamera} from '../../src/studio/camera-safety.ts';
 import {DEFAULT_STUDIO_SCENE} from '../../src/studio/manifest.ts';
 const ids=['1','2','3'];
 const context:DirectorContext={presentIds:ids,sourceReady:true,layoutMoving:false,canPair:()=>true,splitEnabled:true,canSplit:()=>true};
-function active(){const t=new SpeakerTracker();t.update('1','active',0);t.update('2','active',0);return t;}
+function active(){const t=new SpeakerTracker(LEGACY_TIMING);t.update('1','active',0);t.update('2','active',0);return t;}
 function established(){const t=active(),d=new ShotDirector(LEGACY_TIMING);d.update(2500,t,context);d.update(5000,t,context);expect(d.update(7500,t,context).shot.kind).toBe('SPLIT');return {t,d};}
 test('10-second detector separates overlap duration, speech occupancy and stable seating order',()=>{
  const t=active(),e=detectDialogue(t,ids,10000);
@@ -18,14 +18,14 @@ test('10-second detector separates overlap duration, speech occupancy and stable
  const latest=detectDialogue(t,ids,30000);expect(latest.spokenMs).toEqual([10000,10000]);
 });
 test('rapid back-and-forth works without simultaneous speech',()=>{
- const t=new SpeakerTracker();for(const [id,state,at]of [['1','active',0],['1','inactive',2200],['2','active',2200],['2','inactive',4400],['1','active',4400],['1','inactive',6600],['2','active',6600]] as const)t.update(id,state,at);
+ const t=new SpeakerTracker(LEGACY_TIMING);for(const [id,state,at]of [['1','active',0],['1','inactive',2200],['2','active',2200],['2','inactive',4400],['1','active',4400],['1','inactive',6600],['2','active',6600]] as const)t.update(id,state,at);
  const result=detectDialogue(t,ids,9000);expect(result.eligible).toBe(true);expect(result.reason).toBe('RAPID_ALTERNATION');expect(result.alternations).toBe(3);expect(result.overlapMs).toBe(0);
 });
 test('brief acknowledgements and unbalanced speeches do not request split screen',()=>{
- const t=new SpeakerTracker();t.update('1','active',0);
+ const t=new SpeakerTracker(LEGACY_TIMING);t.update('1','active',0);
  for(const at of [1000,2500,4000,5500,7000,8500]){t.update('2','active',at);t.update('2','inactive',at+350);}
  expect(detectDialogue(t,ids,9000).eligible).toBe(false);
- const s=new SpeakerTracker();s.update('1','active',0);s.update('2','active',7500);expect(detectDialogue(s,ids,10000).reason).toBe('BACKCHANNEL_OR_DOMINANCE');
+ const s=new SpeakerTracker(LEGACY_TIMING);s.update('1','active',0);s.update('2','active',7500);expect(detectDialogue(s,ids,10000).reason).toBe('BACKCHANNEL_OR_DOMINANCE');
 });
 test('third participants and source-unknown intervals cannot qualify a two-person scene',()=>{
  const t=active();t.update('3','active',6000);expect(detectDialogue(t,ids,7500).reason).toBe('THIRD_SPEAKER');

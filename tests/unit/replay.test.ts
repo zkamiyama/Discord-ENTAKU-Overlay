@@ -13,11 +13,22 @@ test('incremental and accelerated virtual replay produce identical camera and se
  const replay=parseReplay(fixture()),a=engine(),b=engine(),pa=new ReplayPlayer(replay,a),pb=new ReplayPlayer(replay,b);
  for(let t=0;t<=8000;t+=50)pa.advanceTo(t);
  pb.advanceTo(8000);
- expect(a.snapshot()).toEqual(b.snapshot());// The 3.5s turn qualifies at 4.5s and remains framed until STOP + 5s.
- expect(a.snapshot().camera.shot.kind).toBe('SINGLE');
+ expect(a.snapshot()).toEqual(b.snapshot());// The turn qualifies at 2.5s and returns wide at STOP + 0.8s + 1.5s.
+ expect(a.snapshot().camera.shot.kind).toBe('WIDE');
 });
 test('invalid replay clocks and state cannot enter the domain',()=>{
  expect(()=>parseReplay(fixture().replace('"state":"active"','"state":"loud"'))).toThrow('INVALID_REPLAY_EVENT');
  expect(()=>parseReplay(fixture().replace('"atMs":5500','"atMs":1000'))).toThrow('INVALID_REPLAY_ORDER');
  const p=new ReplayPlayer(parseReplay(fixture()),engine());p.advanceTo(500);expect(()=>p.advanceTo(499)).toThrow('REPLAY_CLOCK_REGRESSION');
+});
+
+test('replay seeking repeats camera entrance selection even though the stream epoch changes',async()=>{
+ const replay=parseReplay(fixture()),app=engine(),player=new ReplayPlayer(replay,app);
+ player.advanceTo(5000);
+ const before=app.snapshot();
+ expect(before.camera.switchStyle).toBeDefined();
+ await player.seekTo(5000);
+ const after=app.snapshot();
+ expect(after.serverEpoch).not.toBe(before.serverEpoch);
+ expect(after.camera).toEqual(before.camera);
 });

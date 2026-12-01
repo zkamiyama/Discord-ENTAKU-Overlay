@@ -1,6 +1,7 @@
 import {expect,test} from 'bun:test';
 import {StatePublisher,StateReceiver,STATE_PROTOCOL} from '../../src/contracts/state-stream.ts';
 import {AppEngine} from '../../src/domain/engine.ts';
+import {withCameraSwitch,CAMERA_SWITCH_STYLES} from '../../src/domain/camera-switch.ts';
 const make=()=>new AppEngine({source:'demo',serverEpoch:'stream-test'}).snapshot();
 const json=(value:unknown)=>JSON.parse(JSON.stringify(value));
 test('full and delta reconstruct the identical JSON state and retain unchanged sections',()=>{
@@ -62,4 +63,47 @@ test('malformed nested sections and regressed revisions leave the baseline usabl
  expect(receiver.ready).toBe(true);
  const last=receiver.accept(delta)!;expect(last.serverNowMs).toBe(100);expect(last.studio).toBe(first!.studio);
  expect(receiver.accept({type:'snapshot',frame:3,state:{...state,seq:0}})).toBeNull();
+});
+
+test('camera entrances survive full snapshots and deltas while malformed styles are rejected',()=>{
+ for(const style of CAMERA_SWITCH_STYLES){
+  const sender=new StatePublisher(),receiver=new StateReceiver(),state=make();
+  const camera={...withCameraSwitch(state.camera,'stream-test'),switchStyle:style,
+   transition:style==='CUT'?'CUT' as const:'MOVE' as const,durationMs:style==='CUT'?0:500};
+  const initial={...state,camera};
+  expect(receiver.accept(JSON.parse(sender.publish(initial).full()))?.camera).toEqual(json(camera));
+  const next={...initial,seq:1,serverNowMs:50,camera:{...camera,id:camera.id+1,startMs:50}};
+  const delta=JSON.parse(sender.publish(next).delta!);
+  for(const invalid of [
+   {...next.camera,switchStyle:'ROLL'}, {...next.camera,switchStyle:12},
+   {...next.camera,durationMs:750},
+   {...next.camera,transition:style==='CUT'?'MOVE':'CUT'},
+  ])expect(receiver.accept({...delta,changes:{...delta.changes,camera:invalid}})).toBeNull();
+  expect(receiver.accept(delta)?.camera).toEqual(json(next.camera));
+ }
+});
+
+test('reaction cuts retain their speaker and frozen clock across full frames and deltas',()=>{
+ const sender=new StatePublisher(),receiver=new StateReceiver(),state=make();
+ const camera={...state.camera,shot:{kind:'SINGLE' as const,userIds:['2'] as [string]},startMs:1000,
+  reaction:{speakerUserId:'1',kind:'CLOSE' as const,endMs:6000}};
+ expect(receiver.accept(JSON.parse(sender.publish({...state,camera}).full()))?.camera.reaction).toEqual(camera.reaction);
+ const frozen={...camera,reaction:{...camera.reaction,frozenAtMs:2500}};
+ const delta=JSON.parse(sender.publish({...state,seq:1,serverNowMs:3000,camera:frozen}).delta!);
+ for(const reaction of [
+  {...frozen.reaction,kind:'SPLIT'}, {...frozen.reaction,speakerUserId:'not-an-id'},
+  {...frozen.reaction,speakerUserId:'2'}, {...frozen.reaction,endMs:1000},
+  {...frozen.reaction,endMs:Infinity}, {...frozen.reaction,frozenAtMs:999},
+  {...frozen.reaction,frozenAtMs:6001}, {...frozen.reaction,kind:'WIDE'},
+ ])expect(receiver.accept({...delta,changes:{...delta.changes,camera:{...frozen,reaction}}})).toBeNull();
+ expect(receiver.accept(delta)?.camera.reaction).toEqual(frozen.reaction);
+ const wide={...camera,shot:{kind:'TWO_SHOT' as const,userIds:['1','2'] as [string,string]},reaction:{...camera.reaction,kind:'WIDE' as const}};
+ const wideDelta=JSON.parse(sender.publish({...state,seq:2,serverNowMs:4000,camera:wide}).delta!);
+ for(const invalid of [
+  {...wide,shot:{kind:'TWO_SHOT',userIds:['2','3']}},
+  {...wide,transition:'MOVE',durationMs:5000},
+ ])expect(receiver.accept({...wideDelta,changes:{...wideDelta.changes,camera:invalid}})).toBeNull();
+ expect(receiver.accept(wideDelta)?.camera).toEqual(json(wide));
+ const returned={...state.camera,id:3,startMs:6500};
+ expect(receiver.accept(JSON.parse(sender.publish({...state,seq:3,serverNowMs:6500,camera:returned}).delta!))?.camera.reaction).toBeUndefined();
 });

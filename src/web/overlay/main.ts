@@ -54,14 +54,17 @@ function frame(time:number):void{
  if(!contextLost)try{
   const started=performance.now();resize();renderer.info.reset();
   const prepared=world.prepare(client.now(),time,delta/1000,client.connected);
-  const {state,pose,length,offsetZ,near,studioStatus}=prepared;
+  const {state,pose,length,offsetZ,near,studioStatus,cameraSwitch}=prepared;
   const prepareMs=performance.now()-started,submittedAt=performance.now();
   gpu.begin(time);
-  const debug=(()=>{try{return program.render(state,pose,world.studio,client.connected,time,length,offsetZ,near);}finally{gpu.end();}})();
+  const debug=(()=>{try{return program.render(state,pose,world.studio,client.connected,time,length,offsetZ,near,cameraSwitch);}finally{gpu.end();}})();
   metrics.record(delta,prepareMs,performance.now()-submittedAt);frameFailed=false;
   const summary=world.gaussian.frameSummary();
   const cards=world.misskey.stats;
-  publish({...debug,cameraNear:String(near),studioStatus,gaussianRenderStatus:world.gaussian.renderFailed?'FAILED':'READY',gaussianInstances:String(summary.instances),
+  publish({...debug,cameraNear:String(near),cameraSwitch:cameraSwitch.style,cameraSwitchProgress:String(cameraSwitch.progress),
+   cameraReaction:state?.camera.reaction?.kind??'',cameraHandheld:JSON.stringify(cameraSwitch.handheld??null),cameraStateTimeMs:String(state?.serverNowMs??0),
+   cameraQuaternion:world.camera.quaternion.toArray().join(','),cameraZoom:String(world.camera.zoom),cameraProjectionScale:String(world.camera.projectionMatrix.elements[5]),
+   studioStatus,gaussianRenderStatus:world.gaussian.renderFailed?'FAILED':'READY',gaussianInstances:String(summary.instances),
    gaussianAssets:String(summary.assets),gaussianSelectedSplats:String(summary.selectedSplats),
    meshSpeakerCount:String(world.studio.meshSpeechCount),meshSpeaking:String(world.studio.activeMeshSpeakers),
    meshAvatarCount:String([...world.roster.avatars.values()].filter(a=>a.mesh).length),

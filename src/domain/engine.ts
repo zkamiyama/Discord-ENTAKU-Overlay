@@ -17,6 +17,9 @@ import { compareIds, newSession, SeatAllocator } from './seat-allocator.ts';
 import { ShotDirector } from './shot-director.ts';
 import { moderatorRearLimit, pairPose, planCamera, samplePlan, widePose, wideFaces, fitsCameraFrame, avatarFramePoints, type AvatarExtent } from './camera-planner.ts';
 import { AUTO_WIDE_DWELL_MS, planWideMotion } from './wide-motion-planner.ts';
+import {withCameraSwitch} from './camera-switch.ts';
+import {ReactionDirector,type ReactionContext} from './reaction-director.ts';
+import {planReactionCamera} from './reaction-camera.ts';
 
 interface AutoWideState {
   since: number | null;
@@ -67,6 +70,7 @@ export class AppEngine {
   private pendingManual: Shot | null = null;
   private camera: CameraPlan;
   private autoWide: AutoWideState = { since: null, members: null, attempted: false };
+  private reactions=new ReactionDirector();
   private decision: Decision = { shot: { kind: 'WIDE', userIds: [] }, reason: 'SOURCE_LOST', changed: false, holdRemainingMs: 0 };
 
   constructor(private options: EngineOptions) {
@@ -84,7 +88,7 @@ export class AppEngine {
     this.now = Math.max(this.now, now);
   }
   private clearSpeech(stale: boolean): void {
-    this.membership.clearSpeech(stale);this.cancelPendingManual();
+    this.membership.clearSpeech(stale);this.cancelPendingManual();this.reactions.reset(this.now);
   }
   private cancelPendingManual():void {
     if(this.pendingManual&&this.director.mode==='MANUAL'&&this.director.autoResumeAtMs===null)this.director.setMode('AUTO');
@@ -213,7 +217,7 @@ export class AppEngine {
         now:this.now, seq:this.seq, revision:this.revision, layout:this.layout,
         layoutMotion:this.layoutMotion, layoutHoldUntil:this.layoutHoldUntil, layoutHoldReason:this.layoutHoldReason,
         membershipDue:this.membershipDue, pendingManual:this.pendingManual, camera:this.camera, decision:this.decision, autoWide:this.autoWide}),
-      options:{...this.options}, membership:this.membership.clone(), director:this.director.clone(),
+      options:{...this.options}, membership:this.membership.clone(), director:this.director.clone(),reactions:this.reactions.clone(),
       allocators:new Map([...this.allocators].map(([id,a]) => [id,copyAllocator(a)])),
       allocator:copyAllocator(this.allocator),
     };
@@ -223,7 +227,7 @@ export class AppEngine {
     this.settingsTransaction(() => this.replaceAvatarProfiles(profiles, expectedRevision, now),commit);
   }
   private resetCameraForSettings():void {
-    this.cancelPendingManual();
+    this.cancelPendingManual();this.reactions.reset(this.now);
     const resumeAt=this.director.autoResumeAtMs;
     this.director.reset();
     // A completed manual shot keeps its original lease across new geometry.
@@ -247,18 +251,20 @@ export class AppEngine {
     if(expectedRevision!==this.revision)throw new Error('REVISION_CONFLICT');
     const clean=validateStudioScene(scene);this.advance(now);
     const previous=this.studio.direction??DEFAULT_DIRECTION,next=clean.direction??DEFAULT_DIRECTION;
-    const framingChanged=['portraitFov','wideHeightRatio','nearClip'].some(key=>previous[key as keyof typeof previous]!==next[key as keyof typeof next]);
+    const framingChanged=['portraitFov','wideHeightRatio','nearClip','closeupScale','reactionWideScale'].some(key=>previous[key as keyof typeof previous]!==next[key as keyof typeof next]);
     const directionChanged=JSON.stringify(previous)!==JSON.stringify(next);
     const structureChanged=studioCameraKey(clean)!==studioCameraKey(this.studio);
     this.studio=clean;
     if(directionChanged){this.cameraContext.invalidate();this.configureDirection();}
     if(!structureChanged){
       this.revision++;this.seq++;
-      if(framingChanged){
+      const endReaction=directionChanged&&!!this.reactions.current;
+      if(directionChanged)this.reactions.reset(this.now);
+      if(framingChanged||endReaction){
         // Parameter edits are manual operations: reframe the current shot now,
         // preserving AUTO/HOLD and its manual lease instead of waiting for speech.
         this.resetAutoWide();
-        this.camera=this.protect(planCamera(this.camera,this.camera.shot,'CAMERA_SETTINGS_CHANGED',this.byUser(),this.layout.straightLength,this.now,this.avatarExtents(),this.layout.offsetZ??0,next));
+        this.camera=this.protect(planCamera(this.camera,endReaction?this.director.current():this.camera.shot,'CAMERA_SETTINGS_CHANGED',this.byUser(),this.layout.straightLength,this.now,this.avatarExtents(),this.layout.offsetZ??0,next));
       }
       if(directionChanged)this.tick(this.now);
       return;
@@ -293,8 +299,14 @@ export class AppEngine {
     const points=[...this.byUser()].flatMap(([id,seat])=>avatarFramePoints(seat,extents.get(id)??{halfWidth:.35,topY:1.6,bottomY:.85}));
     return protectStudioCamera(plan,this.studio,widePose(this.layout.straightLength,extents.values(),this.layout.offsetZ??0,(this.studio.direction??DEFAULT_DIRECTION).wideHeightRatio,wideFaces(this.byUser(),extents),(this.studio.direction??DEFAULT_DIRECTION).nearClip),pose=>pose.position[2]>=moderatorRearLimit(this.layout.straightLength,this.layout.offsetZ??0)&&Math.abs(pose.position[0])<1e-6&&Math.abs(pose.target[0])<1e-6&&fitsCameraFrame(pose,points,.90,(this.studio.direction??DEFAULT_DIRECTION).nearClip));
   }
+  private switchCamera(plan:CameraPlan):CameraPlan {
+    const protectedPlan=this.protect(plan);
+    // Seeking renews the transport epoch; replayed cuts must keep their style.
+    return this.connection==='ready'&&this.now>=this.layoutHoldUntil
+      ?withCameraSwitch(protectedPlan,this.options.source==='replay'?'replay':this.options.serverEpoch):protectedPlan;
+  }
   private forceWide(reason: string): void {
-    this.resetAutoWide();
+    this.resetAutoWide();this.reactions.reset(this.now);
     this.camera = this.protect(planCamera(this.camera, { kind: 'WIDE', userIds: [] }, reason, this.byUser(), this.layout.straightLength, this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
   }
   private resetAutoWide(): void {
@@ -356,6 +368,33 @@ export class AppEngine {
     this.seq++;
     // Do not call transitionEndsAt: speech may interrupt this long move normally.
   }
+  private updateReaction(seats:ReadonlyMap<string,SeatTransform>,extents:ReadonlyMap<string,AvatarExtent>):void {
+    const settings=this.studio.direction??DEFAULT_DIRECTION;
+    const context:ReactionContext={now:this.now,mode:this.director.mode,sourceReady:this.connection==='ready',
+      layoutMoving:this.now<this.layoutHoldUntil,decision:this.decision,camera:this.camera,seats,
+      tracker:this.membership.tracker,settings,seed:this.options.source==='replay'?'replay':this.options.serverEpoch};
+    const action=this.reactions.update(context);if(!action)return;
+    if(action.type==='RETURN'){
+      this.reactions.finish(context);
+      const actual=this.director.current(),shot=actual.userIds.every(id=>seats.has(id))?actual:{kind:'WIDE' as const,userIds:[] as []};
+      this.camera=this.switchCamera(planCamera(this.camera,shot,'REACTION_RETURN',seats,this.layout.straightLength,this.now,extents,this.layout.offsetZ??0,settings));
+      this.reactions.returned(this.camera,context);
+      this.seq++;return;
+    }
+    for(const candidate of action.candidates){
+      const requested=planReactionCamera(this.camera,action.speakerUserId,candidate.listenerUserId,candidate.kind,
+        seats,this.layout.straightLength,this.now,extents,this.layout.offsetZ??0,settings);
+      if(!requested)continue;
+      const plan=this.switchCamera(requested);
+      if(plan.safetyReason||plan.studioHidden||plan.visibilityReason==='NO_CLEAR_COMPOSITION'||plan.visibilityReason==='TARGET_UNAVAILABLE')continue;
+      plan.reaction={speakerUserId:action.speakerUserId,kind:candidate.kind,
+        endMs:this.now+plan.durationMs+settings.reactionDurationSeconds*1000};
+      this.reactions.begin(plan,candidate,context);this.camera=plan;this.seq++;
+      // Reaction duration is an editorial deadline, never a speech/director hold.
+      return;
+    }
+    this.reactions.skip(context,action.speakerUserId);
+  }
   tick(now: number): void {
     this.advance(now);
     this.membership.expire(this.now);
@@ -365,7 +404,7 @@ export class AppEngine {
       const shot=this.pendingManual;this.cancelPendingManual();
       if(shot.userIds.every(id=>present.includes(id))){
         const requested=this.director.manual(shot,this.now,this.studio.direction?.manualReturnSeconds??10);
-        if(requested.changed)this.camera=this.protect(planCamera(this.camera,shot,requested.reason,byUser,this.layout.straightLength,this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
+        if(requested.changed)this.camera=this.switchCamera(planCamera(this.camera,shot,requested.reason,byUser,this.layout.straightLength,this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
         this.seq++;
       }
     }
@@ -383,10 +422,17 @@ export class AppEngine {
     });
     if (this.decision.changed) {
       this.resetAutoWide();
-      this.camera = this.protect(planCamera(this.camera, this.decision.shot, this.decision.reason, byUser, this.layout.straightLength, this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
+      this.camera = this.switchCamera(planCamera(this.camera, this.decision.shot, this.decision.reason, byUser, this.layout.straightLength, this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
       this.director.transitionEndsAt(this.now + this.camera.durationMs);
       this.seq++;
+    }else if(this.director.mode==='AUTO'&&this.camera.reaction?.frozenAtMs!==undefined){
+      // A manual lease can expire with the same person still selected. Remove
+      // the frozen presentation even when ShotDirector reports changed=false.
+      this.reactions.reset(this.now);
+      this.camera=this.switchCamera(planCamera(this.camera,this.decision.shot,'AUTO_RESUMED',byUser,this.layout.straightLength,this.now,extents,this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
+      this.seq++;
     }
+    this.updateReaction(byUser,extents);
     this.updateAutoWide(byUser, extents, present);
   }
   control(command: { type: 'mode'; mode: DirectorMode } | { type: 'shot'; shot: Shot } | { type: 'release'; userId: string } | { type: 'new-session' } | { type:'moderators';userIds:string[] } | {type:'seat-move';userId:string;slotIndex:number}, expectedRevision: number, now: number): number {
@@ -395,17 +441,29 @@ export class AppEngine {
     if (command.type === 'mode') {
       if (command.mode !== 'AUTO' || this.director.mode !== 'AUTO') this.stopAutoWide('MANUAL_OVERRIDE');
       this.pendingManual=null;this.director.setMode(command.mode);
+      if(command.mode!=='AUTO'&&this.camera.reaction){
+        // HOLD fixes the picture that is actually on air, including a partly
+        // completed entrance. The renderer samples this immutable frozen time.
+        this.camera={...this.camera,id:this.camera.id+1,reason:'MANUAL_OVERRIDE',reaction:{...this.camera.reaction,
+          frozenAtMs:this.camera.reaction.frozenAtMs??Math.min(this.now,this.camera.reaction.endMs)}};
+        this.director.manual(this.camera.shot,this.now,this.studio.direction?.manualReturnSeconds??10);
+      }else if(command.mode==='AUTO'&&this.camera.reaction){
+        const shot=this.reactions.current?this.director.current():this.camera.shot;
+        this.camera=this.protect(planCamera(this.camera,shot,'AUTO_RESUMED',this.byUser(),this.layout.straightLength,this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
+      }
+      this.reactions.reset(this.now);
     }
     else if (command.type === 'shot') {
       if (command.shot.userIds.some(id => this.membership.participants.get(id)?.presence !== 'present' || !this.byUser().has(id))) throw new Error('TARGET_NOT_PRESENT');
       if (command.shot.kind === 'TWO_SHOT'||command.shot.kind==='SPLIT') throw new Error('MANUAL_PAIR_NOT_AVAILABLE');
+      const wasReaction=!!this.camera.reaction;this.reactions.reset(this.now);
       if(this.now<this.layoutHoldUntil){
         // Keep the operator's latest request instead of silently losing it to the safety wide.
         this.pendingManual=structuredClone(command.shot);if(this.director.mode!=='HOLD')this.director.setMode('MANUAL');
       }else{
         this.resetAutoWide();
         this.pendingManual=null;const decision=this.director.manual(command.shot,this.now,this.studio.direction?.manualReturnSeconds??10);
-        if(decision.changed || command.shot.kind==='WIDE')this.camera=this.protect(planCamera(this.camera,decision.shot,decision.reason,this.byUser(),this.layout.straightLength,this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
+        if(decision.changed || wasReaction || command.shot.kind==='WIDE')this.camera=this.switchCamera(planCamera(this.camera,decision.shot,decision.reason,this.byUser(),this.layout.straightLength,this.now,this.avatarExtents(),this.layout.offsetZ??0,this.studio.direction??DEFAULT_DIRECTION));
       }
     } else if(command.type==='seat-move'){
       if(!this.channel)throw new Error('NO_CHANNEL');

@@ -23,10 +23,12 @@ export function validatePost(value:unknown):PostSettings {
 }
 export function hasPostEffects(p:PostSettings):boolean{return p.enabled&&(Math.abs(p.saturation-1)>.00001||Math.abs(p.contrast-1)>.00001||(p.bloom&&p.bloomStrength>0)||(p.dof&&p.maxBlur>0&&p.aperture>0));}
 export interface FocusBand {distance:number;range:number}
-/** Bokeh depth is view-axis depth, not Euclidean distance. Cover both subjects in a TWO_SHOT. */
-export function resolvePostFocus(p:PostSettings,pose:CameraPose,subjects:readonly Vec3[]):FocusBand {
+/** Bokeh depth is view-axis depth, not Euclidean distance. An animated view
+ * supplies its actual forward direction in the same coordinates as the pose. */
+export function resolvePostFocus(p:PostSettings,pose:CameraPose,subjects:readonly Vec3[],viewDirection?:Vec3):FocusBand {
  if(p.focusMode==='manual')return {distance:p.focusDistance,range:p.focusRange};
- const eye=new Vector3().fromArray(pose.position),forward=new Vector3().fromArray(pose.target).sub(eye).normalize();
+ const eye=new Vector3().fromArray(pose.position);
+ const forward=viewDirection?new Vector3().fromArray(viewDirection).normalize():new Vector3().fromArray(pose.target).sub(eye).normalize();
  const depths=subjects.map(point=>new Vector3().fromArray(point).sub(eye).dot(forward)).filter(d=>Number.isFinite(d)&&d>.05);
  if(!depths.length)depths.push(Math.max(.1,new Vector3().fromArray(pose.target).distanceTo(eye)));
  const lo=Math.min(...depths),hi=Math.max(...depths),distance=(lo+hi)/2+(p.focusMode==='behind'?p.focusOffset:0);

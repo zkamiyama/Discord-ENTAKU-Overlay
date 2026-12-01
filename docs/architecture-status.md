@@ -26,6 +26,10 @@
 
 ライブラリはThree.js 0.187.0、Spark 2.4.0、fflate 0.8.3に加え、MFMを静的テキストへ変換するため`mfm-js 0.28.0`を使用する。保存はBun 1.4.4標準の`bun:sqlite`を使う。[ADR 0026](adr/0026-state-stream-and-resource-ownership.md)、[ADR 0027](adr/0027-durable-settings-and-command-transactions.md)、[ADR 0028](adr/0028-render-generation-and-screen-halo.md)、[ADR 0029](adr/0029-public-hashtag-cards.md)、[ADR 0030](adr/0030-tilted-cards-and-phrase-moderation.md)、[ADR 0031](adr/0031-screen-parallel-cards.md)に判断と代替案を記録した。
 
+通常のカット切り替えは瞬時、左IN、右IN、ズームINの4種類から選び、動く3種類は500msで目標構図に静止する。左右INはカメラの角度を動かし、ズームINは光学ズームを使う。隣接する人物間と関連する1人・2人構図の間では既存の長いMOVE補間を保つ。自動ワイドの俯瞰ループも維持する。[ADR 0040](adr/0040-camera-switch-entrances.md)に選択、描画、検証範囲を記載する。
+
+発話開始の確認は0.5秒、終了確認は0.8秒、その後の猶予は1.5秒、主話者の集計期間は3秒を初期値とする。AUTOで同じ人の実発話が15秒続くと、聞き手の顔アップか、発話者と聞き手を含む引きの構図を約5秒挟む。会話の判定は続け、発話の構図が変わればそちらを優先する。肩なめを除く顔アップは1.3倍寄せ、引きのリアクションだけ微小な角度の揺れを続ける。設定、固定、復帰、状態の所有は[ADR 0041](adr/0041-live-conversation-direction.md)に記載する。
+
 ## 障害時の動作
 
 差分の連番が途切れた場合は最後の確定状態を残し、全状態を要求する。同期が戻るまで編集コマンドは送らない。接続の置換で古いHTTP要求とハンドラーを終了し、成功したか不明な変更操作を自動再送しない。最初の状態を待つ間はSTATE_WAITING、同期を失った場合はSTATE_STALEを報告する。

@@ -2,7 +2,7 @@ import {adjacentSeats} from '../geometry/seat-relations.ts';
 import {DEFAULT_DIRECTION,type DirectionSettings} from '../studio/direction.ts';
 import {plateFramePoints} from '../geometry/desk-props.ts';
 import {QuadraticBezierCurve3,Vector3,MathUtils,PerspectiveCamera} from 'three';
-import {chooseComposition,subjectsVisible} from './camera-composition.ts';
+import {chooseComposition,subjectsVisible,type Composition} from './camera-composition.ts';
 import type { CameraPlan, CameraPose, SeatTransform, Shot, SplitPanel, Vec3 } from '../contracts/domain.ts';
 import { TABLE } from './defaults.ts';
 import { perimeter, pointAtDistance } from '../geometry/capsule.ts';
@@ -131,7 +131,7 @@ export function avatarFramePoints(seat:SeatTransform,extent:AvatarExtent):Vec3[]
   points.push(...plateFramePoints(seat));
   return points;
 }
-function cleanShotPose(shot: Shot, byUser: ReadonlyMap<string,SeatTransform>, straightLength:number, extents: ReadonlyMap<string,AvatarExtent> = new Map(),offsetZ=0,settings:DirectionSettings=DEFAULT_DIRECTION,aspect=16/9): CameraPose {
+export function cleanShotPose(shot: Shot, byUser: ReadonlyMap<string,SeatTransform>, straightLength:number, extents: ReadonlyMap<string,AvatarExtent> = new Map(),offsetZ=0,settings:DirectionSettings=DEFAULT_DIRECTION,aspect=16/9): CameraPose {
   if(shot.kind==='WIDE') return widePose(straightLength,extents.values(),offsetZ,settings.wideHeightRatio,wideFaces(byUser,extents),settings.nearClip);
   const a=byUser.get(shot.userIds[0]); if(!a) return widePose(straightLength,extents.values(),offsetZ,settings.wideHeightRatio,wideFaces(byUser,extents),settings.nearClip);
   if(shot.kind==='TWO_SHOT') {const b=byUser.get(shot.userIds[1]);return b?pairPose(a,b,shot.userIds.flatMap(id=>extents.has(id)?[extents.get(id)!]:[]),settings.portraitFov)??widePose(straightLength,extents.values(),offsetZ,settings.wideHeightRatio,wideFaces(byUser,extents),settings.nearClip):widePose(straightLength,extents.values(),offsetZ,settings.wideHeightRatio,wideFaces(byUser,extents),settings.nearClip);}
@@ -154,18 +154,21 @@ export function splitPanelCameras(ids:readonly [string,string],byUser:ReadonlyMa
  for(const userId of ids){
   const shot:Shot={kind:'SINGLE',userIds:[userId]};
   const clean=cleanShotPose(shot,byUser,straightLength,extents,offsetZ,settings,8/9);
-  const selected=chooseComposition(shot,byUser,extents,clean,settings.portraitFov,moderatorRearLimit(straightLength,offsetZ),settings.nearClip,8/9);
+  const selected=chooseComposition(shot,byUser,extents,clean,settings.portraitFov,moderatorRearLimit(straightLength,offsetZ),settings.nearClip,8/9,{closeupScale:settings.closeupScale});
   if(selected.visibilityReason==='NO_CLEAR_COMPOSITION'||selected.visibilityReason==='TARGET_UNAVAILABLE')return null;
   panels.push({userId,pose:selected.pose,foregroundUserId:selected.foregroundUserId,visibilityReason:selected.visibilityReason});
  }
  return panels as [SplitPanel,SplitPanel];
 }
 export function shotPose(shot:Shot,byUser:ReadonlyMap<string,SeatTransform>,straightLength:number,extents:ReadonlyMap<string,AvatarExtent>=new Map(),offsetZ=0,settings:DirectionSettings=DEFAULT_DIRECTION):CameraPose {
- const selected=chooseComposition(shot,byUser,extents,cleanShotPose(shot,byUser,straightLength,extents,offsetZ,settings),settings.portraitFov,moderatorRearLimit(straightLength,offsetZ),settings.nearClip);
+ const selected=chooseComposition(shot,byUser,extents,cleanShotPose(shot,byUser,straightLength,extents,offsetZ,settings),settings.portraitFov,moderatorRearLimit(straightLength,offsetZ),settings.nearClip,16/9,{closeupScale:settings.closeupScale});
  return selected.visibilityReason==='NO_CLEAR_COMPOSITION'?widePose(straightLength,extents.values(),offsetZ,settings.wideHeightRatio,wideFaces(byUser,extents),settings.nearClip):selected.pose;
 }
 export function samplePlan(plan:CameraPlan,now:number):CameraPose {
-  if(plan.durationMs===0||now>=plan.startMs+plan.durationMs)return plan.to;
+  now=plan.reaction?.frozenAtMs??now;
+  // Entrance motion changes the selected camera's angles/lens in the renderer;
+  // existing physical MOVE plans keep their original shared interpolation.
+  if(plan.switchStyle!==undefined||plan.durationMs===0||now>=plan.startMs+plan.durationMs)return plan.to;
   if(now<=plan.startMs)return plan.from;
   const t=MathUtils.clamp((now-plan.startMs)/plan.durationMs,0,1),s=MathUtils.smootherstep(t,0,1);
   const position=plan.via?new QuadraticBezierCurve3(new Vector3().fromArray(plan.from.position),new Vector3().fromArray(plan.via),new Vector3().fromArray(plan.to.position)).getPoint(s).toArray() as [number,number,number]:lerp(plan.from.position,plan.to.position,s);
@@ -178,11 +181,15 @@ export function planCamera(previous:CameraPlan,shot:Shot,reason:string,byUser:Re
     const wide=widePose(straightLength,extents.values(),offsetZ,settings.wideHeightRatio,wideFaces(byUser,extents),settings.nearClip);
     return {id:previous.id+1,shot:panels?shot:{kind:'WIDE',userIds:[]},reason,transition:'CUT',from:samplePlan(previous,now),to:wide,startMs:now,durationMs:0,composition:panels?'SPLIT':'WIDE',...(panels?{panels}:{visibilityReason:'NO_CLEAR_COMPOSITION'})};
   }
-  const selected=chooseComposition(shot,byUser,extents,cleanShotPose(shot,byUser,straightLength,extents,offsetZ,settings),settings.portraitFov,moderatorRearLimit(straightLength,offsetZ),settings.nearClip);
+  const selected=chooseComposition(shot,byUser,extents,cleanShotPose(shot,byUser,straightLength,extents,offsetZ,settings),settings.portraitFov,moderatorRearLimit(straightLength,offsetZ),settings.nearClip,16/9,{closeupScale:settings.closeupScale});
   if(selected.visibilityReason==='NO_CLEAR_COMPOSITION'){
     const from=samplePlan(previous,now),to=widePose(straightLength,extents.values(),offsetZ,settings.wideHeightRatio,wideFaces(byUser,extents),settings.nearClip);
     return {id:previous.id+1,shot:{kind:'WIDE',userIds:[]},reason,transition:'CUT',from,to,startMs:now,durationMs:0,composition:'WIDE',visibilityReason:'NO_CLEAR_COMPOSITION'};
   }
+  return planCompositionTransition(previous,shot,reason,selected,byUser,straightLength,now,extents,offsetZ,settings);
+}
+/** Keep the existing physical MOVE policy shared by ordinary and reaction views. */
+export function planCompositionTransition(previous:CameraPlan,shot:Shot,reason:string,selected:Composition,byUser:ReadonlyMap<string,SeatTransform>,straightLength:number,now:number,extents:ReadonlyMap<string,AvatarExtent>=new Map(),offsetZ=0,settings:DirectionSettings=DEFAULT_DIRECTION):CameraPlan {
   const from=samplePlan(previous,now),to=selected.pose;
   const rear=moderatorRearLimit(straightLength,offsetZ);
   let durationMs=0,via:Vec3|undefined;

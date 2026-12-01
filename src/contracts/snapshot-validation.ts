@@ -2,6 +2,7 @@ import {validateProfile} from '../assets/avatar-profile.ts';
 import {validateSession} from '../domain/seat-allocator.ts';
 import {validateStudioScene} from '../studio/manifest.ts';
 import type {AppSnapshot} from './domain.ts';
+import {CAMERA_SWITCH_DURATION_MS,CAMERA_SWITCH_STYLES} from '../domain/camera-switch.ts';
 
 type Validator=(value:unknown)=>boolean;
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -27,7 +28,14 @@ function pose(v:unknown):boolean {
 }
 function camera(v:unknown):boolean {
  return record(v)&&integer(v.id)&&shot(v.shot)&&string(v.reason)&&oneOf(v.transition,['CUT','MOVE'])&&
+  optional(v.switchStyle,s=>oneOf(s,CAMERA_SWITCH_STYLES))&&
+  (v.switchStyle===undefined||(v.switchStyle==='CUT'?v.transition==='CUT'&&v.durationMs===0:v.transition==='MOVE'&&v.durationMs===CAMERA_SWITCH_DURATION_MS))&&
   pose(v.from)&&pose(v.to)&&number(v.startMs)&&nonnegative(v.durationMs)&&optional(v.via,vector)&&
+  optional(v.reaction,r=>record(r)&&id(r.speakerUserId)&&oneOf(r.kind,['CLOSE','WIDE'])&&
+   number(r.endMs)&&r.endMs>(v.startMs as number)+(v.durationMs as number)&&
+   optional(r.frozenAtMs,t=>number(t)&&t>=(v.startMs as number)&&t<=(r.endMs as number))&&
+   record(v.shot)&&(r.kind==='CLOSE'?v.shot.kind==='SINGLE'&&(v.shot.userIds as string[])[0]!==r.speakerUserId:
+    v.shot.kind==='WIDE'||v.shot.kind==='TWO_SHOT'&&(v.shot.userIds as string[]).includes(r.speakerUserId as string)))&&
   optional(v.studioHidden,boolean)&&optional(v.panels,p=>Array.isArray(p)&&p.length===2&&p.every(
    panel=>record(panel)&&id(panel.userId)&&pose(panel.pose)&&optional(panel.foregroundUserId,id)&&optional(panel.visibilityReason,string)))&&
   optional(v.composition,x=>oneOf(x,['SPLIT','WIDE','SINGLE_OTS','SINGLE_CLEAN','TWO_SHOT','MODERATOR_SINGLE','MODERATOR_TWO']))&&

@@ -10,8 +10,25 @@ import type {ImageAvatarProfile} from '../../src/assets/avatar-profile.ts';
 import {AppEngine} from '../../src/domain/engine.ts';
 import {capturePreset} from '../../src/presets/schema.ts';
 import {newSession} from '../../src/domain/seat-allocator.ts';
+import {DEFAULT_DIRECTION} from '../../src/studio/direction.ts';
 
 async function opened(directory:string):Promise<SettingsStore>{const store=new SettingsStore(directory);await store.initialize();return store;}
+
+test('older saved direction settings retain explicit timings and receive missing reaction defaults on restart',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'entaku-direction-upgrade-'));
+  try{
+    const store=await opened(dir),before=store.snapshot();
+    const older={manualReturnSeconds:20,portraitFov:25,wideHeightRatio:.6,nearClip:.2,splitEnabled:false,startGraceSeconds:1.5,endConfirmSeconds:2.5,endGraceSeconds:5,leadershipWindowSeconds:10};
+    // Emulate a canonical settings document written before reaction settings existed.
+    const db=new Database(join(dir,'settings.sqlite'));
+    try{db.query('UPDATE settings SET document=? WHERE id=1').run(JSON.stringify({...before,studio:{...before.studio,direction:older}}));}finally{db.close(true);}
+    const restarted=await opened(dir),upgraded=restarted.snapshot();
+    expect(upgraded.studio.direction).toEqual({...DEFAULT_DIRECTION,...older});
+    const direction={...upgraded.studio.direction!,reactionIntervalSeconds:0,reactionDurationSeconds:7,closeupScale:1.6,reactionWideScale:1.4,reactionHandheldDegrees:0};
+    restarted.commit({...upgraded,studio:{...upgraded.studio,direction}});
+    expect((await opened(dir)).snapshot().studio.direction).toEqual(direction);
+  }finally{await rm(dir,{recursive:true,force:true,maxRetries:5});}
+});
 
 test('three legacy settings files import once, retain original bytes and become one authoritative document',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'entaku-settings-import-'));
