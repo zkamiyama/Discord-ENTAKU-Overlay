@@ -37,6 +37,31 @@ test('all switch styles preserve camera position and settle exactly at 500ms',()
  }
 });
 
+test('selected strength and speed scale the entrance and restore the exact rest camera at their endpoint',()=>{
+ for(const style of ['LEFT_IN','RIGHT_IN','ZOOM_IN'] as const){
+  for(const amplitude of [.5,1,1.5])for(const speed of [.5,1,1.5,1.17]){
+   const p={...plan(style),switchAmplitude:amplitude,durationMs:500/speed};
+   const camera=new PerspectiveCamera(30,16/9,.15,1000);
+   render(camera,plan('CUT'),0);const rest=camera.quaternion.toArray(),projection=camera.projectionMatrix.toArray();
+   for(const progress of [0,.2,.4,.85,.999]){
+    const frame=sampleCameraSwitch(p,p.startMs+p.durationMs*progress);
+    const baseline=sampleCameraSwitch(plan(style),p.startMs+500*progress);
+    expect(frame.progress).toBeCloseTo(progress,12);
+    for(const axis of ['pan','tilt','roll'] as const)expect(frame[axis]).toBeCloseTo(baseline[axis]*amplitude,12);
+    expect(1/frame.zoom-1).toBeCloseTo((1/baseline.zoom-1)*amplitude,12);
+    render(camera,p,p.durationMs*progress);
+    expect(camera.position.toArray()).toEqual([...p.to.position]);
+    expect(camera.projectionMatrix.elements[5]).toBeCloseTo(projection[5]!*frame.zoom,12);
+   }
+   for(const elapsed of [p.durationMs,p.durationMs+100,10000]){
+    render(camera,p,elapsed);
+    expect(sampleCameraSwitch(p,p.startMs+elapsed).progress).toBe(1);
+    expect(camera.quaternion.toArray()).toEqual(rest);expect(camera.projectionMatrix.toArray()).toEqual(projection);
+   }
+  }
+ }
+});
+
 test('left and right enter from opposite angles, cross the target and damp their recoil',()=>{
  const camera=new PerspectiveCamera(30,16/9,.15,1000),point=new Vector3(0,1,0);
  const projected=(style:CameraSwitchStyle,time:number)=>{render(camera,plan(style),time);return point.clone().project(camera).x;};
@@ -125,13 +150,13 @@ test('a wide reaction has bounded angular drift throughout the cut, without movi
 });
 
 test('reaction drift freezes with HOLD and clears for a closeup, disable, safety or replacement',()=>{
- const p:CameraPlan={...plan('LEFT_IN'),shot:{kind:'TWO_SHOT',userIds:['100','200']},
+ const p:CameraPlan={...plan('LEFT_IN'),switchAmplitude:1.4,durationMs:800,shot:{kind:'TWO_SHOT',userIds:['100','200']},
   reaction:{speakerUserId:'100',kind:'WIDE',endMs:6500}};
  const frozen={...p,id:p.id+1,reaction:{...p.reaction!,frozenAtMs:1250}};
  const held=sampleCameraSwitch(frozen,1250);
  expect(held).toEqual(sampleCameraSwitch(p,1250));
  for(const now of [1600,6500,90000])expect(sampleCameraSwitch(frozen,now)).toEqual(held);
- expect(held.handheld).toBeDefined();expect(held.progress).toBe(.5);
+ expect(held.handheld).toBeDefined();expect(held.progress).toBe(250/800);
  for(const blocked of [
   {...p,reaction:{...p.reaction!,kind:'CLOSE' as const}},
   {...p,studioHidden:true}, {...p,safetyReason:'STUDIO_SHOT_BLOCKED'},

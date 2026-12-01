@@ -85,14 +85,16 @@ async function controlledOverlay(page:Page){
  await page.goto('/overlay');const scene=page.locator('#scene');
  await expect(scene).toHaveAttribute('data-studio-status','READY');
  await expect(scene).toHaveAttribute('data-camera-switch','CUT');
- const wait=async(style:CameraSwitchStyle,elapsed:number,target:CameraPose)=>{
+ const wait=async(style:CameraSwitchStyle,target:CameraPose)=>{
+  const camera=state!.camera,at=state!.serverNowMs;
+  const progress=style==='CUT'||at>=camera.startMs+camera.durationMs?1:(at-camera.startMs)/camera.durationMs;
   await expect(scene).toHaveAttribute('data-camera-switch',style);
-  await expect(scene).toHaveAttribute('data-camera-switch-progress',String(style==='CUT'?1:Math.min(1,elapsed/500)));
+  await expect(scene).toHaveAttribute('data-camera-switch-progress',String(progress));
   await expect(scene).toHaveAttribute('data-camera-local-position',target.position.join(','));
   return frame(scene);
  };
  return {scene,errors,
-  async start(style:CameraSwitchStyle,target=pose,split=false){
+  async start(style:CameraSwitchStyle,target=pose,split=false,variation?:{amplitude:number;speed:number}){
    const current=state!;const ids=current.participants.slice(0,2).map(person=>person.userId);
    const panels:[SplitPanel,SplitPanel]=[
     {userId:ids[0]!,pose:{position:[-2.2,1.9,4.7],target:[-.65,1.1,0],fov:37}},
@@ -101,15 +103,16 @@ async function controlledOverlay(page:Page){
    const shot:CameraPlan['shot']=split?{kind:'SPLIT',userIds:[ids[0]!,ids[1]!]}:{kind:'SINGLE',userIds:[ids[0]!]};
    const startMs=current.serverNowMs+1000;
    state={...current,serverNowMs:startMs,decision:{...current.decision,shot},camera:{id:current.camera.id+1,shot,reason:'Browser fixture',
-    transition:style==='CUT'?'CUT':'MOVE',switchStyle:style,from:target,to:target,startMs,durationMs:style==='CUT'?0:500,
+    transition:style==='CUT'?'CUT':'MOVE',switchStyle:style,switchAmplitude:variation?.amplitude,
+    from:target,to:target,startMs,durationMs:style==='CUT'?0:500/(variation?.speed??1),
     ...(split?{panels,composition:'SPLIT' as const}:{composition:'SINGLE_CLEAN' as const})}};
-   emit();const rendered=await wait(style,0,target);
+   emit();const rendered=await wait(style,target);
    await expect(scene).toHaveAttribute('data-split-count',split?'2':'1');
    return {rendered,panels};
   },
   async sample(elapsed:number){
    state={...state!,serverNowMs:state!.camera.startMs+elapsed};emit();
-   return wait(state.camera.switchStyle??'CUT',elapsed,state.camera.to);
+   return wait(state.camera.switchStyle??'CUT',state.camera.to);
   },
   async physicalMove(elapsed:number){
    const current=state!;
@@ -148,6 +151,30 @@ test('all four entrances render at a fixed camera position and settle exactly at
   if(style!=='CUT')expect(samples.at(-1)!.progress).toBe(.998);
   const settled=await control.sample(500);expectRest(settled,rest);
   const later=await control.sample(1000);expectRest(later,rest);expect(later.quaternion).toEqual(settled.quaternion);
+ }
+ expect(control.errors).toEqual([]);
+});
+
+test('variable strength and speed reach the real program and split cameras and settle on their selected clock',async({page})=>{
+ const control=await controlledOverlay(page);
+ for(const split of [false,true])for(const style of ['LEFT_IN','RIGHT_IN','ZOOM_IN'] as const){
+  const strengths:number[]=[];
+  for(const variation of [{amplitude:.5,speed:1.5},{amplitude:1.5,speed:.5}]){
+   const duration=500/variation.speed,{rendered:start,panels}=await control.start(style,pose,split,variation);
+   const rests=split?panels.map(panel=>restingCamera(panel.pose,8/9)):[restingCamera(pose)];
+   const views=split?start.split:[start];expect(views).toHaveLength(rests.length);
+   for(const view of views){
+    expect(view.zoom).toBeCloseTo(style==='ZOOM_IN'?1/(1+.12*variation.amplitude):1,12);
+   }
+   const first=views[0]!;
+   strengths.push(style==='ZOOM_IN'?1/first.zoom-1:Math.abs(2*Math.asin(localYaw(first,rests[0]!))));
+   const middle=await control.sample(duration/2);expect(middle.progress).toBeCloseTo(.5,10);
+   const nearEnd=await control.sample(duration-1);expect(nearEnd.progress).toBeLessThan(1);
+   const settled=await control.sample(duration);expect(settled.progress).toBe(1);
+   (split?settled.split:[settled]).forEach((view,index)=>expectRest(view,rests[index]!));
+   if(split)expect(middle.split[0]!.zoom).toBe(middle.split[1]!.zoom);
+  }
+  expect(strengths[1]!/strengths[0]!).toBeCloseTo(3,10);
  }
  expect(control.errors).toEqual([]);
 });

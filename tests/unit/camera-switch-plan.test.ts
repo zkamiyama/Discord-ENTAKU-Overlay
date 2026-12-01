@@ -2,7 +2,7 @@ import {expect,test} from 'bun:test';
 import type {CameraPlan,CameraSwitchStyle,Shot} from '../../src/contracts/domain.ts';
 import {AppEngine} from '../../src/domain/engine.ts';
 import {planCamera,samplePlan,shotPose,widePose} from '../../src/domain/camera-planner.ts';
-import {CAMERA_SWITCH_DURATION_MS,CAMERA_SWITCH_STYLES,chooseCameraSwitchStyle,withCameraSwitch} from '../../src/domain/camera-switch.ts';
+import {CAMERA_SWITCH_DURATION_MS,CAMERA_SWITCH_MIN_DURATION_MS,CAMERA_SWITCH_MAX_DURATION_MS,CAMERA_SWITCH_STYLES,chooseCameraSwitchStyle,withCameraSwitch} from '../../src/domain/camera-switch.ts';
 import {makeLayout} from '../../src/geometry/capsule.ts';
 import {demoEvents} from '../../src/replay/demo.ts';
 import {protectStudioCamera} from '../../src/studio/camera-safety.ts';
@@ -33,7 +33,7 @@ test('shot style selection is stateless, reproducible and evenly covers all four
  expect(sequence('live-epoch').some((style,i,all)=>i>=4&&style!==all[i-4])).toBe(true);
 });
 
-test('each selected entrance has a fixed destination and the exact switch duration',()=>{
+test('each selected entrance has a fixed destination and bounded strength and duration',()=>{
  const seen=new Set<CameraSwitchStyle>();
  for(let id=1;id<=100;id++){
   const original=cut(id),before=structuredClone(original),plan=withCameraSwitch(original,'switch-test');
@@ -41,10 +41,41 @@ test('each selected entrance has a fixed destination and the exact switch durati
   seen.add(plan.switchStyle!);
   expect(plan.from).toBe(original.to);expect(plan.to).toBe(original.to);expect(plan.via).toBeUndefined();
   expect(plan.transition).toBe(plan.switchStyle==='CUT'?'CUT':'MOVE');
-  expect(plan.durationMs).toBe(plan.switchStyle==='CUT'?0:CAMERA_SWITCH_DURATION_MS);
-  for(const now of [1000,1125,1250,1499,1500,2000])expect(samplePlan(plan,now)).toBe(original.to);
+  if(plan.switchStyle==='CUT'){
+   expect(plan.durationMs).toBe(0);expect(plan.switchAmplitude).toBeUndefined();
+  }else{
+   expect(plan.durationMs).toBeGreaterThanOrEqual(CAMERA_SWITCH_MIN_DURATION_MS);
+   expect(plan.durationMs).toBeLessThanOrEqual(CAMERA_SWITCH_MAX_DURATION_MS);
+   expect(plan.switchAmplitude!).toBeGreaterThanOrEqual(.5);expect(plan.switchAmplitude!).toBeLessThanOrEqual(1.5);
+  }
+  expect(withCameraSwitch(original,'switch-test')).toEqual(plan);
+  for(const now of [1000,1000+plan.durationMs/2,1000+plan.durationMs,2000])expect(samplePlan(plan,now)).toBe(original.to);
  }
  expect([...seen].sort()).toEqual([...CAMERA_SWITCH_STYLES].sort());
+});
+
+test('strength and speed vary independently across the full range for every moving style',()=>{
+ const values=new Map<CameraSwitchStyle,{amplitudes:number[];speeds:number[];combinations:Set<string>}>();
+ for(let id=1;id<=4000;id++){
+  const plan=withCameraSwitch(cut(id),'variation-test');
+  if(plan.switchStyle==='CUT')continue;
+  const amplitude=plan.switchAmplitude!,speed=CAMERA_SWITCH_DURATION_MS/plan.durationMs;
+  const entry=values.get(plan.switchStyle!)??{amplitudes:[],speeds:[],combinations:new Set<string>()};
+  entry.amplitudes.push(amplitude);entry.speeds.push(speed);
+  entry.combinations.add(`${amplitude<1}:${speed<1}`);values.set(plan.switchStyle!,entry);
+ }
+ expect(values.size).toBe(3);
+ for(const entry of values.values()){
+  for(const samples of [entry.amplitudes,entry.speeds]){
+   expect(Math.min(...samples)).toBeGreaterThanOrEqual(.5);expect(Math.min(...samples)).toBeLessThan(.55);
+   expect(Math.max(...samples)).toBeGreaterThan(1.45);expect(Math.max(...samples)).toBeLessThanOrEqual(1.5);
+   expect(new Set(samples).size).toBeGreaterThan(900);
+  }
+  expect(entry.combinations.size).toBe(4);
+ }
+ const sequence=(seed:string)=>Array.from({length:32},(_,id)=>withCameraSwitch(cut(id),seed));
+ expect(sequence('variation-test')).toEqual(sequence('variation-test'));
+ expect(sequence('another-live-run')).not.toEqual(sequence('variation-test'));
 });
 
 test('safe adjacent and related pair moves retain their complete long interpolation',()=>{

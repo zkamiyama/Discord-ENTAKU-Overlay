@@ -2,7 +2,7 @@ import {validateProfile} from '../assets/avatar-profile.ts';
 import {validateSession} from '../domain/seat-allocator.ts';
 import {validateStudioScene} from '../studio/manifest.ts';
 import type {AppSnapshot} from './domain.ts';
-import {CAMERA_SWITCH_DURATION_MS,CAMERA_SWITCH_STYLES} from '../domain/camera-switch.ts';
+import {CAMERA_SWITCH_MIN_DURATION_MS,CAMERA_SWITCH_MAX_DURATION_MS,CAMERA_SWITCH_MIN_SCALE,CAMERA_SWITCH_MAX_SCALE,CAMERA_SWITCH_STYLES} from '../domain/camera-switch.ts';
 
 type Validator=(value:unknown)=>boolean;
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -29,7 +29,9 @@ function pose(v:unknown):boolean {
 function camera(v:unknown):boolean {
  return record(v)&&integer(v.id)&&shot(v.shot)&&string(v.reason)&&oneOf(v.transition,['CUT','MOVE'])&&
   optional(v.switchStyle,s=>oneOf(s,CAMERA_SWITCH_STYLES))&&
-  (v.switchStyle===undefined||(v.switchStyle==='CUT'?v.transition==='CUT'&&v.durationMs===0:v.transition==='MOVE'&&v.durationMs===CAMERA_SWITCH_DURATION_MS))&&
+  optional(v.switchAmplitude,a=>number(a)&&a>=CAMERA_SWITCH_MIN_SCALE&&a<=CAMERA_SWITCH_MAX_SCALE)&&
+  (v.switchStyle===undefined||(v.switchStyle==='CUT'?v.transition==='CUT'&&v.durationMs===0:
+   v.transition==='MOVE'&&number(v.durationMs)&&v.durationMs>=CAMERA_SWITCH_MIN_DURATION_MS&&v.durationMs<=CAMERA_SWITCH_MAX_DURATION_MS))&&
   pose(v.from)&&pose(v.to)&&number(v.startMs)&&nonnegative(v.durationMs)&&optional(v.via,vector)&&
   optional(v.reaction,r=>record(r)&&id(r.speakerUserId)&&oneOf(r.kind,['CLOSE','WIDE'])&&
    number(r.endMs)&&r.endMs>(v.startMs as number)+(v.durationMs as number)&&

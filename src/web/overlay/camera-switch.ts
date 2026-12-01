@@ -1,6 +1,5 @@
 import {MathUtils, type PerspectiveCamera} from 'three';
 import type {CameraPlan, CameraSwitchStyle} from '../../contracts/domain.ts';
-import {CAMERA_SWITCH_DURATION_MS} from '../../domain/camera-switch.ts';
 import {DEFAULT_DIRECTION,type DirectionSettings} from '../../studio/direction.ts';
 
 export interface CameraSwitchFrame {
@@ -20,13 +19,13 @@ export interface CameraSwitchFrame {
 function sampleEntrance(plan:CameraPlan|undefined,now:number):CameraSwitchFrame {
  const style=plan?.switchStyle??'CUT';
  const rest={style,progress:1,pan:0,tilt:0,roll:0,zoom:1};
- if(!plan||style==='CUT'||plan.safetyReason||plan.studioHidden)return rest;
- const progress=MathUtils.clamp((now-plan.startMs)/CAMERA_SWITCH_DURATION_MS,0,1);
+ if(!plan||style==='CUT'||plan.safetyReason||plan.studioHidden||plan.durationMs<=0||now>=plan.startMs+plan.durationMs)return rest;
+ const progress=MathUtils.clamp((now-plan.startMs)/plan.durationMs,0,1),amplitude=plan.switchAmplitude??1;
  if(progress>=1)return rest;
- if(style==='ZOOM_IN')return {...rest,progress,zoom:1/(1+.12*(1-MathUtils.smootherstep(progress,0,1)))};
+ if(style==='ZOOM_IN')return {...rest,progress,zoom:1/(1+.12*amplitude*(1-MathUtils.smootherstep(progress,0,1)))};
  // A finite envelope gives a small overshoot and counter-recoil, with zero
- // displacement, velocity and acceleration at the exact half-second endpoint.
- const envelope=(1-progress)**3,phase=2*Math.PI*progress,direction=style==='LEFT_IN'?1:-1;
+ // displacement, velocity and acceleration at the selected endpoint.
+ const envelope=amplitude*(1-progress)**3,phase=2*Math.PI*progress,direction=style==='LEFT_IN'?1:-1;
  return {style,progress,pan:direction*envelope*Math.cos(phase),
   tilt:envelope*Math.sin(phase*1.5),roll:direction*envelope*Math.sin(phase),zoom:1};
 }

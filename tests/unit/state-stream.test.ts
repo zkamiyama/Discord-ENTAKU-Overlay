@@ -76,10 +76,24 @@ test('camera entrances survive full snapshots and deltas while malformed styles 
   const delta=JSON.parse(sender.publish(next).delta!);
   for(const invalid of [
    {...next.camera,switchStyle:'ROLL'}, {...next.camera,switchStyle:12},
-   {...next.camera,durationMs:750},
+   {...next.camera,durationMs:1001}, {...next.camera,durationMs:333},
+   ...[.49,1.51,0,null,'1',NaN,Infinity].map(switchAmplitude=>({...next.camera,switchAmplitude})),
    {...next.camera,transition:style==='CUT'?'MOVE':'CUT'},
   ])expect(receiver.accept({...delta,changes:{...delta.changes,camera:invalid}})).toBeNull();
   expect(receiver.accept(delta)?.camera).toEqual(json(next.camera));
+ }
+});
+
+test('variable entrance strength and speed retain their exact values across full frames and deltas',()=>{
+ for(const style of ['LEFT_IN','RIGHT_IN','ZOOM_IN'] as const){
+  const sender=new StatePublisher(),receiver=new StateReceiver(),state=make();
+  let seq=state.seq;
+  for(const [amplitude,speed] of [[.5,.5],[1.5,1.5],[.8,1.17]] as const){
+   const camera={...state.camera,id:++seq,switchStyle:style,switchAmplitude:amplitude,
+    transition:'MOVE' as const,durationMs:500/speed};
+   const packet=sender.publish({...state,seq,camera});
+   expect(receiver.accept(JSON.parse(packet.delta??packet.full()))?.camera).toEqual(json(camera));
+  }
  }
 });
 
