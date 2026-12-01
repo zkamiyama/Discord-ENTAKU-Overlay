@@ -21,11 +21,22 @@ test('older presets retain explicit direction settings and newly captured reacti
  const older={manualReturnSeconds:30,portraitFov:26,wideHeightRatio:.5,nearClip:.3,splitEnabled:false,startGraceSeconds:1.5,endConfirmSeconds:2.5,endGraceSeconds:5,leadershipWindowSeconds:10};
  const upgraded=validatePreset({...preset,studio:{...preset.studio,direction:older}});
  expect(upgraded.studio.direction).toEqual({...DEFAULT_DIRECTION,...older});
- const direction={...upgraded.studio.direction!,reactionIntervalSeconds:0,reactionDurationSeconds:8,closeupScale:1.7,reactionWideScale:1.35,reactionHandheldDegrees:.6};
+ const direction={...upgraded.studio.direction!,reactionIntervalSeconds:0,reactionDurationSeconds:8,closeupScale:1.7,reactionWideScale:1.35,reactionSlideDistance:.9};
  engine.applyPreset({...upgraded,studio:{...upgraded.studio,direction}},engine.currentRevision,3000);
  const captured=capturePreset(engine.snapshot(),'system');
  expect(captured.studio.direction).toEqual(direction);
  expect(validatePreset(JSON.parse(JSON.stringify(captured))).studio.direction).toEqual(direction);
+});
+test('saved presets with the retired handheld control normalize before application and capture',()=>{
+ for(const old of [0,.3]){
+  const engine=fixture(),preset=capturePreset(engine.snapshot(),'system');
+  const {reactionSlideDistance,...direction}=preset.studio.direction!;
+  const legacy={...preset,studio:{...preset.studio,direction:{...direction,reactionHandheldDegrees:old}}};
+  engine.applyPreset(validatePreset(legacy),engine.currentRevision,3000);
+  const captured=capturePreset(engine.snapshot(),'system');
+  expect(captured.studio.direction?.reactionSlideDistance).toBe(old===0?0:.6);
+  expect(JSON.stringify(captured)).not.toContain('reactionHandheldDegrees');
+ }
 });
 test('file-backed preset list reflects external edits; bad JSON is isolated; create cannot overwrite',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'entaku-presets-'));try{

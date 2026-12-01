@@ -1,17 +1,20 @@
 import {expect,test} from 'bun:test';
+import {Vector3} from 'three';
+import type {CameraPlan,Vec3} from '../../src/contracts/domain.ts';
 import {AppEngine} from '../../src/domain/engine.ts';
 import {samplePlan} from '../../src/domain/camera-planner.ts';
 import {reactionCandidates} from '../../src/domain/reaction-director.ts';
 import {demoEvents} from '../../src/replay/demo.ts';
 import {parseReplay,ReplayPlayer} from '../../src/replay/player.ts';
 import {DEFAULT_DIRECTION,type DirectionSettings} from '../../src/studio/direction.ts';
-import {DEFAULT_STUDIO_SCENE} from '../../src/studio/manifest.ts';
+import {DEFAULT_STUDIO_SCENE,type StudioScene} from '../../src/studio/manifest.ts';
+import {protectStudioCamera} from '../../src/studio/camera-safety.ts';
 import {DEFAULT_EXPOSURE} from '../../src/studio/exposure.ts';
 import {sampleCameraSwitch} from '../../src/web/overlay/camera-switch.ts';
 
-function fixture(epoch='reaction-test',direction:Partial<DirectionSettings>={}):AppEngine {
+function fixture(epoch='reaction-test',direction:Partial<DirectionSettings>={},camera?:StudioScene['camera']):AppEngine {
  const engine=new AppEngine({source:'demo',serverEpoch:epoch,
-  studio:{...structuredClone(DEFAULT_STUDIO_SCENE),direction:{...DEFAULT_DIRECTION,...direction}}});
+  studio:{...structuredClone(DEFAULT_STUDIO_SCENE),direction:{...DEFAULT_DIRECTION,...direction},...(camera?{camera}:{})}});
  for(const event of demoEvents())engine.apply(event);
  engine.tick(2000);return engine;
 }
@@ -66,12 +69,44 @@ test('reaction group pictures retain the existing long shared-camera movement an
  const {engine,plan}=begin('hold');
  expect(plan.reaction?.kind).toBe('WIDE');expect(plan.shot).toEqual({kind:'TWO_SHOT',userIds:['101','100']});
  expect(plan.durationMs).toBeGreaterThanOrEqual(1200);expect(plan.switchStyle).toBeUndefined();
+ expect(plan.reaction?.slideTo).toBeDefined();
  expect(samplePlan(plan,plan.startMs+plan.durationMs/2)).not.toEqual(plan.to);
  speech(engine,'101','inactive',18100);speech(engine,'103','active',18100);engine.tick(18900);
  const interrupted=engine.snapshot();
  expect(interrupted.decision.shot).toEqual({kind:'SINGLE',userIds:['103']});
  expect(interrupted.camera.reaction).toBeUndefined();expect(interrupted.camera.shot).toEqual(interrupted.decision.shot);
  expect(interrupted.camera.startMs).toBeLessThan(plan.reaction!.endMs);
+});
+
+test('the studio checks the entire later slide and chooses shorter safe travel without changing the entrance',()=>{
+ const {plan}=begin('hold'),start=new Vector3(...plan.to.position),end=new Vector3(...plan.reaction!.slideTo!);
+ const axis=end.clone().sub(start).normalize();
+ const blockers=[-1,1].map(sign=>{
+  const center=start.clone().addScaledVector(axis,.45*sign);
+  return {id:`slide-wall-${sign}`,min:center.clone().addScalar(-.015).toArray() as Vec3,max:center.clone().addScalar(.015).toArray() as Vec3};
+ });
+ const scene={...structuredClone(DEFAULT_STUDIO_SCENE),camera:{blockers}};
+ expect(protectStudioCamera(plan,scene,plan.to).safetyReason).toBeUndefined();
+ const full:CameraPlan={...plan,reaction:undefined,via:undefined,from:plan.to,to:{...plan.to,position:plan.reaction!.slideTo!},durationMs:5000};
+ expect(protectStudioCamera(full,scene,plan.to).safetyReason).toBeDefined();
+ const engine=fixture('hold',{},scene.camera);speech(engine,'101','active',3000);engine.tick(3500);engine.tick(18000);
+ const selected=engine.snapshot().camera;
+ expect(selected.to).toEqual(plan.to);expect(selected.durationMs).toBe(plan.durationMs);
+ expect(selected.reaction?.kind).toBe('WIDE');expect(selected.reaction?.slideTo).toBeDefined();
+ const distance=new Vector3(...selected.reaction!.slideTo!).distanceTo(start);
+ expect(distance).toBeGreaterThan(0);expect(distance).toBeLessThan(.6);
+ const short={...full,to:{...selected.to,position:selected.reaction!.slideTo!}};
+ expect(protectStudioCamera(short,scene,plan.to).safetyReason).toBeUndefined();
+});
+
+test('return and delayed return start from the last displayed slide endpoint',()=>{
+ for(const delay of [0,2000]){
+  const {engine,plan}=begin('hold'),at=plan.reaction!.endMs+delay;
+  const endpoint=samplePlan(plan,at);expect(endpoint.position).toEqual(plan.reaction!.slideTo!);
+  engine.tick(at);const returned=engine.snapshot().camera;
+  expect(returned.reaction).toBeUndefined();expect(returned.from).toEqual(endpoint);
+  expect(returned.reason).toBe('REACTION_RETURN');
+ }
 });
 
 test('brief interjections preserve the real leader and the current reaction',()=>{
@@ -102,21 +137,24 @@ test('manual selection of the unchanged real speaker immediately replaces a reac
  engine.tick(24000);expect(engine.snapshot().camera).toEqual(state.camera);
 });
 
-test('HOLD fixes a partially moving reaction, including its angular drift, beyond the automatic return time',()=>{
- const {engine,plan}=begin('hold'),at=18500;
+test('HOLD fixes either the entrance or subsequent slide beyond the automatic return time',()=>{
+ for(const phase of ['entrance','slide'] as const){
+ const {engine,plan}=begin('hold'),at=plan.startMs+(phase==='entrance'?500:plan.durationMs+2000);
  const pose=samplePlan(plan,at),motion=sampleCameraSwitch(plan,at);
  engine.control({type:'mode',mode:'HOLD'},engine.currentRevision,at);
  const held=engine.snapshot();expect(held.camera.id).toBeGreaterThan(plan.id);
  expect(held.camera.reaction?.frozenAtMs).toBe(at);expect(held.camera.startMs).toBe(plan.startMs);
  expect(held.decision.shot).toEqual(held.camera.shot);
- engine.control({type:'mode',mode:'HOLD'},engine.currentRevision,19500);
+ engine.control({type:'mode',mode:'HOLD'},engine.currentRevision,at+1000);
  const repeated=engine.snapshot();expect(repeated.camera.reaction?.frozenAtMs).toBe(at);
- expect(samplePlan(repeated.camera,19500)).toEqual(pose);expect(sampleCameraSwitch(repeated.camera,19500)).toEqual(motion);
+ expect(repeated.camera.reaction?.slideTo).toEqual(plan.reaction?.slideTo);
+ expect(samplePlan(repeated.camera,at+1000)).toEqual(pose);expect(sampleCameraSwitch(repeated.camera,at+1000)).toEqual(motion);
  engine.tick(50000);const later=engine.snapshot();
  expect(later.camera).toEqual(repeated.camera);expect(samplePlan(later.camera,50000)).toEqual(pose);
  expect(sampleCameraSwitch(later.camera,50000)).toEqual(motion);
  engine.control({type:'mode',mode:'AUTO'},engine.currentRevision,51000);engine.tick(51500);
  expect(engine.snapshot().camera.reaction).toBeUndefined();
+ }
 });
 
 test('AUTO requested during a reaction restores the real shot and cannot orphan its deadline',()=>{

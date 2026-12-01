@@ -14,7 +14,7 @@ import {naturalVibrance} from '../../src/web/studio/vibrance-shader.ts';
 const ctx:DirectorContext={presentIds:['1','2','3'],sourceReady:true,layoutMoving:false,canPair:()=>true};
 test('live defaults shorten speech grace, add reactions and retain the image grade and eight-light quality',()=>{
  expect(DEFAULT_DIRECTION).toMatchObject({startGraceSeconds:.5,endConfirmSeconds:.8,endGraceSeconds:1.5,leadershipWindowSeconds:3,splitEnabled:true,
-  reactionIntervalSeconds:15,reactionDurationSeconds:5,closeupScale:1.3,reactionWideScale:1.2,reactionHandheldDegrees:.3});
+  reactionIntervalSeconds:15,reactionDurationSeconds:5,closeupScale:1.3,reactionWideScale:1.2,reactionSlideDistance:.6});
  expect(DEFAULT_QUALITY).toMatchObject({nameplates:'blue',shadows:'soft',shadowSize:1024,shadowLights:8,ao:'gtao',reflections:true,fxaa:true});
  expect(DEFAULT_POST).toMatchObject({saturation:1.2,contrast:1.1,excludeAvatars:true});expect(DEFAULT_EXPOSURE.compensationEV).toBe(.5);
  for(const input of [{startGraceSeconds:NaN},{endConfirmSeconds:-1},{endGraceSeconds:16},{leadershipWindowSeconds:31}])expect(()=>validateDirection(input)).toThrow('STUDIO_DIRECTION_INVALID');
@@ -47,15 +47,25 @@ test('older explicit camera settings are retained while missing reaction setting
  const older={manualReturnSeconds:20,portraitFov:25,wideHeightRatio:.6,nearClip:.2,splitEnabled:false,startGraceSeconds:1.5,endConfirmSeconds:2.5,endGraceSeconds:5,leadershipWindowSeconds:10};
  const before=structuredClone(older),normalized=validateDirection(older);
  expect(normalized).toEqual({...DEFAULT_DIRECTION,...older});expect(older).toEqual(before);
- const customized={...normalized,reactionIntervalSeconds:0,reactionDurationSeconds:7,closeupScale:1.6,reactionWideScale:1.4,reactionHandheldDegrees:0};
+ const customized={...normalized,reactionIntervalSeconds:0,reactionDurationSeconds:7,closeupScale:1.6,reactionWideScale:1.4,reactionSlideDistance:0};
  expect(validateDirection(customized)).toEqual(customized);
 });
 test('reaction and closeup parameters accept their endpoints and reject non-finite or out-of-range values',()=>{
- for(const key of ['reactionIntervalSeconds','reactionDurationSeconds','closeupScale','reactionWideScale','reactionHandheldDegrees'] as const){
+ for(const key of ['reactionIntervalSeconds','reactionDurationSeconds','closeupScale','reactionWideScale','reactionSlideDistance'] as const){
   const [low,high]=DIRECTION_LIMITS[key];
   for(const value of [low,high])expect(validateDirection({[key]:value})[key]).toBe(value);
   for(const value of [low-.01,high+.01,NaN,Infinity,'1',null])expect(()=>validateDirection({[key]:value})).toThrow('STUDIO_DIRECTION_INVALID');
  }
+});
+test('retired handheld settings migrate to a slide and preserve an explicit motion opt-out',()=>{
+ for(const old of [0,.3,1]){
+  const input={portraitFov:25,reactionHandheldDegrees:old},before=structuredClone(input);
+  const migrated=validateDirection(input);
+  expect(migrated).toEqual({...DEFAULT_DIRECTION,portraitFov:25,reactionSlideDistance:old===0?0:.6});
+  expect(input).toEqual(before);expect(Object.hasOwn(migrated,'reactionHandheldDegrees')).toBe(false);
+  expect(validateDirection({...input,reactionSlideDistance:.85}).reactionSlideDistance).toBe(.85);
+ }
+ for(const old of [-.1,1.1,NaN,Infinity,'0',null])expect(()=>validateDirection({reactionHandheldDegrees:old})).toThrow('STUDIO_DIRECTION_INVALID');
 });
 test('adjacent cohosts and same-row neighbours use a central pair, opposite rows may split',()=>{
  const layout=makeLayout(8,1.1,[0,1]),hosts=layout.seats.slice(0,2),ext={halfWidth:.28,topY:1.53,bottomY:.97};

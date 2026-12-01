@@ -78,7 +78,7 @@ test('strength and speed vary independently across the full range for every movi
  expect(sequence('another-live-run')).not.toEqual(sequence('variation-test'));
 });
 
-test('safe adjacent and related pair moves retain their complete long interpolation',()=>{
+test('safe related pair moves retain their complete long interpolation',()=>{
  const layout=makeLayout(6),seats=new Map(layout.seats.map((seat,i)=>[String(i),seat]));
  const single:Shot={kind:'SINGLE',userIds:['1']},pose=shotPose(single,seats,layout.straightLength);
  const previous:CameraPlan={...cut(),shot:single,from:pose,to:pose};
@@ -92,13 +92,15 @@ test('safe adjacent and related pair moves retain their complete long interpolat
  const narrowed=planCamera(pair,single,'SPEECH_ENDED',seats,layout.straightLength,5000);
  expect(narrowed.transition).toBe('MOVE');expect(narrowed.durationMs).toBeGreaterThanOrEqual(950);
  expect(withCameraSwitch(narrowed,'switch-test')).toBe(narrowed);
+});
+
+test('tight shoulder portraits cut when a neighbouring move would crop the preceding speaker',()=>{
  const larger=makeLayout(16),nearby=new Map(larger.seats.map((seat,i)=>[String(i),seat]));
  const first:Shot={kind:'SINGLE',userIds:['3']},firstPose=shotPose(first,nearby,larger.straightLength);
  const adjacent=planCamera({...cut(),shot:first,from:firstPose,to:firstPose},
   {kind:'SINGLE',userIds:['5']},'SPEAKER_QUALIFIED',nearby,larger.straightLength,2000);
- expect(adjacent.transition).toBe('MOVE');expect(adjacent.durationMs).toBe(900);
- expect(withCameraSwitch(adjacent,'switch-test')).toBe(adjacent);
- expect(samplePlan(adjacent,2450)).not.toEqual(adjacent.to);
+ expect(adjacent.transition).toBe('CUT');expect(adjacent.durationMs).toBe(0);
+ expect(samplePlan(adjacent,2450)).toEqual(adjacent.to);
 });
 
 test('safety fallbacks and the continuous wide loop never gain an entrance',()=>{

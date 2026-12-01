@@ -24,10 +24,27 @@ test('older saved direction settings retain explicit timings and receive missing
     try{db.query('UPDATE settings SET document=? WHERE id=1').run(JSON.stringify({...before,studio:{...before.studio,direction:older}}));}finally{db.close(true);}
     const restarted=await opened(dir),upgraded=restarted.snapshot();
     expect(upgraded.studio.direction).toEqual({...DEFAULT_DIRECTION,...older});
-    const direction={...upgraded.studio.direction!,reactionIntervalSeconds:0,reactionDurationSeconds:7,closeupScale:1.6,reactionWideScale:1.4,reactionHandheldDegrees:0};
+    const direction={...upgraded.studio.direction!,reactionIntervalSeconds:0,reactionDurationSeconds:7,closeupScale:1.6,reactionWideScale:1.4,reactionSlideDistance:0};
     restarted.commit({...upgraded,studio:{...upgraded.studio,direction}});
     expect((await opened(dir)).snapshot().studio.direction).toEqual(direction);
   }finally{await rm(dir,{recursive:true,force:true,maxRetries:5});}
+});
+
+test('a database with legacy handheld settings restarts with a persisted slide control',async()=>{
+  for(const old of [0,.3]){
+    const dir=await mkdtemp(join(tmpdir(),'entaku-slide-upgrade-'));
+    try{
+      const before=(await opened(dir)).snapshot(),{reactionSlideDistance,...direction}=DEFAULT_DIRECTION;
+      const db=new Database(join(dir,'settings.sqlite'));
+      try{db.query('UPDATE settings SET document=? WHERE id=1').run(JSON.stringify({...before,
+        studio:{...before.studio,direction:{...direction,portraitFov:25,reactionHandheldDegrees:old}}}));}finally{db.close(true);}
+      const restarted=await opened(dir),upgraded=restarted.snapshot();
+      expect(upgraded.studio.direction).toEqual({...DEFAULT_DIRECTION,portraitFov:25,reactionSlideDistance:old===0?0:.6});
+      restarted.commit(upgraded);
+      expect((await opened(dir)).snapshot()).toEqual(restarted.snapshot());
+      expect(JSON.stringify(upgraded)).not.toContain('reactionHandheldDegrees');
+    }finally{await rm(dir,{recursive:true,force:true,maxRetries:5});}
+  }
 });
 
 test('three legacy settings files import once, retain original bytes and become one authoritative document',async()=>{

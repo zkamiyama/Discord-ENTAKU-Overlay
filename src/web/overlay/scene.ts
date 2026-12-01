@@ -87,7 +87,7 @@ export class OverlayScene {
   this.table.position.z=offsetZ;
   this.misskey.prepare(length,offsetZ,connected&&!!state,Date.now(),time);
   const pose=cameraPose(state,now,connected&&this.studio.readyForCamera);
-  const cameraSwitch=sampleCameraSwitch(connected&&this.studio.readyForCamera&&state?.connection==='ready'?state.camera:undefined,now,state?.studio.direction??DEFAULT_DIRECTION);
+  const cameraSwitch=sampleCameraSwitch(connected&&this.studio.readyForCamera&&state?.connection==='ready'?state.camera:undefined,now);
   const near=state?.studio.direction?.nearClip??DEFAULT_DIRECTION.nearClip;
   setLocalCamera(this.camera,pose,near);
   let studioStatus:RenderStatus='STATE_WAITING';

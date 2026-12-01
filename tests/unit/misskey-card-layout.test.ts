@@ -53,7 +53,7 @@ test('larger counts reuse balanced three-row anchors so new cards cannot drift a
         const lower=points[slot-30]!;
         expect(p).toEqual(lower);
       }
-      expect(p.y).toBeGreaterThanOrEqual(1.95);expect(p.y).toBeLessThanOrEqual(3.95);
+      expect(p.y).toBeGreaterThanOrEqual(1.45);expect(p.y).toBeLessThanOrEqual(3.45);
       if(slot%2===0){const opposite=points[slot+1]!;expect(p.x+opposite.x).toBeCloseTo(0,8);expect(p.z+opposite.z).toBeCloseTo(8,8);}
     }
   }

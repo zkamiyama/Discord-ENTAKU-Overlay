@@ -3,7 +3,7 @@ import {PerspectiveCamera,Vector3} from 'three';
 import type {CameraPlan,CameraSwitchStyle} from '../../src/contracts/domain.ts';
 import {CAMERA_SWITCH_DURATION_MS,CAMERA_SWITCH_STYLES} from '../../src/domain/camera-switch.ts';
 import {applyCameraSwitch,hasCameraRotation,sampleCameraSwitch} from '../../src/web/overlay/camera-switch.ts';
-import {DEFAULT_DIRECTION} from '../../src/studio/direction.ts';
+import {samplePlan} from '../../src/domain/camera-planner.ts';
 import {setLocalCamera} from '../../src/web/overlay/stage-frame.ts';
 
 function plan(style:CameraSwitchStyle):CameraPlan {
@@ -12,7 +12,7 @@ function plan(style:CameraSwitchStyle):CameraPlan {
   switchStyle:style,from:pose,to:pose,startMs:1000,durationMs:style==='CUT'?0:CAMERA_SWITCH_DURATION_MS};
 }
 function render(camera:PerspectiveCamera,p:CameraPlan,elapsed:number):void {
- setLocalCamera(camera,p.to,.15);
+ setLocalCamera(camera,samplePlan(p,p.startMs+elapsed),.15);
  applyCameraSwitch(camera,sampleCameraSwitch(p,p.startMs+elapsed));
  camera.updateMatrixWorld(true);
 }
@@ -126,44 +126,60 @@ test('narrow split views use their own aspect without accumulating roll or chang
  expect(Math.abs(positions[0]!-positions[1]!)).toBeLessThan(.015);
 });
 
-test('a wide reaction has bounded angular drift throughout the cut, without moving the camera',()=>{
+test('a wide reaction travels one way while the speaker stays centered with a level horizon',()=>{
  const p:CameraPlan={...plan('CUT'),shot:{kind:'TWO_SHOT',userIds:['100','200']},
-  reaction:{speakerUserId:'100',kind:'WIDE',endMs:6000}};
- const camera=new PerspectiveCamera(30,16/9,.15,1000);
- render(camera,plan('CUT'),0);const rest=camera.quaternion.clone(),projection=camera.projectionMatrix.toArray();
- const rotations:number[][]=[];
+  reaction:{speakerUserId:'100',kind:'WIDE',endMs:6000,slideTo:[.6,1,4]}};
+ const before=structuredClone(p),camera=new PerspectiveCamera(30,16/9,.15,1000),target=new Vector3(...p.to.target);
+ render(camera,p,0);const projection=camera.projectionMatrix.toArray();
+ let previous=-Infinity;
  for(const elapsed of [0,100,500,1000,1500,2500,3500,4500,4999,5000,6000]){
-  render(camera,p,elapsed);const sampled=sampleCameraSwitch(p,1000+elapsed);
-  expect(camera.position.toArray()).toEqual([...p.to.position]);expect(camera.projectionMatrix.toArray()).toEqual(projection);
-  expect(camera.quaternion.angleTo(rest)).toBeLessThan(.009);
-  if(elapsed===0||elapsed>=5000){expect(sampled.handheld).toBeUndefined();expect(camera.quaternion.toArray()).toEqual(rest.toArray());}
-  else {expect(hasCameraRotation(sampled)).toBe(true);rotations.push(camera.quaternion.toArray());}
+  render(camera,p,elapsed);const sampled=sampleCameraSwitch(p,1000+elapsed),point=target.clone().project(camera);
+  expect(camera.position.x).toBeGreaterThanOrEqual(previous);previous=camera.position.x;
+  expect(camera.position.y).toBe(1);expect(camera.position.z).toBe(4);
+  expect(camera.projectionMatrix.toArray()).toEqual(projection);
+  expect(hasCameraRotation(sampled)).toBe(false);
+  expect(point.x).toBeCloseTo(0,12);expect(point.y).toBeCloseTo(0,12);
+  expect(new Vector3(1,0,0).applyQuaternion(camera.quaternion).y).toBeCloseTo(0,12);
+  if(elapsed>=5000)expect(camera.position.toArray()).toEqual([.6,1,4]);
  }
- expect(new Set(rotations.map(value=>value.join(','))).size).toBe(rotations.length);
- // Server-time sampling is identical after skipped frames and repeated renders.
- render(camera,p,1500);const expected=camera.quaternion.toArray();
+ expect(samplePlan(p,3500).position).toEqual([.3,1,4]);
+ render(camera,p,1500);const expected={position:camera.position.toArray(),quaternion:camera.quaternion.toArray()};
  for(let i=0;i<1000;i++)render(camera,p,1500);
- expect(camera.quaternion.toArray()).toEqual(expected);
- const normal=sampleCameraSwitch(p,2500).handheld!;
- const doubled=sampleCameraSwitch(p,2500,{...DEFAULT_DIRECTION,reactionHandheldDegrees:.6}).handheld!;
- for(const key of ['pan','tilt','roll'] as const)expect(doubled[key]).toBeCloseTo(normal[key]*2,12);
+ expect(camera.position.toArray()).toEqual(expected.position);expect(camera.quaternion.toArray()).toEqual(expected.quaternion);
+ expect(p).toEqual(before);
 });
 
-test('reaction drift freezes with HOLD and clears for a closeup, disable, safety or replacement',()=>{
+test('the lateral reaction starts after either an entrance or a physical move and retains its endpoint',()=>{
+ for(const style of ['CUT','LEFT_IN','ZOOM_IN',undefined] as const){
+  const p:CameraPlan={...plan(style??'CUT'),switchStyle:style,durationMs:800,transition:'MOVE',
+   shot:{kind:'TWO_SHOT',userIds:['100','200']},
+   reaction:{speakerUserId:'100',kind:'WIDE',endMs:6800,slideTo:[-.6,1,4]}};
+  if(style===undefined)p.from={...p.to,position:[0,2,5]};
+  const entry=samplePlan(p,1400);
+  expect(entry.position).toEqual(style===undefined?[0,1.5,4.5]:p.to.position);
+  expect(samplePlan(p,1800)).toEqual(p.to);
+  expect(samplePlan(p,4300).position).toEqual([-.3,1,4]);
+  for(const now of [6800,100000])expect(samplePlan(p,now).position).toEqual([-.6,1,4]);
+  expect(sampleCameraSwitch(p,4300)).toMatchObject({pan:0,tilt:0,roll:0,zoom:1,progress:1});
+ }
+});
+
+test('HOLD freezes both entrance and slide; a replacement or unsafe camera clears movement',()=>{
  const p:CameraPlan={...plan('LEFT_IN'),switchAmplitude:1.4,durationMs:800,shot:{kind:'TWO_SHOT',userIds:['100','200']},
-  reaction:{speakerUserId:'100',kind:'WIDE',endMs:6500}};
- const frozen={...p,id:p.id+1,reaction:{...p.reaction!,frozenAtMs:1250}};
- const held=sampleCameraSwitch(frozen,1250);
- expect(held).toEqual(sampleCameraSwitch(p,1250));
- for(const now of [1600,6500,90000])expect(sampleCameraSwitch(frozen,now)).toEqual(held);
- expect(held.handheld).toBeDefined();expect(held.progress).toBe(250/800);
+  reaction:{speakerUserId:'100',kind:'WIDE',endMs:6800,slideTo:[.6,1,4]}};
+ for(const frozenAtMs of [1250,3800,6800]){
+  const frozen={...p,id:p.id+1,reaction:{...p.reaction!,frozenAtMs}};
+  const held=sampleCameraSwitch(p,frozenAtMs),pose=samplePlan(p,frozenAtMs);
+  for(const now of [frozenAtMs,90000]){
+   expect(sampleCameraSwitch(frozen,now)).toEqual(held);expect(samplePlan(frozen,now)).toEqual(pose);
+  }
+ }
  for(const blocked of [
   {...p,reaction:{...p.reaction!,kind:'CLOSE' as const}},
-  {...p,studioHidden:true}, {...p,safetyReason:'STUDIO_SHOT_BLOCKED'},
-  {...p,reaction:undefined}, undefined,
- ])expect(sampleCameraSwitch(blocked,3000).handheld).toBeUndefined();
- expect(sampleCameraSwitch(p,3000,{...DEFAULT_DIRECTION,reactionHandheldDegrees:0}).handheld).toBeUndefined();
- const camera=new PerspectiveCamera(30,16/9,.15,1000);render(camera,p,1500);render(camera,plan('CUT'),0);
+  {...p,studioHidden:true}, {...p,safetyReason:'STUDIO_SHOT_BLOCKED'}, {...p,reaction:undefined},
+ ])expect(samplePlan(blocked,3800)).toEqual(p.to);
+ const camera=new PerspectiveCamera(30,16/9,.15,1000);render(camera,p,2500);render(camera,plan('CUT'),0);
  const reference=new PerspectiveCamera(30,16/9,.15,1000);render(reference,plan('CUT'),0);
+ expect(camera.position.toArray()).toEqual(reference.position.toArray());
  expect(camera.quaternion.toArray()).toEqual(reference.quaternion.toArray());expect(camera.zoom).toBe(1);
 });

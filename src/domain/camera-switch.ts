@@ -25,9 +25,14 @@ export function chooseCameraSwitchStyle(seed:string,planId:number):CameraSwitchS
  return CAMERA_SWITCH_STYLES[cameraSwitchHash(seed,planId)>>>30]!;
 }
 
+/** A parameter-specific, stateless draw shared by authoritative camera plans. */
+export function cameraPlanRandom(seed:string,planId:number,parameter:string):number {
+ return cameraSwitchHash(seed+':'+parameter,planId)/0x100000000;
+}
+
 /** Separate keys keep strength and playback speed independent of the style. */
 function switchScale(seed:string,planId:number,parameter:'amplitude'|'speed'):number {
- const fraction=cameraSwitchHash(seed+':'+parameter,planId)/0x100000000;
+ const fraction=cameraPlanRandom(seed,planId,parameter);
  return CAMERA_SWITCH_MIN_SCALE+(CAMERA_SWITCH_MAX_SCALE-CAMERA_SWITCH_MIN_SCALE)*fraction;
 }
 
