@@ -3,6 +3,7 @@ import {saveRenderState} from './render-state.ts';
 import * as THREE from 'three';
 import {FullScreenQuad} from 'three/addons/postprocessing/Pass.js';
 import {QualityRenderer,type QualityStatus} from './quality-renderer.ts';
+import type {MotionBlurFrame} from './motion-blur.ts';
 import type {QualitySettings} from '../../studio/quality.ts';
 import type {FocusBand,PostSettings} from '../../studio/post-effects.ts';
 import type {SplitPanel} from '../../contracts/domain.ts';
@@ -14,7 +15,7 @@ export class SplitRenderer {
  private composite?:FullScreenQuad;private supportedSamples?:number[];
  constructor(private renderer:THREE.WebGLRenderer,private index?:SceneEffectsIndex){}
  get supported():boolean{return this.renderer.extensions.has('EXT_color_buffer_float');}
- render(scene:THREE.Scene,panels:readonly [SplitPanel,SplitPanel],quality:QualitySettings,post:PostSettings,source:string,prepare:(panel:SplitPanel,camera:THREE.PerspectiveCamera)=>FocusBand,recoverySource=source):{qualityStatus:QualityStatus;msaaSamples:number;shadowLights:number}{
+ render(scene:THREE.Scene,panels:readonly [SplitPanel,SplitPanel],quality:QualitySettings,post:PostSettings,source:string,prepare:(panel:SplitPanel,camera:THREE.PerspectiveCamera)=>FocusBand,recoverySource=source,frame?:MotionBlurFrame):{qualityStatus:QualityStatus;msaaSamples:number;shadowLights:number}{
   const renderer=this.renderer,size=renderer.getDrawingBufferSize(new THREE.Vector2());
   const old=renderer.getRenderTarget(),restore=saveRenderState(renderer,scene);
   if(!this.targets.length){
@@ -39,7 +40,8 @@ export class SplitRenderer {
     camera.aspect=width/size.y;camera.layers.enable(1);
     const focus=prepare(panels[i]!,camera);camera.updateProjectionMatrix();
     renderer.setRenderTarget(target);renderer.setScissorTest(false);renderer.autoClear=true;renderer.clear();
-    this.effects[i]!.render(scene,camera,quality,source,post,focus,true,recoverySource);
+    const panelFrame=frame?{timeMs:frame.timeMs,resetKey:JSON.stringify([frame.resetKey,i,panels[i]!.userId])}:undefined;
+    this.effects[i]!.render(scene,camera,quality,source,post,focus,true,recoverySource,panelFrame);
    }
    renderer.setRenderTarget(old);renderer.setScissorTest(false);renderer.autoClear=false;renderer.clear();
    const uniforms=(this.composite!.material as THREE.ShaderMaterial).uniforms;uniforms.left!.value=this.targets[0]!.texture;uniforms.right!.value=this.targets[1]!.texture;uniforms.boundary!.value=Math.floor(size.x/2)/Math.max(1,size.x);uniforms.seam!.value=1/Math.max(1,size.x);this.composite!.render(renderer);

@@ -12,6 +12,7 @@ import {disposeObject} from '../studio/dispose.ts';
 import type {StudioVisual} from '../studio/visual.ts';
 import type {Avatar} from './avatar.ts';
 import {applyCameraSwitch,hasCameraRotation,type CameraSwitchFrame} from './camera-switch.ts';
+import {MotionBlurFrameTracker} from './motion-blur-frame.ts';
 /** Own single/split GPU pipelines and their lifetime. Exposure is shared across
  * panels; world shadow revisions never reset the metering history. */
 export class ProgramRenderer {
@@ -21,6 +22,7 @@ export class ProgramRenderer {
  private readonly effectsIndex=new SceneEffectsIndex();
  private readonly worldToStageRotation=new THREE.Quaternion();
  private readonly focusDirection=new THREE.Vector3();
+ private readonly motionFrames=new MotionBlurFrameTracker();
  private wasSplit=false;
  private disposed=false;
  constructor(private renderer:THREE.WebGLRenderer,private scene:THREE.Scene,private stage:THREE.Group,private camera:THREE.PerspectiveCamera,private avatars:ReadonlyMap<string,Avatar>,private gaussian:GaussianRuntime){
@@ -29,6 +31,7 @@ export class ProgramRenderer {
  get report(){return this.exposureRenderer.report;}
  render(state:AppSnapshot|null,pose:CameraPose,visual:StudioVisual,connected:boolean,time:number,length:number,offsetZ:number,near:number,cameraSwitch:CameraSwitchFrame):Record<string,string>{
   if(this.disposed)return {};
+  const motionFrame=this.motionFrames.sample(state,time,{generation:visual.renderGeneration,connected,readyForCamera:visual.readyForCamera,visible:visual.root.visible});
   // Until the first authoritative snapshot arrives, no scene is ready and no
   // quality/exposure pipeline should be allocated using guessed settings.
   if(!state){this.renderer.clear();return {};}
@@ -72,9 +75,9 @@ export class ProgramRenderer {
         splitCameras.push(panelCamera);
         const subject=avatars.get(panel.userId);return resolvePostFocus(post,panel.pose,subject?[subject.root.position.toArray() as [number,number,number]]:[],
           angularSwitch?panelCamera.getWorldDirection(this.focusDirection).applyQuaternion(this.worldToStageRotation).toArray():undefined);
-      },recoverySource);
+      },recoverySource,motionFrame);
       report={...measured,...splitReport};exposureRenderer.report=report;
-    }else report=exposureRenderer.renderPrepared(scene,camera,quality,post,focus,effectsSource,recoverySource);
+    }else report=exposureRenderer.renderPrepared(scene,camera,quality,post,focus,effectsSource,recoverySource,motionFrame);
     debug.splitCount=split?'2':'1';debug.splitStatus=panels&&!split?'UNAVAILABLE':split?'ACTIVE':'OFF';
     debug.splitUsers=split?panels!.map(panel=>panel.userId).join(','):'';
     debug.splitCameraQuaternions=JSON.stringify(splitCameras.map(c=>c.quaternion.toArray()));debug.splitCameraZooms=JSON.stringify(splitCameras.map(c=>c.zoom));

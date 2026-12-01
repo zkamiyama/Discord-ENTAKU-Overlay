@@ -4,7 +4,7 @@ import {DEFAULT_POST,validatePost,type PostSettings} from '../../studio/post-eff
 import type {AppSnapshot} from '../../contracts/domain.ts';
 import type {StudioClient} from '../shared/client.ts';
 const get=(id:string)=>document.getElementById(id) as HTMLInputElement;
-const fields:Record<string,keyof PostSettings>={'post-enabled':'enabled','post-exclude':'excludeAvatars','post-saturation':'saturation','post-contrast':'contrast','post-bloom':'bloom','post-bloom-threshold':'bloomThreshold','post-bloom-strength':'bloomStrength','post-bloom-radius':'bloomRadius','post-dof':'dof','post-focus-mode':'focusMode','post-focus-offset':'focusOffset','post-focus-distance':'focusDistance','post-focus-range':'focusRange','post-aperture':'aperture','post-max-blur':'maxBlur','post-speech-glow':'speechGlowScale'};
+const fields:Record<string,keyof PostSettings>={'post-enabled':'enabled','post-exclude':'excludeAvatars','post-saturation':'saturation','post-contrast':'contrast','post-bloom':'bloom','post-bloom-threshold':'bloomThreshold','post-bloom-strength':'bloomStrength','post-bloom-radius':'bloomRadius','post-dof':'dof','post-focus-mode':'focusMode','post-focus-offset':'focusOffset','post-focus-distance':'focusDistance','post-focus-range':'focusRange','post-aperture':'aperture','post-max-blur':'maxBlur','post-motion-blur':'motionBlur','post-motion-strength':'motionBlurStrength','post-motion-max':'motionBlurMaxPixels','post-speech-glow':'speechGlowScale'};
 export class PostPanel {
  private form:SettingForm<'post'>;
  private get busy(){return this.form.busy;}

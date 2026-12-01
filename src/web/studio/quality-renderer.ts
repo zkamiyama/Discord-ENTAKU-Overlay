@@ -9,6 +9,7 @@ import {createReflectionPass,disposeReflectionPass,disposeAmbientOcclusionPass} 
 import {STUDIO_UNLIT_LAYER} from './studio-materials.ts';
 import {DisplayComposite} from './display-composite.ts';
 import {PostRenderer} from './post-renderer.ts';
+import type {MotionBlurFrame} from './motion-blur.ts';
 import {DEFAULT_POST,hasPostEffects,type PostSettings,type FocusBand} from '../../studio/post-effects.ts';
 import {SSGIPass} from './ssgi-pass.ts';
 import {GAUSSIAN_COLOR_LAYER,GAUSSIAN_PROXY_LAYER,hasGaussianColor,renderSceneWithGaussians} from './gaussian-layers.ts';
@@ -68,7 +69,7 @@ export class QualityRenderer {
   });
   this.screen=new FullScreenQuad(material);
  }
- render(scene:THREE.Scene,camera:THREE.Camera,q:QualitySettings,source:string,p:PostSettings=DEFAULT_POST,focus:FocusBand={distance:6,range:.5},forceComposite=false,recoverySource=source):void{
+ render(scene:THREE.Scene,camera:THREE.Camera,q:QualitySettings,source:string,p:PostSettings=DEFAULT_POST,focus:FocusBand={distance:6,range:.5},forceComposite=false,recoverySource=source,frame:MotionBlurFrame={timeMs:performance.now(),resetKey:recoverySource}):void{
   const renderer=this.renderer;
   if(this.speechScene!==scene){this.releaseSpeech?.();this.releaseSpeech=retainMeshSpeechPass(renderer,scene);this.speechScene=scene;}
   camera.layers.enable(STUDIO_UNLIT_LAYER);camera.layers.disable(GAUSSIAN_PROXY_LAYER);camera.layers.disable(GAUSSIAN_SURFACE_LAYER);
@@ -130,7 +131,7 @@ export class QualityRenderer {
    }else if(this.ao){disposeAmbientOcclusionPass(this.ao);this.ao=undefined;this.targets.release('ao');}
    const postActive=hasPostEffects(p),postUsed=postActive||this.index.hasUnlit;
    let color:THREE.WebGLRenderTarget;
-   if(postUsed){this.targets.release('mapped');this.post??=new PostRenderer(this.displayLayer);color=this.post.render(renderer,scene,camera,input,this.world!.depthTexture!,postActive?p:{...DEFAULT_POST,enabled:false,saturation:1,contrast:1,bloom:false,dof:false},focus,this.msaaSamples,this.index.hasUnlit);}
+   if(postUsed){this.targets.release('mapped');this.post??=new PostRenderer(this.displayLayer);color=this.post.render(renderer,scene,camera,input,this.world!.depthTexture!,postActive?p:{...DEFAULT_POST,enabled:false,saturation:1,contrast:1,bloom:false,dof:false},focus,this.msaaSamples,this.index.hasUnlit,frame);}
    else {this.post?.dispose();this.post=undefined;this.output!.render(renderer,this.mapped!,input,0,false);color=this.mapped!;}
    const compositeDepth=postUsed?this.post!.depthTexture:this.world!.depthTexture!;
    let coverage=postUsed?color.texture:this.world!.texture;
