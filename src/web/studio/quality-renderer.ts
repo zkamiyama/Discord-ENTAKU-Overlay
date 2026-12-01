@@ -8,6 +8,7 @@ import {SPEECH_GLOW_LAYER} from './speech-layers.ts';
 import {createReflectionPass,disposeReflectionPass,disposeAmbientOcclusionPass} from './addon-adapters.ts';
 import {STUDIO_UNLIT_LAYER} from './studio-materials.ts';
 import {DisplayComposite} from './display-composite.ts';
+import {renderStudioAndDisplay} from './display-order.ts';
 import {PostRenderer} from './post-renderer.ts';
 import type {MotionBlurFrame} from './motion-blur.ts';
 import {DEFAULT_POST,hasPostEffects,type PostSettings,type FocusBand} from '../../studio/post-effects.ts';
@@ -74,11 +75,11 @@ export class QualityRenderer {
   if(this.speechScene!==scene){this.releaseSpeech?.();this.releaseSpeech=retainMeshSpeechPass(renderer,scene);this.speechScene=scene;}
   camera.layers.enable(STUDIO_UNLIT_LAYER);camera.layers.disable(GAUSSIAN_PROXY_LAYER);camera.layers.disable(GAUSSIAN_SURFACE_LAYER);
   if(this.ownsIndex)this.index.update(renderer,scene,q,source,this.displayLayer);
-  if(!forceComposite&&!hasScreenEffects(q)&&!hasPostEffects(p)){this.msaaSamples=0;this.releaseEffects();this.recovery.reset();this.status='DIRECT';renderSceneWithGaussians(renderer,scene,camera);return;}
-  if(!(camera instanceof THREE.PerspectiveCamera)||!renderer.extensions.has('EXT_color_buffer_float')){this.releaseEffects();this.msaaSamples=0;this.status='EFFECTS_UNAVAILABLE';renderSceneWithGaussians(renderer,scene,camera);return;}
+  if(!forceComposite&&!hasScreenEffects(q)&&!hasPostEffects(p)){this.msaaSamples=0;this.releaseEffects();this.recovery.reset();this.status='DIRECT';renderStudioAndDisplay(renderer,scene,camera,this.displayLayer,this.index.hasUnlit);return;}
+  if(!(camera instanceof THREE.PerspectiveCamera)||!renderer.extensions.has('EXT_color_buffer_float')){this.releaseEffects();this.msaaSamples=0;this.status='EFFECTS_UNAVAILABLE';renderStudioAndDisplay(renderer,scene,camera,this.displayLayer,this.index.hasUnlit);return;}
   const mask=camera.layers.mask,target=renderer.getRenderTarget(),auto=renderer.autoClear,background=scene.background;
   const size=target?new THREE.Vector2(target.width,target.height):renderer.getDrawingBufferSize(new THREE.Vector2()),w=size.x,h=size.y;
-  if(!this.recovery.canAttempt(JSON.stringify([recoverySource,scene.uuid,camera.uuid,w,h,q,p]))){this.status='EFFECTS_FAILED';renderSceneWithGaussians(renderer,scene,camera);return;}
+  if(!this.recovery.canAttempt(JSON.stringify([recoverySource,scene.uuid,camera.uuid,w,h,q,p]))){this.status='EFFECTS_FAILED';renderStudioAndDisplay(renderer,scene,camera,this.displayLayer,this.index.hasUnlit);return;}
   const restore=saveRenderState(renderer,scene,camera);
   const clear=renderer.getClearColor(new THREE.Color()),alpha=renderer.getClearAlpha();
   try{
@@ -150,7 +151,7 @@ export class QualityRenderer {
    this.recovery.succeeded();this.status='EFFECTS';
   }catch(error){
    console.warn('QUALITY_EFFECTS_FAILED',error instanceof Error?error.name:'Unknown');this.recovery.failed();this.releaseEffects();this.status='EFFECTS_FAILED';
-   camera.layers.mask=mask;scene.background=background;renderer.autoClear=auto;renderer.setRenderTarget(target);renderer.setClearColor(clear,alpha);renderSceneWithGaussians(renderer,scene,camera);
+   camera.layers.mask=mask;scene.background=background;renderer.autoClear=auto;renderer.setRenderTarget(target);renderer.setClearColor(clear,alpha);renderStudioAndDisplay(renderer,scene,camera,this.displayLayer,this.index.hasUnlit);
   }finally{
    restore();
   }

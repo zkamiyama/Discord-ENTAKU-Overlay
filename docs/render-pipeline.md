@@ -9,7 +9,7 @@
 | World | HalfFloatのlinear HDR。露出測光もこの領域を読む | スタジオ・机。人物とunlit印刷面を除外 |
 | SSGI・SSR・GTAO | HDRのまま効果を合成。SSRは受け手のマスクを再適用 | Worldの深度を使う。人物RGBは対象外 |
 | OutputPass | AgX・露出を一度適用。ポスト処理へ渡す場合はlinear displayへ出力 | 元の深度を引き継ぐ |
-| Display art | unlit素材を露出なしで重ねる。人物は除外設定がOFFのときだけここへ入る | 深度を書き戻してから描く。机を透過しない |
+| Display art | スタジオのunlit素材を露出なしで描き、除外設定がOFFの表示物を後から重ねる | 深度を書き戻してから描く。机を透過しない |
 | DoF・Bloom | display-linearで計算。Bloomのしきい値は露出後の線形輝度 | DoFは設定に応じた深度と鮮明な範囲を使う |
 | 彩度・コントラスト | アルファで除算してsRGBへ変換し、自然な彩度とコントラストを適用。最終RGBを再びアルファで乗算 | 透過ピクセルのRGBを残さない |
 | FXAA・最終合成 | sRGB符号化済みの画像を使い、再度AgXを適用しない | Worldまたはポストの深度を最終画面へ戻す |
@@ -18,6 +18,16 @@
 | 左右分割 | 各パネルの完成画像を中央で合成。色変換は追加しない | 左右は実際の縦長アスペクト比で独立した深度を持つ |
 
 露出は左右で共有する。影を更新するためのシーン世代と、露出の初期測光をやり直す世代は別にする。机の成長アニメーションで初期測光を毎フレーム繰り返してはならない。
+
+## スタジオ画像と表示物の描画順
+
+スタジオのunlit画像と、カード・2D画像・3DGSなどの表示物を同じ段階で描く場合は、`renderStudioAndDisplay`でスタジオを先に、表示物を後に描く。Three.js標準の`Camera.layers`で対象を分け、後半は`autoClear=false`で同じ深度を使う。ポストエフェクトへ表示物を含める場合と、効果を無効にした直接描画でこの順序を共有する。効果を利用できない場合や、効果の処理に失敗した場合も同じ順序で描く。
+
+Misskeyカードは[ADR 0034](adr/0034-recency-layered-misskey-cards.md)の負の`renderOrder`で、新着を古いカードより前に、カード全体を人物より後ろに保つ。r187の透明ソートでは距離より`renderOrder`を先に比較するため、カードとスタジオのBLEND画像を同じ透明描画リストへ入れると、奥の画像がカードを上書きする。レイヤーごとに描くことで既存の新着順を保ち、シーン全体の独自透明ソートを追加しない。
+
+OPAQUEとMASKのスタジオ素材は元の深度書き込みを保つため、手前にある部分がカードを隠し、MASKの抜けた部分にはカードが見える。BLEND素材は[ADR 0018](adr/0018-ipc-heartbeats-unlit-and-alpha-shadows.md)の取り込み方針を引き継ぎ、滑らかなアルファと`depthWrite=false`を維持する。BLENDのスタジオ画像は表示物より先に描くため、手前の半透明画像とカードを距離順に交互に合成する動作は対象外である。
+
+標準APIの参照先は[Object3D.renderOrder](https://threejs.org/docs/pages/Object3D.html)、[WebGLRenderer.autoClear](https://threejs.org/docs/pages/WebGLRenderer.html)、[r187の透明ソート](https://github.com/mrdoob/three.js/blob/r187/src/renderers/webgl/WebGLRenderLists.js)、[GLTFLoaderのalphaMode処理](https://github.com/mrdoob/three.js/blob/r187/examples/jsm/loaders/GLTFLoader.js)。
 
 ## 所有権と復元
 
@@ -47,6 +57,6 @@ QualityRendererはシーンとWebGLRendererごとのMeshSpeechPassを参照カ�
 
 影・SSRの索引はスタジオ世代、机の形状、アンカー、席の変更、卓上小物の表示、影の設定、反射のON/OFFで更新する。退出して席予約が残る場合も、卓上小物の表示が変われば更新する。カメラ移動だけでは世界座標の影を作り直さない。
 
-変更後はrender-regressions、post-effects、studio-materials、split-screen、exposureのブラウザ試験を実行する。透過、人物色、unlitロゴ、アルファ境界の影、SSRの黒い画素、DoF境界を確認する。ソフトウェアWebGLの成功を実GPUの速度保証に置き換えない。
+変更後はrender-regressions、post-effects、studio-materials、split-screen、exposureのブラウザ試験を実行する。透過、人物色、unlitロゴ、アルファ境界の影、SSRの黒い画素、DoF境界を確認する。カードとスタジオ画像の順序は、除外のON/OFF、単独・分割表示、効果無効時を対象とし、半透明の背景画像とOPAQUE・MASKの前景による遮蔽も検査する。ソフトウェアWebGLの成功を実GPUの速度保証に置き換えない。
 
 参照：[Three.js Color Management](https://threejs.org/manual/en/color-management.html)、[LightShadow](https://threejs.org/docs/pages/LightShadow.html)、[OutputPass](https://threejs.org/docs/pages/OutputPass.html)。実装上の例外はaddon-adapters.tsへ局所化する。
