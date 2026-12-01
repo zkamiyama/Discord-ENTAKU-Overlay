@@ -1,0 +1,88 @@
+name: Publish ENTAKU v0.1.9
+on:
+  push:
+    branches: ['release/v0.1.9-promotion']
+    paths: ['.github/workflows/promote-v0.1.9.yml']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 947ee04a73ec8cbd53d61bca5baf62401eccf9c6
+          persist-credentials: false
+      - name: Verify and publish the successful main CI package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 - <<'PY'
+          import json, os, runpy, subprocess, tempfile
+          from pathlib import Path
+          helpers = runpy.run_path('scripts/publish-candidate.py')
+          api, gh = helpers['api'], helpers['gh']
+          require = helpers['require']
+          repo = 'zkamiyama/Discord-ENTAKU-Overlay'
+          sha = '947ee04a73ec8cbd53d61bca5baf62401eccf9c6'
+          version = '0.1.9'
+          tag = 'v' + version
+          candidate_tag = tag + '-main.' + sha
+          require(os.environ['GITHUB_REPOSITORY'] == repo, 'REPOSITORY_MISMATCH')
+          require(subprocess.check_output(['git','rev-parse','HEAD'], text=True).strip() == sha, 'SOURCE_MISMATCH')
+          require(json.loads(Path('package.json').read_text())['version'] == version, 'VERSION_MISMATCH')
+          ci = api(f'repos/{repo}/actions/runs/46550632873')
+          require(ci['head_sha'] == sha and ci['head_branch'] == 'main' and ci['event'] == 'push' and ci['conclusion'] == 'success', 'CI_NOT_VERIFIED')
+          candidate = api(f'repos/{repo}/releases/464147460')
+          helpers['require_candidate'](candidate, candidate_tag, sha)
+          require(not candidate['draft'], 'CANDIDATE_NOT_PUBLISHED')
+          require(helpers['matching_release'](repo, tag) is None, 'FORMAL_RELEASE_ALREADY_EXISTS')
+          with tempfile.TemporaryDirectory() as tmp:
+              gh('release', 'download', candidate_tag, '--repo', repo, '--dir', tmp, '--pattern', 'Discord-ENTAKU-Overlay-0.1.9-windows-x64.zip*')
+              expected = helpers['verify_package'](Path(tmp), version, sha)
+              helpers['verify_assets'](candidate, expected, complete=True)
+              helpers['ensure_tag'](repo, tag, sha)
+              notes = '''# ENTAKU 0.1.9
+
+          ## 変更内容
+
+          - 従来の瞬時カットを、瞬時・左IN・右IN・ズームINの4種類に拡張。動きは0.5秒で収束します。隣接時の長い移動補間は維持します。
+          - 発話開始確認0.5秒、終了確認0.8秒、切替猶予1.5秒、主話者集計3秒に短縮しました。
+          - 同じ人の実発話15秒ごとに、聞き手のアップや手ブレ付きの引きカットを約5秒挟みます。
+          - 肩なめ以外の顔アップを1.3倍にし、カメラ演出をDockで調整できます。保存済みの設定を維持します。新しい初期値は「生放送向けの初期値に戻す」で適用できます（カメラ設定全体をリセットします）。
+          - 構図計算を軽量化しました。
+
+          ## Windows x64
+
+          更新前にENTAKUを終了し、data/をバックアップしてください。ZIPをすべて展開し、Start-Demo.cmd または Start-Live.cmd を起動してください。BunやNode.jsの別途インストールは不要です。
+
+          ## 検証
+
+          mainのCI全19ジョブ成功。配布候補と同一のZIPおよびSHA-256を検証して正式版として公開します。
+
+          実行ファイルは未署名です。Discord・OBS実機での受け入れ試験、長時間配信、StreamKit互換認証の配布条件は未確認です。配信前にデモとプレビューで確認してください。
+
+          CI: https://github.com/zkamiyama/Discord-ENTAKU-Overlay/actions/runs/46550632873
+
+          コミット: 947ee04a73ec8cbd53d61bca5baf62401eccf9c6
+          '''
+              draft = api(f'repos/{repo}/releases','-X','POST','-f',f'tag_name={tag}','-f',f'target_commitish={sha}','-F','draft=true','-F','prerelease=false','-f','make_latest=false','-f',f'name=ENTAKU Overlay {tag}','-f',f'body={notes}')
+              require(draft['tag_name'] == tag and draft['draft'] and not draft['prerelease'], 'DRAFT_INVALID')
+              gh('release','upload',tag,'--repo',repo,*[str(x['path']) for x in expected.values()])
+              endpoint = f'repos/{repo}/releases/{draft["id"]}'
+              verified = api(endpoint)
+              require(verified['tag_name'] == tag and verified['draft'] and not verified['prerelease'], 'DRAFT_CHANGED')
+              helpers['verify_assets'](verified, expected, complete=True)
+              helpers['ensure_tag'](repo, tag, sha)
+              gh('release','edit',tag,'--repo',repo,'--draft=false','--prerelease=false','--latest','--verify-tag')
+              published = api(endpoint)
+              require(published['tag_name'] == tag and not published['draft'] and not published['prerelease'], 'FORMAL_RELEASE_NOT_CONFIRMED')
+              helpers['verify_assets'](published, expected, complete=True)
+              latest = api(f'repos/{repo}/releases/latest')
+              require(latest['id'] == published['id'], 'LATEST_RELEASE_NOT_CONFIRMED')
+              print('Published and verified: ' + published['html_url'])
+          PY
