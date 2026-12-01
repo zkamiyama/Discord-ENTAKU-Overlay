@@ -2,6 +2,7 @@ import type {SceneEffectsIndex} from './scene-effects-index.ts';
 import {STUDIO_UNLIT_LAYER} from './studio-materials.ts';
 import {DEFAULT_POST,type PostSettings,type FocusBand} from '../../studio/post-effects.ts';
 import {QualityRenderer,type QualityStatus} from './quality-renderer.ts';
+import type {MotionBlurFrame} from './motion-blur.ts';
 import {DEFAULT_QUALITY,type QualitySettings} from '../../studio/quality.ts';
 import * as THREE from 'three';
 import {adaptExposure,clampExposure,DEFAULT_EXPOSURE,meterExposure,useFallbackLights,type ExposureSettings} from '../../studio/exposure.ts';
@@ -96,12 +97,12 @@ export class ExposureRenderer {
   render(scene:THREE.Scene,camera:THREE.Camera,settings:ExposureSettings=DEFAULT_EXPOSURE,source='',authoredLights=0,now=performance.now(),quality:QualitySettings=DEFAULT_QUALITY,post:PostSettings=DEFAULT_POST,focus:FocusBand={distance:6,range:.5},effectsSource=source):ExposureReport {
     if(this.disposed)return this.report;
     const measured=this.prepare(scene,camera,settings,source,authoredLights,now);
-    return this.renderPrepared(scene,camera,quality,post,focus,effectsSource+'|'+measured.fallbackLights);
+    return this.renderPrepared(scene,camera,quality,post,focus,effectsSource+'|'+measured.fallbackLights,undefined,{timeMs:now,resetKey:source});
   }
   /** The program has already measured exposure and prepared its shared world. */
-  renderPrepared(scene:THREE.Scene,camera:THREE.Camera,quality:QualitySettings,post:PostSettings,focus:FocusBand,source:string,recoverySource=source):ExposureReport {
+  renderPrepared(scene:THREE.Scene,camera:THREE.Camera,quality:QualitySettings,post:PostSettings,focus:FocusBand,source:string,recoverySource=source,frame?:MotionBlurFrame):ExposureReport {
     if(this.disposed)return this.report;
-    this.quality.render(scene,camera,quality,source,post,focus,false,recoverySource);
+    this.quality.render(scene,camera,quality,source,post,focus,false,recoverySource,frame);
     this.report={...this.report,qualityStatus:this.quality.status,shadowLights:this.quality.shadowLights,msaaSamples:this.quality.msaaSamples};return this.report;
   }
   releaseQuality():void{this.quality.dispose();}

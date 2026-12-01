@@ -1,7 +1,7 @@
-const POST_FIXTURE={...DEFAULT_POST,bloom:true,dof:true};
+const POST_FIXTURE={...DEFAULT_POST,bloom:true,dof:true,motionBlur:true,motionBlurStrength:.7,motionBlurMaxPixels:24};
 import {expect,test} from 'bun:test';
 import {Group,Matrix4,PerspectiveCamera,Quaternion,Vector3} from 'three';
-import {DEFAULT_POST,validatePost,hasPostEffects,resolvePostFocus} from '../../src/studio/post-effects.ts';
+import {DEFAULT_POST,validatePost,hasMotionBlur,hasPostEffects,resolvePostFocus} from '../../src/studio/post-effects.ts';
 import {layoutNameGlyphs,nameGraphemes} from '../../src/geometry/nameplate-text.ts';
 import {AppEngine} from '../../src/domain/engine.ts';
 import {demoEvents} from '../../src/replay/demo.ts';
@@ -12,6 +12,24 @@ test('post defaults use selective saturation and contrast, protect display art, 
  expect(validatePost(undefined)).toEqual(DEFAULT_POST);expect(hasPostEffects(DEFAULT_POST)).toBe(true);expect(DEFAULT_POST.excludeAvatars).toBe(true);expect(DEFAULT_POST.speechGlowScale).toBe(4);
  expect(hasPostEffects(POST_FIXTURE)).toBe(true);expect(hasPostEffects({...POST_FIXTURE,enabled:false})).toBe(false);
  for(const bad of [{saturation:NaN},{contrast:0},{maxBlur:17},{focusMode:'centre'},{dof:'yes'},{focusDistance:0},{speechGlowScale:9},{arbitrary:true}])expect(()=>validatePost(bad)).toThrow('STUDIO_POST_INVALID');
+});
+test('motion blur stays off in legacy settings and validates strength and pixel limits',()=>{
+ const {motionBlur,motionBlurStrength,motionBlurMaxPixels,...legacy}={...DEFAULT_POST,saturation:.8,bloom:true,excludeAvatars:false};
+ expect({motionBlur,motionBlurStrength,motionBlurMaxPixels}).toEqual({motionBlur:false,motionBlurStrength:.5,motionBlurMaxPixels:16});
+ expect(validatePost(legacy)).toEqual({...legacy,motionBlur:false,motionBlurStrength:.5,motionBlurMaxPixels:16});
+ expect(validatePost({motionBlur:true,motionBlurStrength:0,motionBlurMaxPixels:0})).toMatchObject({motionBlur:true,motionBlurStrength:0,motionBlurMaxPixels:0});
+ expect(validatePost({motionBlur:true,motionBlurStrength:1,motionBlurMaxPixels:64})).toMatchObject({motionBlur:true,motionBlurStrength:1,motionBlurMaxPixels:64});
+ for(const bad of [{motionBlur:1},{motionBlur:'true'},{motionBlur:null},{motionBlur:undefined},{motionBlurStrength:-.01},{motionBlurStrength:1.01},{motionBlurStrength:'0.5'},{motionBlurStrength:NaN},{motionBlurStrength:Infinity},{motionBlurStrength:undefined},{motionBlurMaxPixels:-1},{motionBlurMaxPixels:65},{motionBlurMaxPixels:-Infinity},{motionBlurMaxPixels:null},{motionBlurSamples:16}])expect(()=>validatePost(bad)).toThrow('STUDIO_POST_INVALID');
+});
+test('motion blur alone enables post processing only while its switch and nonzero controls are active',()=>{
+ const neutral={...DEFAULT_POST,saturation:1,contrast:1};
+ expect(hasPostEffects(neutral)).toBe(false);expect(hasMotionBlur(neutral)).toBe(false);
+ const motion={...neutral,motionBlur:true};
+ expect(hasPostEffects(motion)).toBe(true);expect(hasMotionBlur(motion)).toBe(true);
+ for(const disabled of [{enabled:false},{motionBlur:false},{motionBlurStrength:0},{motionBlurMaxPixels:0}]){
+  expect(hasPostEffects({...motion,...disabled})).toBe(false);expect(hasMotionBlur({...motion,...disabled})).toBe(false);
+ }
+ expect(hasMotionBlur({...motion,excludeAvatars:false})).toBe(true);
 });
 test('focus covers both subjects in view depth and can extend behind them or be fixed',()=>{
  const pose={position:[0,0,10] as const,target:[0,0,0] as const,fov:45};

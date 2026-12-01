@@ -20,6 +20,13 @@ class ReleaseTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
+        # Detached maintenance can still write objects while TemporaryDirectory
+        # is being removed. A fixture-only global file also reaches local
+        # receive-pack, which drops per-command GIT_CONFIG_COUNT overrides.
+        config = self.root / 'gitconfig'
+        config.write_text('[gc]\n\tauto = 0\n\tautoDetach = false\n'
+                          '[maintenance]\n\tauto = false\n\tautoDetach = false\n')
+        self.enterContext(patch.dict(os.environ, {'GIT_CONFIG_GLOBAL': str(config)}))
         self.work = self.root / 'work'
         self.remote = self.root / 'remote.git'
         subprocess.run(['git', 'init', '-q', '-b', 'main', str(self.work)], check=True)
