@@ -106,7 +106,7 @@ test('a scene with a missing or corrupt model dependency never replaces the live
       {path:'room.gltf',bytes:new TextEncoder().encode(JSON.stringify({asset:{version:'2.0'},buffers:[{uri:'mesh.bin',byteLength:12}]}))},
       {path:'mesh.bin',bytes},
     ]);
-    const file=join(f.dir,'assets','studios',bundle.bundleId,bundle.files.find(file=>file.path==='mesh.bin')!.hash);
+    const file=join(f.dir,'assets','studios',bundle.bundleId,'files','mesh.bin');
     const draft={...before.studio,objects:[...before.studio.objects,{id:'broken-room',kind:'model',bundleId:bundle.bundleId,transform:{position:[0,0,0],yawDeg:0,scale:[1,1,1]}}]};
     for(const missing of [false,true]){
       if(missing)await rm(file);else await writeFile(file,new Uint8Array(12).fill(1));

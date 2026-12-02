@@ -1,9 +1,9 @@
 import {expect,test} from 'bun:test';
-import {mkdtemp,rm} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {AvatarStore} from '../../src/assets/store.ts';
-import {StudioStore} from '../../src/studio/store.ts';
+import {StudioStore,studioContentId} from '../../src/studio/store.ts';
 import {defaultMeshProfile} from '../../src/assets/mesh-profile.ts';
 import {AppEngine} from '../../src/domain/engine.ts';
 import {capturePreset} from '../../src/presets/schema.ts';
@@ -50,4 +50,31 @@ test('a model shared by stage and several mesh avatars is bundled once and a mis
   const target:EnvironmentStores={avatars:new AvatarStore(),studios:new StudioStore()};
   await expect(publishEnvironmentPackage(damaged,target)).rejects.toThrow('ENVIRONMENT_REFERENCE_MISMATCH');
   expect(await target.studios.list()).toEqual([]);
+});
+
+test('offline edits export current bytes and restoring an older package does not overwrite a shared local model',async()=>{
+  const f=await fixture(),dir=await mkdtemp(join(tmpdir(),'entaku-editable-mesh-'));
+  try{
+    const original=await collectEnvironmentPackage(f.config,f.stores);
+    const first:EnvironmentStores={avatars:new AvatarStore(dir),studios:new StudioStore(dir)};
+    await publishEnvironmentPackage(original,first);
+    const oldId=f.bundle.bundleId,edited=new Uint8Array((await f.stores.studios.file(oldId,'shared/triangle.bin')).bytes);
+    new DataView(edited.buffer,edited.byteOffset,edited.byteLength).setFloat32(36,.25,true);
+    await writeFile(join(dir,'assets','studios',oldId,'files','shared','triangle.bin'),edited);
+    const restarted:EnvironmentStores={avatars:new AvatarStore(dir),studios:new StudioStore(dir)};
+    await restarted.studios.initialize();
+    const current=await restarted.studios.bundle(oldId),contentId=studioContentId(current);
+    expect(current.bundleId).toBe(oldId);expect(contentId).not.toBe(oldId);
+    expect((await restarted.studios.file(oldId,'shared/triangle.bin')).bytes).toEqual(edited);
+    const snapshot=await collectEnvironmentPackage(f.config,restarted);
+    expect(snapshot.manifest.studios[0]!.bundleId).toBe(contentId);
+    expect(snapshot.manifest.preset.avatarProfiles.every(p=>p.assetId===contentId)).toBe(true);
+    const restored=await publishEnvironmentPackage(original,restarted),newId=restored.avatarProfiles[0]!.assetId;
+    expect(newId).not.toBe(oldId);expect(restored.avatarProfiles.every(p=>p.assetId===newId)).toBe(true);
+    expect(await restarted.studios.list()).toHaveLength(2);
+    expect((await restarted.studios.file(oldId,'shared/triangle.bin')).bytes).toEqual(edited);
+    expect((await restarted.studios.file(newId,'shared/triangle.bin')).bytes).toEqual((await f.stores.studios.file(oldId,'shared/triangle.bin')).bytes);
+    expect(await publishEnvironmentPackage(original,restarted)).toEqual(restored);
+    expect(await restarted.studios.list()).toHaveLength(2);
+  }finally{await rm(dir,{recursive:true,force:true});}
 });

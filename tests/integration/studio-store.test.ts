@@ -13,12 +13,13 @@ const files=()=>[
  {path:'models/room.gltf',bytes:json({asset:{version:'2.0'},buffers:[{uri:'../shared/mesh.bin',byteLength:12}]})},
  {path:'shared/mesh.bin',bytes:new Uint8Array(12)},
 ];
-test('bundles collect relative dependencies and survive disk restart without using asset paths as filesystem paths',async()=>{
+test('bundles collect relative dependencies and survive disk restart with original relative paths',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'entaku-studio-'));
  try{
   const store=new StudioStore(dir),settings=new SettingsStore(dir);await store.initialize();await settings.initialize();
   const bundle=await store.importFiles(files());
   expect(bundle.files).toHaveLength(2);
+  expect(await readFile(join(dir,'assets','studios',bundle.bundleId,'files','models','room.gltf'))).toEqual(Buffer.from(files()[0]!.bytes));
   expect((await store.importFiles(files())).bundleId).toBe(bundle.bundleId);
   const scene=structuredClone(DEFAULT_STUDIO_SCENE);
   scene.objects.push({id:'room',kind:'model',bundleId:bundle.bundleId,transform:{position:[0,0,0],yawDeg:0,scale:[1,1,1]}});
@@ -53,7 +54,7 @@ test('verified reimport repairs missing blobs and corrupt metadata without chang
  const dir=await mkdtemp(join(tmpdir(),'entaku-studio-repair-'));
  try{
   const store=new StudioStore(dir),source=files(),bundle=await store.importFiles(source),root=join(dir,'assets','studios',bundle.bundleId);
-  await rm(join(root,bundle.files.find(file=>file.path==='shared/mesh.bin')!.hash));
+  await rm(join(root,'files','shared','mesh.bin'));
   expect(await store.importFiles(source)).toEqual(bundle);
   expect((await store.file(bundle.bundleId,'shared/mesh.bin')).bytes).toEqual(source[1]!.bytes);
   await writeFile(join(root,'bundle.json'),'{incomplete');

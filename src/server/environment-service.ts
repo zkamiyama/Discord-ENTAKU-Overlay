@@ -16,7 +16,7 @@ import type {AvatarCache} from './avatar-cache.ts';
 
 interface InspectionContext {revision:number;generation:number;context:number}
 
-/** Assets are immutable and published before the synchronous domain/SQLite
+/** Asset snapshots are published before the synchronous domain/SQLite
  * commit. No rollback ever restores live membership across an await. */
 export class EnvironmentService {
   private cachedSettings:SettingsSnapshot|null=null;
@@ -148,9 +148,9 @@ export class EnvironmentService {
     const {content,summary}=await inspectEnvironmentPackage(bytes);
     if(summary.sha256!==request.sha256)throw new Error('ENVIRONMENT_PACKAGE_CHANGED');
     check();
-    await publishEnvironmentPackage(content,{studios:this.studios,avatars:this.avatars});
+    const localPreset=await publishEnvironmentPackage(content,{studios:this.studios,avatars:this.avatars});
     check();
-    const before=this.saved(),preset=validatePreset(content.manifest.preset);
+    const before=this.saved(),preset=validatePreset(localPreset);
     preset.studio.revision=before.studio.revision+1;
     this.engine.applyPreset(preset,request.expectedRevision,this.now(),()=>{
       const source=this.engine.source,session=this.engine.currentSession();

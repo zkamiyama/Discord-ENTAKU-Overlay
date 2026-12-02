@@ -16,7 +16,7 @@
 | 設定操作 | WorkQueue、SettingsService | 受付数と要求の寿命を管理し、素材検証後に状態変更と保存を実行する |
 | 環境の共有 | EnvironmentService、environment/package | 現在の設定と素材をZIPで移す。確認後の競合を検査し、保存時の出演者は独立したプレビューへ渡す |
 | 保存 | SettingsStore、SessionWriter | SQLiteへ設定と現在の座席を同時に保存する。通常の座席保存はチャンネルごとの最新変更へまとめる |
-| 素材 | AvatarStore、StudioStore、PresetStore | 内容で識別する素材、named preset、インポート検査を扱う |
+| 素材 | AvatarStore、StudioStore、PresetStore | 画像・3DGSの内容識別、3Dモデルの固定ローカルIDと元ファイル保存、named preset、インポート検査を扱う |
 | 状態通信 | StatePublisher、StateReceiver、StudioClient | 全状態と差分を検証し、欠落時に再同期する。古い接続からの応答を反映しない |
 | 表示状態 | OverlayScene、ScenePresentation、StudioVisual | 完成済みのスタジオとカメラを組み合わせ、参加者・発話を継続更新する |
 | Meshアバター | MeshAvatarEditor、MeshPreview、MeshAvatarVisual | StudioBundleを参加者へ割り当て、元の階層・PBRを保ち、顔位置を基準に席へ配置する。同じ素材を共有し、個別の材質で透明度・発話表示を更新する |
@@ -146,3 +146,5 @@ Windowsでは続けて`bun run package:windows`と`bun run verify:package`を実
 スタジオの衝突回避はMisskey 3Dカードを対象とする。視点ごとの画面と平行なカード全体を使い、円卓に近い位置から通常の配置位置までの経路と高さの許容範囲を調べる。収まらないカードはその視点で非表示にし、本文、寸法、新着順、外側への移動量は変更しない。画面下のノート紹介は対象外とする。
 
 自動判定はモデル座標で0.25のセルと三角形の交差から作り、空隙をまたいで統合しない。`collisionVersion: 2`の判定だけを使う。カードの衝突回避が有効な場合、Dockで古い判定を自動更新する。生成中の接続・設定の変更と保存競合を検査し、同じ構成で失敗した処理を自動で繰り返さない。新規モデルが判定生成の上限を超えた場合も背景の適用は認め、未生成の理由を表示する。判定メタデータだけの更新では背景を読み直さず、人物のカメラ構図を変更しない。専用`COLLIDER_`メッシュは固体の箱として扱い、映像には常に表示しない。[ADR 0045](adr/0045-studio-card-collision.md)に方式、上限、既存設定の移行と検証範囲を記載する。
+
+3Dモデルの保存形式と停止中の編集、旧バンドルの移行、環境パッケージのID変換は[ADR 0046](adr/0046-editable-model-files.md)を参照する。実機・CIの結果は対象PRのChecksで確認する。

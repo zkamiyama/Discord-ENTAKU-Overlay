@@ -32,7 +32,7 @@ function releaseGeneration(generation:StudioGeneration):void{
  disposeObject(generation.root);
 }
 
-/** A candidate owns its instances until it is complete. Immutable bundle
+/** A candidate owns its instances until it is complete. Server-generation bundle
  * sources are leased across overlapping generations and repeated placements.
  * Failed/cancelled candidates cannot mutate or retire the active scene. */
 export class StudioVisual {
@@ -47,12 +47,14 @@ export class StudioVisual {
  private pending?:PendingScene;
  private active:StudioGeneration|null=null;
  private meshVisibilityVersion=0;
- private readonly models:StudioModelRegistry;
+ private models:StudioModelRegistry;
+ private readonly createModels:()=>StudioModelRegistry;
  loading=false;
  error='';
  authoredLights=0;
  constructor(client:StudioClient,renderer:THREE.WebGLRenderer,loadModel:typeof loadStudioBundle=loadStudioBundle,clock?:()=>number){
-  this.models=new StudioModelRegistry((id,signal)=>loadModel(client,renderer,id,signal));
+  this.createModels=()=>new StudioModelRegistry((id,signal)=>loadModel(client,renderer,id,signal));
+  this.models=this.createModels();
   this.recovery=new RetryBudget(clock);
  }
  get renderGeneration():number{return this.revision;}
@@ -100,6 +102,17 @@ export class StudioVisual {
   this.pending=pending;this.loading=true;
   pending.completion=this.loadCandidate(pending,version);
   return pending.completion;
+ }
+ /** Local model IDs can point at new bytes after an offline edit. Retire the
+  * entire old server generation, including a pending decode of the same ID. */
+ resetForNewServer():void{
+  if(this.disposed)return;
+  this.generation++;this.pending?.controller.abort();this.pending=undefined;
+  if(this.active)releaseGeneration(this.active);
+  this.active=null;this.models.dispose();this.models=this.createModels();
+  this.signature='';this.requestedSignature='';this.requested=undefined;
+  this.error='';this.loading=false;this.authoredLights=0;this.root.visible=false;
+  this.revision++;this.meshVisibilityVersion++;this.recovery.reset();
  }
  /** The connected render owner may retry transient fetch/decode failures. A
   * permanent failure retains the prior generation without a per-frame load loop. */

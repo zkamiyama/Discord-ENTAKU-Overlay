@@ -4,9 +4,9 @@ import {join} from 'node:path';
 import {AvatarStore} from '../assets/store.ts';
 import {isGaussianProfile,isMeshProfile} from '../assets/avatar-profile.ts';
 import {safeGaussianPath,gaussianFileByteLimit} from '../assets/gaussian-profile.ts';
-import {StudioStore} from '../studio/store.ts';
+import {StudioStore,studioContentId} from '../studio/store.ts';
 import {MAX_GLB_BYTES,safeStudioPath} from '../studio/manifest.ts';
-import {validatePreset} from '../presets/schema.ts';
+import {validatePreset,type ParameterPreset} from '../presets/schema.ts';
 import {validateMisskeySettings} from '../misskey/settings.ts';
 import {validateNoteIntroductionSettings} from '../note-introduction/settings.ts';
 import {environmentHash,packEnvironmentArchive,unpackEnvironmentArchive} from './archive.ts';
@@ -106,34 +106,42 @@ function verifyFileIds(actual:readonly {path:string;hash:string}[],expected:read
   const byPath=new Map(actual.map(f=>[f.path,f.hash]));
   if(byPath.size!==expected.length||expected.some(f=>byPath.get(f.path)!==f.blob))return fail('ASSET_ID_MISMATCH');
 }
-async function importAssets(content:EnvironmentContent,stores:EnvironmentStores):Promise<void> {
-  const m=content.manifest;
+/** Local model IDs survive offline edits; package IDs describe the exported bytes. */
+function remapPreset(preset:ParameterPreset,ids:ReadonlyMap<string,string>):ParameterPreset{
+  return {...preset,studio:{...preset.studio,objects:preset.studio.objects.map(object=>object.kind==='model'?{...object,bundleId:ids.get(object.bundleId)??object.bundleId}:object)},
+    avatarProfiles:preset.avatarProfiles.map(profile=>isMeshProfile(profile)?{...profile,assetId:ids.get(profile.assetId)??profile.assetId}:profile)};
+}
+async function importAssets(content:EnvironmentContent,stores:EnvironmentStores,requireCanonical=false):Promise<Map<string,string>> {
+  const m=content.manifest,ids=new Map<string,string>();
   for(const id of m.images)if((await stores.avatars.importImage(content.blobs.get(id)!)).assetId!==id)return fail('ASSET_ID_MISMATCH');
   const studios=await stores.studios.importBatch(m.studios.map(s=>({files:assetFiles(s.files,content),entry:s.entry})));
   for(const [index,s] of m.studios.entries()){
     const actual=studios[index]!;
-    if(actual.bundleId!==s.bundleId||actual.entry!==s.entry)return fail('ASSET_ID_MISMATCH');verifyFileIds(actual.files,s.files);
+    if(studioContentId(actual)!==s.bundleId||(requireCanonical&&actual.bundleId!==s.bundleId)||actual.entry!==s.entry)return fail('ASSET_ID_MISMATCH');
+    verifyFileIds(actual.files,s.files);ids.set(s.bundleId,actual.bundleId);
   }
   const gaussians=await stores.avatars.gaussian.importBatch(m.gaussians.map(g=>assetFiles(g.files,content)));
   for(const [index,g] of m.gaussians.entries()){
     const actual=gaussians[index]!;
     if(actual.assetId!==g.assetId)return fail('ASSET_ID_MISMATCH');verifyFileIds(actual.files,g.files);
   }
+  return ids;
 }
-async function validateStored(content:EnvironmentContent,stores:EnvironmentStores):Promise<void> {
-  const m=content.manifest;
+async function validateStored(content:EnvironmentContent,stores:EnvironmentStores,ids:ReadonlyMap<string,string>):Promise<ParameterPreset> {
+  const m=content.manifest,preset=remapPreset(m.preset,ids);
   for(const id of m.images)await stores.avatars.get(id);
   for(const s of m.studios){
-    const actual=await stores.studios.bundle(s.bundleId);if(actual.entry!==s.entry)return fail('ASSET_ID_MISMATCH');verifyFileIds(actual.files,s.files);
+    const actual=await stores.studios.bundle(ids.get(s.bundleId)??s.bundleId);if(studioContentId(actual)!==s.bundleId||actual.entry!==s.entry)return fail('ASSET_ID_MISMATCH');verifyFileIds(actual.files,s.files);
   }
   for(const g of m.gaussians){verifyFileIds((await stores.avatars.gaussian.asset(g.assetId)).files,g.files);for(const f of g.files)await stores.avatars.gaussian.file(g.assetId,f.path);}
-  await stores.studios.validateDraft(m.preset.studio);
+  await stores.studios.validateDraft(preset.studio);
   const profiles=[];
-  for(const profile of m.preset.avatarProfiles){
+  for(const profile of preset.avatarProfiles){
     const checked=await stores.avatars.validateDraft(profile,stores.studios);
     if(JSON.stringify(checked)!==JSON.stringify(profile))return fail('PROFILE_ASSET_MISMATCH');profiles.push(checked);
   }
   await stores.avatars.validateProfiles(profiles,stores.studios);
+  return preset;
 }
 async function validateDetached(content:EnvironmentContent):Promise<void> {
   // Disk-backed validation uses the production quotas (the safe-mode memory
@@ -141,7 +149,7 @@ async function validateDetached(content:EnvironmentContent):Promise<void> {
   const directory=await mkdtemp(join(tmpdir(),'entaku-environment-check-'));
   try{
     const stores:EnvironmentStores={studios:new StudioStore(directory),avatars:new AvatarStore(directory)};
-    await stores.studios.initialize();await stores.avatars.initialize();await importAssets(content,stores);await validateStored(content,stores);
+    await stores.studios.initialize();await stores.avatars.initialize();const ids=await importAssets(content,stores,true);await validateStored(content,stores,ids);
   }finally{await rm(directory,{recursive:true,force:true});}
 }
 
@@ -160,12 +168,14 @@ export async function collectEnvironmentPackage(input:EnvironmentConfiguration,s
   };
   const images=[...required.images].sort();
   for(const id of images)await add(id,extraImages.get(id)??(await stores.avatars.get(id)).bytes);
-  const studios:EnvironmentPackageManifest['studios']=[];
+  const studiosByContent=new Map<string,EnvironmentPackageManifest['studios'][number]>(),ids=new Map<string,string>();
   for(const id of [...required.studios].sort()){
     const asset=await stores.studios.bundle(id),files:EnvironmentFileReference[]=[];
     for(const f of asset.files){await add(f.hash,(await stores.studios.file(id,f.path)).bytes);files.push({path:f.path,blob:f.hash});}
-    studios.push({bundleId:id,entry:asset.entry,files});
+    const contentId=studioContentId(asset);ids.set(id,contentId);
+    studiosByContent.set(contentId,{bundleId:contentId,entry:asset.entry,files});
   }
+  const studios=[...studiosByContent.values()];config.preset=remapPreset(config.preset,ids);
   const gaussians:EnvironmentPackageManifest['gaussians']=[];
   for(const id of [...required.gaussians].sort()){
     const asset=await stores.avatars.gaussian.asset(id),files:EnvironmentFileReference[]=[];
@@ -193,9 +203,9 @@ export async function inspectEnvironmentPackage(bytes:Uint8Array):Promise<{conte
     counts:{studioBundles:m.studios.length,images:m.images.length,gaussians:m.gaussians.length,people:m.people.identities.length,files:files.size},theme:m.preset.theme}};
 }
 
-/** Only immutable assets are published here. The service owns the guarded,
- * atomic settings/roster commit after this promise succeeds. */
-export async function publishEnvironmentPackage(input:EnvironmentContent,stores:EnvironmentStores):Promise<void> {
+/** Publish validated snapshots without replacing edited shared assets. Return
+ * the preset with local IDs for the service's guarded atomic settings commit. */
+export async function publishEnvironmentPackage(input:EnvironmentContent,stores:EnvironmentStores):Promise<ParameterPreset> {
   const content=await validateContent(input);await validateDetached(content);
-  await importAssets(content,stores);await validateStored(content,stores);
+  const ids=await importAssets(content,stores);return validateStored(content,stores,ids);
 }

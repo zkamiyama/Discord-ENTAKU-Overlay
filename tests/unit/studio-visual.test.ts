@@ -210,3 +210,17 @@ test('transient scene failures retry with a bounded budget while preserving the 
  }finally{visual.dispose();}
  expect(b.disposed()).toBe(1);
 });
+
+test('a new server generation reloads a model even when its local ID and studio settings are identical',async()=>{
+ const first=asset(),second=asset();let loads=0;
+ const visual=new StudioVisual(client,renderer,async()=>++loads===1?first.group:second.group);
+ try{
+  const definition=scene('same-local-id');await visual.update(definition);
+  visual.resetForNewServer();
+  expect(first.disposed()).toBe(1);expect(visual.readyForCamera).toBe(false);
+  await visual.update(definition);
+  expect(loads).toBe(2);expect(visual.readyForCamera).toBe(true);
+  expect((visual.root.children[0]!.children[0]!.children[0] as THREE.Mesh).geometry).toBe((second.group.children[0] as THREE.Mesh).geometry);
+ }finally{visual.dispose();}
+ expect(second.disposed()).toBe(1);
+});
