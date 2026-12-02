@@ -145,7 +145,7 @@ bun run verify:package
 CIのWindows ZIPを新しいフォルダーへすべて展開し、ZIPのSHA-256と`BUILD-INFO.json`のコミットを記録します。展開先でPowerShellを開き、次を実行してください。初回は未使用のデータディレクトリを指定します。
 
 ```powershell
-.\ENTAKU-Overlay.exe --demo --no-open --data-dir .\data-3dgs-validation
+.\ENTAKU-Overlay.exe --demo --data-dir .\data-3dgs-validation
 ```
 
 コンソールに表示されたDock URLとOverlay URLを手動で開きます。既定ポートなら、それぞれ`http://127.0.0.1:31337/dock`と`http://127.0.0.1:31337/overlay`です。コンソールは開いたままにし、終了時はCtrl+Cを押します。再起動の確認では同じコマンドとデータディレクトリを使います。
@@ -179,7 +179,7 @@ Dockの参加者欄の「＋」（デモ参加者を追加）で8人に増やし
 この確認には実際のDiscordデスクトップアプリとVC接続が必要です。[ライブ接続の説明](getting-started.md)を読み、StreamKit互換認証に同意して行います。デモをCtrl+Cで終了してから、別の検証用データディレクトリで起動します。
 
 ```powershell
-.\ENTAKU-Overlay.exe --live --compat-auth --accept-streamkit-compat --no-open --data-dir .\data-3dgs-validation-live
+.\ENTAKU-Overlay.exe --live --compat-auth --accept-streamkit-compat --data-dir .\data-3dgs-validation-live
 ```
 
 1. Discordの認可を完了し、検証用VCへ接続します。Dockが`ready`になったら参加者へGSを割り当て、実際の発話開始・停止で人物の輪郭グローが点灯・消灯し、リングが表示されないことを確認します。

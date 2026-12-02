@@ -25,7 +25,7 @@ async function snapshot(origin:string):Promise<AppSnapshot>{
   });}finally{socket.onmessage=socket.onclose=socket.onerror=null;socket.close();}
 }
 async function persistentStartup():Promise<string>{
-  const child=Bun.spawn([executable,'--demo','--no-open','--port','0'],{cwd:directory,env,stdout:'pipe',stderr:'ignore'});server=child;
+  const child=Bun.spawn([executable,'--demo','--port','0'],{cwd:directory,env,stdout:'pipe',stderr:'ignore'});server=child;
   const timer=setTimeout(()=>child.kill(),15000),reader=child.stdout.getReader();let text='';
   try{
     for(;;){
@@ -41,7 +41,7 @@ try{
   if(!(await run(['--help'])).includes('ENTAKU'))throw new Error('COMPILED_HELP_FAILED');
   const doctor=JSON.parse(await run(['--doctor']));
   if(doctor.compiled!==true||doctor.platform!==process.platform||doctor.authorization!=='not-attempted')throw new Error('COMPILED_DOCTOR_FAILED');
-  const child=Bun.spawn([executable,'--demo','--no-open','--safe-mode','--port','0'],{cwd:directory,env,stdout:'pipe',stderr:'ignore'});server=child;
+  const child=Bun.spawn([executable,'--demo','--safe-mode','--port','0'],{cwd:directory,env,stdout:'pipe',stderr:'ignore'});server=child;
   const timer=setTimeout(()=>child.kill(),15000);
   const reader=child.stdout.getReader();let text='';
   try{
@@ -49,8 +49,9 @@ try{
     const origin=/Overlay: (http:\/\/127\.0\.0\.1:\d+)\/overlay(?:\s|$)/.exec(text)?.[1];if(!origin||text.includes('#key='))throw new Error('COMPILED_SERVER_URL_INVALID');
     const health=await fetch(origin+'/api/health',{signal:AbortSignal.timeout(5000)});
     const overlay=await fetch(origin+'/overlay',{signal:AbortSignal.timeout(5000)});
+    const dock=await fetch(origin+'/dock',{signal:AbortSignal.timeout(5000)});
     const bundle=await fetch(origin+'/static/overlay.js',{signal:AbortSignal.timeout(5000)});
-    if(!health.ok||!overlay.ok||!bundle.ok||(await bundle.text()).length<100000)throw new Error('EMBEDDED_WEB_ASSETS_MISSING');
+    if(!health.ok||!overlay.ok||!dock.ok||!bundle.ok||(await bundle.text()).length<100000)throw new Error('EMBEDDED_WEB_ASSETS_MISSING');
     for(const path of ['/static/avatar-field.js','/static/decoders/draco/draco_decoder.wasm','/static/decoders/basis/basis_transcoder.wasm']){
       const response=await fetch(origin+path,{signal:AbortSignal.timeout(5000)}),bytes=new Uint8Array(await response.arrayBuffer());
       if(!response.ok||bytes.length<100)throw new Error('EMBEDDED_DECODER_MISSING');
@@ -65,7 +66,7 @@ try{
       if(response.status!==201||JSON.stringify(info.alphaBounds)!==JSON.stringify([.25,.125,.5,.75]))throw new Error('COMPILED_IMAGE_SILHOUETTE_FAILED');
     }
     // Consume HTTP bodies before stopping the child; no fetch stream is left open.
-    await health.arrayBuffer();await overlay.arrayBuffer();
+    await health.arrayBuffer();await overlay.arrayBuffer();await dock.arrayBuffer();
     if(await Bun.file(join(directory,'data','access-keys.json')).exists())throw new Error('OBSOLETE_ACCESS_KEYS_CREATED');
   }finally{clearTimeout(timer);reader.releaseLock();child.kill();await child.exited;server=null;}
   if(await Bun.file(join(directory,'data','settings.sqlite')).exists())throw new Error('SAFE_MODE_WROTE_SETTINGS');

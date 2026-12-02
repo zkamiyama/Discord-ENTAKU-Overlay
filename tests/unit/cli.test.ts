@@ -15,5 +15,6 @@ test('CLI rejects conflicting sources, malformed port and unknown flags',()=>{
  expect(()=>parseOptions(['--port','65536'])).toThrow('INVALID_PORT');
  expect(()=>parseOptions(['--port','12foo'])).toThrow('INVALID_PORT');
  expect(()=>parseOptions(['--unknown'])).toThrow('UNKNOWN_ARGUMENT');
+ expect(()=>parseOptions(['--no-open'])).toThrow('UNKNOWN_ARGUMENT');
  expect(()=>parseOptions(['--replay'])).toThrow('MISSING_ARGUMENT');
 });

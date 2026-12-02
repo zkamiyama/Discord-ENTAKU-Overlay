@@ -10,7 +10,7 @@
 
 配布ZIPを書き込み可能なフォルダーへすべて展開します。Bun、Node.js、Pythonの導入は不要です。配布ZIPにソースコードやサンプル素材は含めません。ソースは同じReleaseのSource codeから取得できます。フォントはOSのものを使います。exeは未署名です。OSの保護機能を無効にする操作は案内していません。
 
-`Start-Demo.cmd`または`ENTAKU-Overlay.exe`を起動すると、デモ用の操作ページが開きます。`Start-Demo.cmd`は起動失敗時にコンソールを残します。開かない場合はコンソールの`Dock:`のURLをブラウザに貼り付けてください。起動したコンソールは開いたままにします。
+`Start-Demo.cmd`または`ENTAKU-Overlay.exe`を起動すると、デモ用のサーバーが起動します。ブラウザは自動起動しません。コンソールに表示された`Dock:`のURLをOBSのカスタムブラウザドックに登録するか、ブラウザに貼り付けてください。`Start-Demo.cmd`は起動失敗時にコンソールを残します。起動したコンソールは開いたままにします。
 
 ## 2. デモで動作を確認する
 
@@ -20,7 +20,7 @@
 
 ## 3. Discordへ接続する
 
-デモをCtrl+Cで終了し、`Start-Live.cmd`を起動します。StreamKit互換認証の説明に同意する場合だけYを選択します。Discord側にStreamKitとして認可画面が出る場合があります。独立して承認されたENTAKUアプリの認証ではありません。
+デモをCtrl+Cで終了します。実通話との接続にはStreamKit互換認証を使います。独立して承認されたENTAKUアプリの認証ではありません。同意する場合は`Start-Live.cmd`を起動してください。ENTAKU内でY/Nの入力を待たずに接続を開始します。Discord側にStreamKitとして認可画面が出る場合があります。
 
 コマンドから起動する場合は次のとおりです。
 
@@ -50,7 +50,7 @@ v0.1.3以前から更新する場合は、新しいexeを起動したあとにOB
 
 ```powershell
 .\ENTAKU-Overlay.exe --doctor
-.\ENTAKU-Overlay.exe --safe-mode --no-open --port 31338
+.\ENTAKU-Overlay.exe --safe-mode --port 31338
 ```
 
 終了はCtrl+Cです。アップデート前に終了し、`data/`をバックアップしてからexeを入れ替えます。

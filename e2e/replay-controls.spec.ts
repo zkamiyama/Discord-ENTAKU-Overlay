@@ -8,7 +8,7 @@ test('replay CLI supports pause, speed and backward seek from the Dock without a
  const dir=await mkdtemp(join(tmpdir(),'entaku-replay-e2e-'));
  const file=join(dir,'test.jsonl');
  await writeFile(file,[JSON.stringify({kind:'header',schemaVersion:1,originMs:0,durationMs:10000}),...demoEvents().map(event=>JSON.stringify({kind:'provider',atMs:0,event:{...event,receivedAtMs:0}}))].join('\n'));
- const child=spawn('bun',['run','src/cli.ts','--replay',file,'--port','0','--safe-mode','--no-open'],{stdio:['ignore','pipe','pipe']});
+ const child=spawn('bun',['run','src/cli.ts','--replay',file,'--port','0','--safe-mode'],{stdio:['ignore','pipe','pipe']});
  const exit=new Promise<void>(resolve=>child.once('exit',()=>resolve()));
  try{
   const dock=await new Promise<string>((resolve,reject)=>{

@@ -24,7 +24,7 @@ async function stopServer(value:CompiledServer|undefined):Promise<void>{
   try{await value.closed;}finally{clearTimeout(timer);}
 }
 async function startCompiled():Promise<CompiledServer>{
-  const child=spawn(executable,['--demo','--no-open','--port','0','--data-dir',dataDirectory],{
+  const child=spawn(executable,['--demo','--port','0','--data-dir',dataDirectory],{
     cwd:directory,env:{...process.env,PATH:''},stdio:['ignore','pipe','pipe'],
   });
   let output='';const closed=new Promise<void>(done=>child.once('close',()=>done()));

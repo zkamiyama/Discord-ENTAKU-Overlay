@@ -1,12 +1,12 @@
 import { VERSION } from './version.ts';
 export interface Options {
   mode: 'demo' | 'ipc' | 'replay'; replayPath?: string; doctor: boolean; clientId?: string;
-  compatibility: boolean; consent: boolean; safeMode: boolean; noOpen: boolean;
+  compatibility: boolean; consent: boolean; safeMode: boolean;
   port: number; dataDir?: string; help: boolean; version: boolean;
   noteIntroductionConfigPath?:string;
 }
 export function parseOptions(args: readonly string[]): Options {
-  const result:Options={mode:'demo',doctor:false,compatibility:false,consent:false,safeMode:false,noOpen:false,port:31337,help:false,version:false};
+  const result:Options={mode:'demo',doctor:false,compatibility:false,consent:false,safeMode:false,port:31337,help:false,version:false};
   let modes=0;
   for(let i=0;i<args.length;i++) {
     const arg=args[i];
@@ -21,7 +21,6 @@ export function parseOptions(args: readonly string[]): Options {
     else if(arg==='--compat-auth')result.compatibility=true;
     else if(arg==='--accept-streamkit-compat')result.consent=true;
     else if(arg==='--safe-mode')result.safeMode=true;
-    else if(arg==='--no-open')result.noOpen=true;
     else if(arg==='--data-dir')result.dataDir=value();
     else if(arg==='--note-introduction-config')result.noteIntroductionConfigPath=value();
     else if(arg==='--client-id'){result.clientId=value();if(!/^\d{1,20}$/.test(result.clientId))throw new Error('INVALID_CLIENT_ID');}
@@ -38,8 +37,8 @@ export function parseOptions(args: readonly string[]): Options {
 export const HELP=`Discord ENTAKU Overlay ${VERSION}
 
 Usage:
-  ENTAKU-Overlay.exe [--demo] [--no-open] [--port 31337]
-  ENTAKU-Overlay.exe --replay FILE.jsonl [--no-open]
+  ENTAKU-Overlay.exe [--demo] [--port 31337]
+  ENTAKU-Overlay.exe --replay FILE.jsonl
   ENTAKU-Overlay.exe --live --compat-auth --accept-streamkit-compat
   ENTAKU-Overlay.exe --doctor [--client-id YOUR_APPLICATION_ID]
 
@@ -47,12 +46,12 @@ Options:
   --data-dir DIRECTORY       External settings and reserved seats
   --note-introduction-config FILE  Import note-introduction JSON settings at startup
   --safe-mode                Fresh in-memory settings; existing data is not changed
-  --no-open                  Do not open the Dock in a browser
   --doctor                   Offline environment report; no authorization
   --client-id ID             Doctor only: explicit local IPC handshake probe
   --help / --version         Print information and exit
 
 No arguments starts a DEMO, not a Discord authorization request.
+Dock and Overlay URLs are printed; no browser is opened automatically.
 The live compatibility route is unofficial and identifies as StreamKit.
 It requires your explicit opt-in and Discord's consent dialog.
 It reads voice participants, speaking state and accessible VC text chat.
