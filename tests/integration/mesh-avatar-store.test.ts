@@ -26,7 +26,7 @@ test('mesh profiles reference the shared model store and verify every external r
     expect(await avatars.validateDraft(profile,studios)).toEqual(profile);
     expect(await avatars.validateProfiles([profile,{...profile,userId:'101'}],studios)).toHaveLength(2);
     const stored=bundle.files.find(file=>file.path==='textures/cutout.png')!;
-    await writeFile(join(dir,'assets','studios',bundle.bundleId,stored.hash),new Uint8Array(stored.byteLength));
+    await writeFile(join(dir,'assets','studios',bundle.bundleId,'files',stored.path),new Uint8Array(stored.byteLength));
     await expect(avatars.validateDraft(profile,studios)).rejects.toThrow('STUDIO_FILE_CORRUPT');
     await expect(avatars.validateProfiles([profile],studios)).rejects.toThrow('STUDIO_FILE_CORRUPT');
     await expect(new AvatarStore(dir).validateProfiles([profile],new StudioStore(dir))).rejects.toThrow('STUDIO_FILE_CORRUPT');
@@ -51,7 +51,7 @@ test('mesh assignment, reset and preset restoration persist through restart; cor
     await service.preset('mesh.json',engine.currentRevision);expect(engine.avatarProfiles()).toEqual([p]);
     const saved=settings.snapshot(),before=engine.snapshot();
     const resource=bundle.files.find(file=>file.path==='shared/triangle.bin')!;
-    await writeFile(join(dir,'assets','studios',bundle.bundleId,resource.hash),new Uint8Array(resource.byteLength).fill(1));
+    await writeFile(join(dir,'assets','studios',bundle.bundleId,'files',resource.path),new Uint8Array(resource.byteLength).fill(1));
     await expect(service.avatar({...p,offsetZ:.5},engine.currentRevision)).rejects.toThrow('STUDIO_FILE_CORRUPT');
     await expect(service.preset('mesh.json',engine.currentRevision)).rejects.toThrow('STUDIO_FILE_CORRUPT');
     expect(engine.snapshot()).toEqual(before);expect(settings.snapshot()).toEqual(saved);

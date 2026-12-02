@@ -123,7 +123,7 @@ test('a verified environment backup repairs damaged images, model dependencies a
   try{
     const stores:EnvironmentStores={avatars:new AvatarStore(directory),studios:new StudioStore(directory)};await publishEnvironmentPackage(content,stores);
     await writeFile(join(directory,'assets','avatars',f.image.assetId),new Uint8Array([1]));
-    await rm(join(directory,'assets','studios',f.model.bundleId,f.model.files.find(file=>file.path==='shared/mesh.bin')!.hash));
+    await rm(join(directory,'assets','studios',f.model.bundleId,'files','shared','mesh.bin'));
     await writeFile(join(directory,'assets','gaussians',f.gaussian.assetId,'asset.json'),'{incomplete');
     // Invalid backup bytes are rejected before they can repair any target.
     const corrupt=structuredClone(content);corrupt.blobs.get(f.image.assetId)![0]=0;

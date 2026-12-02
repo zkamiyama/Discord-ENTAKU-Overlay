@@ -59,10 +59,12 @@ export class OverlayScene {
  apply(next:AppSnapshot):void{
   if(this.stopped)return;
   const previous=this.state;this.state=next;
-  if(!previous||previous.studio!==next.studio)void this.studio.update(next.studio);
+  const newServer=!!previous&&previous.serverEpoch!==next.serverEpoch;
+  if(newServer)this.studio.resetForNewServer();
+  if(!previous||newServer||previous.studio!==next.studio)void this.studio.update(next.studio);
   if(!previous||previous.serverEpoch!==next.serverEpoch||previous.participants!==next.participants||previous.session!==next.session||previous.avatarProfiles!==next.avatarProfiles||previous.studio.quality?.nameplates!==next.studio.quality?.nameplates)this.roster.sync(next);
   // Operator revisions include re-saving an identical profile after repairing
-  // immutable asset files. Speech updates change seq, never this revision.
+  // asset files. Speech updates change seq, never this revision.
   if(previous&&previous.serverEpoch===next.serverEpoch&&previous.revision!==next.revision){
    for(const avatar of this.roster.avatars.values())avatar.mesh?.resetRetryBudget();
   }

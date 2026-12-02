@@ -75,3 +75,5 @@ ZIPに入る標準アイコンは保存時の出演者を再現するための�
 Discordの実機接続とWindowsのOBSでの見え方は別途確認が必要です。最新コミットの実行結果は[CI](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/actions?query=branch%3Afeat%2Fvc-note-introduction)を参照してください。
 
 設計の理由、API、保存形式は[ADR 0032](adr/0032-portable-environment-packages.md)に記載しています。
+
+ローカルで上書き編集された3Dモデルは、書き出し時点の検査済み実体を内容ハッシュで識別して収録します。ローカルの素材IDとパッケージ内のIDは異なる場合があります。以前の環境を復元するとき、同じローカルIDに異なる内容が存在する場合は別の素材IDに保存して設定を対応付け、編集済みの共有モデルは上書きしません。
