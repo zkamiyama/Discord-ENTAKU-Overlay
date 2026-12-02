@@ -11,7 +11,5 @@ echo Discord may display a StreamKit consent dialog.
 echo Keep the local Dock and Overlay URLs private.
 echo Close any running ENTAKU demo before continuing.
 echo.
-choice /C YN /N /M "Start compatibility authentication? [Y/N] "
-if errorlevel 2 exit /b 0
 "%~dp0ENTAKU-Overlay.exe" --live --compat-auth --accept-streamkit-compat
 pause

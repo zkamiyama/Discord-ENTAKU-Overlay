@@ -5,7 +5,6 @@ import { VERSION } from './version.ts';
 import { AvatarStore } from './assets/store.ts';
 import { dirname, join, resolve } from 'node:path';
 import { readFile, stat } from 'node:fs/promises';
-import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { parseOptions, HELP } from './cli-options.ts';
 import {readNoteIntroductionConfig} from './note-introduction/config-file.ts';
@@ -20,11 +19,6 @@ import { startServer, type WebAssets } from './server/app.ts';
 import { demoEvents } from './replay/demo.ts';
 import { parseReplay, ReplayPlayer } from './replay/player.ts';
 
-function openBrowser(url:string):void {
-  const command=process.platform==='win32'?['rundll32.exe','url.dll,FileProtocolHandler',url]:process.platform==='darwin'?['open',url]:['xdg-open',url];
-  const child=spawn(command[0]!,command.slice(1),{stdio:'ignore',detached:true});
-  child.on('error',()=>console.error('BROWSER_OPEN_FAILED: open the Dock URL manually.'));child.unref();
-}
 export async function main(embeddedAssets?: WebAssets, compiled=false, args=process.argv.slice(2)):Promise<void> {
   const options=parseOptions(args);
   if(options.help){console.log(HELP);return;}
@@ -93,7 +87,6 @@ export async function main(embeddedAssets?: WebAssets, compiled=false, args=proc
   }
   console.log(`ENTAKU development server (${options.mode})\nOverlay: ${app.urls.overlay}\nDock:    ${app.urls.dock}`);
   console.log('Local-only service. Press Ctrl+C to stop.');
-  if(!options.noOpen)openBrowser(app.urls.dock);
   const persistenceTimer=setInterval(persist,1000);
   await new Promise<void>(resolveStopped=>{
     const shutdown=()=>{
