@@ -16,7 +16,7 @@ export function isGaussianProfile(profile: AvatarProfile | undefined | null): pr
 export function isMeshProfile(profile: AvatarProfile | undefined | null): profile is MeshAvatarProfile { return profile?.kind === 'mesh'; }
 export function isImageProfile(profile: AvatarProfile | undefined | null): profile is ImageAvatarProfile { return !!profile && (profile.kind === undefined || profile.kind === 'image'); }
 export const FACE_HEIGHT = 0.28;
-export const MAX_AVATAR_WIDTH = 2.8; // Session rail pitch grows to fit the widest reserved image.
+export const MAX_AVATAR_WIDTH = 2.8;
 export function validateProfile(input: ImageAvatarProfile): ImageAvatarProfile;
 export function validateProfile(input: GaussianAvatarProfile): GaussianAvatarProfile;
 export function validateProfile(input: MeshAvatarProfile): MeshAvatarProfile;
@@ -33,7 +33,12 @@ export function validateProfile(input: unknown): AvatarProfile {
   if (!Array.isArray(r) || r.length !== 4 || r.some(v => typeof v !== 'number' || !Number.isFinite(v)) || r[0] < 0 || r[1] < 0 || r[2] <= 0 || r[3] <= 0 || r[0] + r[2] > 1 + 1e-9 || r[1] + r[3] > 1 + 1e-9) throw new Error('INVALID_FACE_RECT');
   if (r[2] * p.image.width < 4 || r[3] * p.image.height < 4) throw new Error('FACE_RECT_TOO_SMALL');
   if (![p.scale, p.offsetX, p.offsetY].every(v => typeof v === 'number' && Number.isFinite(v)) || p.scale < .25 || p.scale > 3 || Math.abs(p.offsetX) > .5 || Math.abs(p.offsetY) > .5) throw new Error('INVALID_AVATAR_TRANSFORM');
-  const clean: ImageAvatarProfile = { userId: p.userId, assetId: p.assetId, image: { width: p.image.width, height: p.image.height, mime: p.image.mime }, faceRect: [r[0], r[1], r[2], r[3]], scale: p.scale, offsetX: p.offsetX, offsetY: p.offsetY };
+  const alpha = p.image.alphaBounds;
+  if (alpha !== undefined && alpha !== null && (!Array.isArray(alpha) || alpha.length !== 4 ||
+      alpha.some(v => typeof v !== 'number' || !Number.isFinite(v)) || alpha[0] < 0 || alpha[1] < 0 ||
+      alpha[2] <= 0 || alpha[3] <= 0 || alpha[0] + alpha[2] > 1 + 1e-9 || alpha[1] + alpha[3] > 1 + 1e-9)) throw new Error('INVALID_AVATAR_PROFILE');
+  const clean: ImageAvatarProfile = { userId: p.userId, assetId: p.assetId, image: { width: p.image.width, height: p.image.height, mime: p.image.mime,
+    ...(alpha === undefined ? {} : {alphaBounds: alpha === null ? null : [alpha[0], alpha[1], alpha[2], alpha[3]]}) }, faceRect: [r[0], r[1], r[2], r[3]], scale: p.scale, offsetX: p.offsetX, offsetY: p.offsetY };
   if(p.back!==undefined){
     if(!p.back||typeof p.back!=='object')throw new Error('INVALID_AVATAR_PROFILE');
     const b=validateProfile({...clean,assetId:p.back.assetId,image:p.back.image,faceRect:p.back.faceRect}) as ImageAvatarProfile;
@@ -46,7 +51,9 @@ export function validateProfile(input: unknown): AvatarProfile {
     if(f[0]>r[0]||f[1]>r[1]||f[0]+f[2]<r[0]+r[2]||f[1]+f[3]<r[1]+r[3])throw new Error('FRAMING_MUST_INCLUDE_FACE');
     clean.framingRect=[f[0],f[1],f[2],f[3]];
   }
-  const bounds = avatarEnvelopeBounds(clean);
+  const bounds = avatarOccupancyBounds(clean);
+  const faceWidth=FACE_HEIGHT*clean.scale*r[2]*clean.image.width/(r[3]*clean.image.height);
+  if(faceWidth+2*Math.abs(clean.offsetX)>MAX_AVATAR_WIDTH+1e-9)throw new Error('AVATAR_TOO_WIDE');
   if (2 * (Math.max(Math.abs(bounds.left), Math.abs(bounds.right)) + Math.abs(clean.offsetX)) > MAX_AVATAR_WIDTH + 1e-9) throw new Error('AVATAR_TOO_WIDE');
   if (bounds.top - bounds.bottom > 4 || bounds.top + 1.25 + clean.offsetY > 3) throw new Error('AVATAR_TOO_TALL');
   return clean;
@@ -79,15 +86,32 @@ export function avatarEnvelopeBounds(profile:AvatarProfile){
   const b=avatarBounds(back);
   return {...front,left:Math.min(front.left,-b.right),right:Math.max(front.right,-b.left),top:Math.max(front.top,b.top),bottom:Math.min(front.bottom,b.bottom)};
 }
+function imageSilhouetteBounds(profile:ImageAvatarProfile){
+  const alpha=profile.image.alphaBounds;
+  if(alpha===null)return null;
+  if(alpha===undefined)return avatarBounds(profile);
+  const [x,y,w,h]=alpha,a=imagePointToLocal(profile,x,y),b=imagePointToLocal(profile,x+w,y+h);
+  return {left:a[0],right:b[0],top:a[1],bottom:b[1]};
+}
+/** Visible body bounds, independent of the full textured quad and camera crop.
+ * Back artwork is mirrored because its local positive X faces the other way. */
+export function avatarOccupancyBounds(profile:AvatarProfile){
+  if(isGaussianProfile(profile))return gaussianBounds(profile);
+  if(isMeshProfile(profile))return meshBounds(profile);
+  const front=imageSilhouetteBounds(profile),back=backProfile(profile),b=back?imageSilhouetteBounds(back):null;
+  if(!front)return b?{left:-b.right,right:-b.left,top:b.top,bottom:b.bottom}:{left:0,right:0,top:0,bottom:0};
+  if(!b)return front;
+  return {left:Math.min(front.left,-b.right),right:Math.max(front.right,-b.left),top:Math.max(front.top,b.top),bottom:Math.min(front.bottom,b.bottom)};
+}
 export function avatarFramingBounds(profile:AvatarProfile){
   if(isGaussianProfile(profile))return gaussianBounds(profile,profile.manifest.framingBounds);
   if(isMeshProfile(profile))return meshBounds(profile);
-  if(!profile.framingRect)return avatarEnvelopeBounds(profile);
+  if(!profile.framingRect)return avatarOccupancyBounds(profile);
   const [x,y,w,h]=profile.framingRect,a=imagePointToLocal(profile,x,y),b=imagePointToLocal(profile,x+w,y+h);
   return {left:a[0],right:b[0],top:a[1],bottom:b[1]};
 }
 export function requiredAvatarPitch(profile:AvatarProfile):number{
-  const b=avatarEnvelopeBounds(profile),width=2*(Math.max(-b.left,b.right)+Math.abs(profile.offsetX));
+  const b=avatarOccupancyBounds(profile),width=2*(Math.max(-b.left,b.right)+Math.abs(profile.offsetX));
   // The desk retains its former maximum automatic growth. Manual 3D offsets
   // can go outside that envelope without rejecting or clamping the avatar.
   return (!isImageProfile(profile)?Math.min(MAX_AVATAR_WIDTH,width):width)+.12;

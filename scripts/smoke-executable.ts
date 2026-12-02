@@ -2,6 +2,8 @@ import { copyFile, chmod, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type {AppSnapshot} from '../src/contracts/domain.ts';
+import {rgbaPng,silhouetteWebps} from '../tests/helpers/image-silhouette.ts';
+import {Database} from 'bun:sqlite';
 const directory=await mkdtemp(join(tmpdir(),'entaku-standalone-'));
 const executable=join(directory,process.platform==='win32'?'ENTAKU-Overlay.exe':'entaku-overlay');
 const env={...process.env,PATH:''}; // No Bun, Node, package manager or browser is on the child PATH.
@@ -54,6 +56,14 @@ try{
       if(!response.ok||bytes.length<100)throw new Error('EMBEDDED_DECODER_MISSING');
       if(path.endsWith('.wasm')&&(bytes[0]!==0||bytes[1]!==97||bytes[2]!==115||bytes[3]!==109))throw new Error('EMBEDDED_WASM_INVALID');
     }
+    // The copied executable must carry the image decoder itself: no package
+    // directory, native codec, worker script or external WASM may be needed.
+    for(const bytes of [rgbaPng(8,8,(x,y)=>x>=2&&x<6&&y>=1&&y<7?255:0),...silhouetteWebps]){
+      const response=await fetch(origin+'/api/assets',{method:'POST',signal:AbortSignal.timeout(5000),
+        headers:{Origin:origin,'Content-Type':bytes[0]===137?'image/png':'image/webp'},body:new Uint8Array(bytes)});
+      const info=await response.json();
+      if(response.status!==201||JSON.stringify(info.alphaBounds)!==JSON.stringify([.25,.125,.5,.75]))throw new Error('COMPILED_IMAGE_SILHOUETTE_FAILED');
+    }
     // Consume HTTP bodies before stopping the child; no fetch stream is left open.
     await health.arrayBuffer();await overlay.arrayBuffer();
     if(await Bun.file(join(directory,'data','access-keys.json')).exists())throw new Error('OBSOLETE_ACCESS_KEYS_CREATED');
@@ -71,8 +81,30 @@ try{
         headers:{Origin:origin,'Content-Type':'application/json'},
         body:JSON.stringify({type:'studio-set',scene,expectedRevision:state.revision,requestId:'standalone-persistence'})});
       if(!response.ok)throw new Error('COMPILED_SETTINGS_WRITE_FAILED');await response.arrayBuffer();
-    }else if(state.studio.post?.speechGlowScale!==6||state.session.sessionId!==sessionId)throw new Error('COMPILED_SETTINGS_RESTART_FAILED');
+      const imported=await fetch(origin+'/api/assets',{method:'POST',signal:AbortSignal.timeout(5000),headers:{Origin:origin,'Content-Type':'image/png'},
+        body:new Uint8Array(rgbaPng(16,32,(x,y)=>x>=4&&x<12&&y>=4&&y<28?255:0))});
+      if(imported.status!==201)throw new Error('COMPILED_IMAGE_IMPORT_FAILED');
+      const image=await imported.json(),current=await snapshot(origin);
+      const assigned=await fetch(origin+'/api/commands',{method:'POST',signal:AbortSignal.timeout(5000),headers:{Origin:origin,'Content-Type':'application/json'},
+        body:JSON.stringify({type:'avatar-set',profile:{userId:current.participants[0]!.userId,assetId:image.assetId,faceRect:[.25,.125,.5,.25],scale:1,offsetX:0,offsetY:0},
+          expectedRevision:current.revision,requestId:'standalone-image-persistence'})});
+      if(!assigned.ok)throw new Error('COMPILED_IMAGE_ASSIGN_FAILED');await assigned.arrayBuffer();
+    }else{
+      if(state.studio.post?.speechGlowScale!==6||state.session.sessionId!==sessionId)throw new Error('COMPILED_SETTINGS_RESTART_FAILED');
+      const profile=state.avatarProfiles[0];
+      if(!profile||profile.kind==='mesh'||profile.kind==='gaussian'||JSON.stringify(profile.image.alphaBounds)!==JSON.stringify([.25,.125,.5,.75]))throw new Error('COMPILED_SILHOUETTE_MIGRATION_FAILED');
+    }
     const running=server!;running.kill();await running.exited;server=null;
+    if(attempt===0){
+      // Model a schema-1 profile saved before silhouettes existed. The next
+      // startup must hydrate it from the copied asset and preserve the session.
+      const db=new Database(join(directory,'data','settings.sqlite'));
+      try{
+        const row=db.query<{document:string},[]>('SELECT document FROM settings WHERE id=1').get()!;
+        const saved=JSON.parse(row.document);delete saved.avatarProfiles[0].image.alphaBounds;
+        db.query('UPDATE settings SET document=? WHERE id=1').run(JSON.stringify(saved));
+      }finally{db.close();}
+    }
   }
   if(!await Bun.file(join(directory,'data','settings.sqlite')).exists())throw new Error('COMPILED_DATABASE_MISSING');
 }finally{
@@ -81,4 +113,4 @@ try{
   // Retry only the documented transient rm errors; never hide a persistent failure.
   await rm(directory,{recursive:true,force:true,maxRetries:10,retryDelay:100});
 }
-console.log(`Standalone smoke passed: ${process.platform}, PATH empty, copied executable only, HTTP + embedded assets + SQLite settings/session restart, temporary directory removed, no Discord authorization.`);
+console.log(`Standalone smoke passed: ${process.platform}, PATH empty, copied executable only, HTTP + embedded assets + PNG/WebP silhouettes + SQLite settings/session restart, temporary directory removed, no Discord authorization.`);

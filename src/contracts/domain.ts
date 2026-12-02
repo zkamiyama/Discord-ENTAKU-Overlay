@@ -23,10 +23,13 @@ export type ProviderEvent = { sourceGeneration: number; receivedAtMs: number } &
 export interface SeatMemberIdentity { username:string; displayName:string; avatarUrl?:string }
 export interface KnownSeatMember extends SeatMemberIdentity { userId:string }
 export interface Reservation { userId: string; seatId: string; slotIndex: number; reservedAtUtc: string; member?:SeatMemberIdentity; label?:string }
+/** Derived image spacing, persisted so restored layouts use the same geometry. */
+export interface AvatarSeatSpacing { rowGaps:number[]; moderatorGap:number; backoffs:number[]; inputKey?:string }
 export interface SeatSession {
   schemaVersion: 1; sessionId: string; channelId: string; revision: number;
   minSeats: number; capacity: number; peakPresentCount: number; seatPitch?: number; moderatorIds?: string[]; moderatorSlots?: number[]; straightLengthFloor?: number; growthAnchorLength?: number;
   reservations: Reservation[]; waitingUserIds: string[];
+  avatarSpacing?:AvatarSeatSpacing;
   /** Per-channel display exclusions; actual voice membership remains unchanged. */
   hiddenUserIds?:string[];
   /** Oldest first. Local per-channel history, omitted from broadcast snapshots. */

@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os';
 import { AvatarStore } from '../../src/assets/store.ts';
 import { SettingsStore } from '../../src/storage/settings-store.ts';
 import { png } from '../helpers/png.ts';
+import {rgbaPng} from '../helpers/image-silhouette.ts';
+import {isImageProfile,type ImageAvatarProfile} from '../../src/assets/avatar-profile.ts';
 test('custom assets roundtrip with content IDs and profiles persist through the settings owner', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'entaku-avatars-'));
   try {
@@ -54,4 +56,48 @@ test('repairing a truncated image still respects the store byte limit after othe
     expect(await store.importImage(bytes)).toEqual(image);
     expect((await store.get(image.assetId)).bytes).toEqual(bytes);
   }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('stored pixels override forged alpha bounds on both faces and survive settings restart',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'entaku-silhouette-'));
+  try{
+    const store=new AvatarStore(dir),settings=new SettingsStore(dir);await settings.initialize();
+    const front=await store.importImage(rgbaPng(32,64,(x,y)=>x>=4&&x<28&&y>=8?255:0));
+    const back=await store.importImage(rgbaPng(32,64,(x,y)=>x>=12&&x<20&&y>=4&&y<60?255:0));
+    const forged={width:32,height:64,mime:'image/png' as const,alphaBounds:[0,0,.01,.01] as const};
+    const profile=await store.validateDraft({userId:'1',assetId:front.assetId,image:forged,faceRect:[.25,.125,.5,.25],scale:1,offsetX:0,offsetY:0,
+      back:{assetId:back.assetId,image:forged,faceRect:[.25,.125,.5,.25]}});
+    expect(profile.image.alphaBounds).toEqual([.125,.125,.75,.875]);
+    expect(profile.back?.image.alphaBounds).toEqual([.375,.0625,.25,.875]);
+    settings.commit({...settings.snapshot(),avatarProfiles:[profile]});
+    expect((await new SettingsStore(dir).initialize()).avatarProfiles).toEqual([profile]);
+    expect((await new AvatarStore(dir).get(front.assetId)).info.alphaBounds).toEqual(profile.image.alphaBounds);
+  }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('legacy assignments hydrate independently of missing and corrupt assets',async()=>{
+  const dir=await mkdtemp(join(tmpdir(),'entaku-silhouette-legacy-'));
+  try{
+    const store=new AvatarStore(dir),front=await store.importImage(png());
+    const image={width:front.width,height:front.height,mime:front.mime};
+    const legacy:ImageAvatarProfile={userId:'1',assetId:front.assetId,image,faceRect:[.25,.1,.5,.25],scale:1,offsetX:0,offsetY:0};
+    const missing={...legacy,userId:'2',assetId:'0'.repeat(64)};
+    const backMissing={...legacy,userId:'3',back:{assetId:'0'.repeat(64),image,faceRect:legacy.faceRect}};
+    const result=await new AvatarStore(dir).hydrateImageProfiles([legacy,missing,backMissing]);
+    expect(result[0]).toMatchObject({image:{alphaBounds:front.alphaBounds}});
+    expect(result[1]).toEqual(missing);
+    expect(result[2]).toMatchObject({image:{alphaBounds:front.alphaBounds},back:backMissing.back});
+    expect(legacy.image.alphaBounds).toBeUndefined();
+    await writeFile(join(dir,'assets','avatars',front.assetId),'broken');
+    expect(await store.hydrateImageProfiles([legacy])).toEqual([legacy]);
+  }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('an empty image can be a back but cannot be assigned as the visible front',async()=>{
+  const store=new AvatarStore(),front=await store.importImage(png()),empty=await store.importImage(rgbaPng(32,64,()=>0));
+  expect(empty.alphaBounds).toBeNull();
+  const draft={userId:'1',assetId:front.assetId,faceRect:[.25,.1,.5,.25],scale:1,offsetX:0,offsetY:0,
+    back:{assetId:empty.assetId,faceRect:[.25,.1,.5,.25]}};
+  const valid=await store.validateDraft(draft);expect(isImageProfile(valid)&&valid.back?.image.alphaBounds).toBeNull();
+  await expect(store.validateDraft({...draft,assetId:empty.assetId})).rejects.toThrow('EMPTY_AVATAR_IMAGE');
 });

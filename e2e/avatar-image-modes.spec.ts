@@ -1,6 +1,7 @@
 import {expect,test} from './fixtures.ts';
 import {personAction} from './controls.ts';
 import {png} from '../tests/helpers/png.ts';
+import {rgbaPng} from '../tests/helpers/image-silhouette.ts';
 
 for(const kind of ['mesh','gaussian'] as const)test(`saved 2D image keeps its calibration and preview across ${kind} mode`,async({page})=>{
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
@@ -30,5 +31,24 @@ for(const kind of ['mesh','gaussian'] as const)test(`saved 2D image keeps its ca
  await expect(page.locator('#avatar-offset-y')).toHaveValue('0.1');
  await expect(page.locator('#avatar-apply')).toBeEnabled();
  await page.locator('#avatar-cancel').click();await expect(page.locator('#avatar-editor')).not.toBeVisible();
+ expect(errors).toEqual([]);
+});
+
+test('silhouette cutoff accepts a translucent front and an empty optional back',async({page})=>{
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/dock');await expect(page.locator('#transport')).toHaveText('接続済み');
+ const person=page.locator('.person').first();await personAction(page,person,'アバターを調整');
+ await page.locator('#avatar-file').setInputFiles({name:'translucent.png',mimeType:'image/png',buffer:rgbaPng(64,128,()=>26)});
+ await expect(page.locator('#avatar-size')).toContainText('シルエット幅');
+ await expect(page.locator('#avatar-apply')).toBeEnabled();
+ await page.locator('#avatar-editor details').first().locator('summary').click();
+ await page.locator('#avatar-back-file').setInputFiles({name:'empty-back.png',mimeType:'image/png',buffer:rgbaPng(64,128,()=>0)});
+ await expect(page.locator('#avatar-back-preview')).toBeVisible();
+ await expect(page.locator('#avatar-apply')).toBeEnabled();
+ await page.locator('#avatar-apply').click();await expect(page.locator('#avatar-editor')).not.toBeVisible();
+ await personAction(page,person,'アバターを調整');
+ await expect(page.locator('#avatar-size')).toContainText('64×128px');
+ await expect(page.locator('#avatar-apply')).toBeEnabled();
+ await page.locator('#avatar-cancel').click();
  expect(errors).toEqual([]);
 });

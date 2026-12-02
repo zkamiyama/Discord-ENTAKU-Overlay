@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { protectDisplayObject } from '../studio/exposure-renderer.ts';
 import { avatarBounds,backProfile,type ImageAvatarProfile } from '../../assets/avatar-profile.ts';
+import {IMAGE_ALPHA_CUTOFF as ALPHA_CUTOFF,IMAGE_ALPHA_THRESHOLD} from '../../assets/image.ts';
 import { alphaField } from './alpha-field-client.ts';
 import { registerSpeechBody } from '../studio/speech-body-coverage.ts';
 import { SPEECH_GLOW_LAYER } from '../studio/speech-layers.ts';
-const ALPHA_CUTOFF=.1;
 const vertexShader=`varying vec2 vUv;varying float vWorldY;
 void main(){vUv=uv;vWorldY=(modelMatrix*vec4(position,1.)).y;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`;
 export class CustomAvatarVisual {
@@ -30,7 +30,11 @@ export class CustomAvatarVisual {
     const context=canvas.getContext('2d',{willReadFrequently:true})!;context.drawImage(bitmap,pad,pad,width,height);
     const rgba=context.getImageData(0,0,canvas.width,canvas.height).data,alpha=new Uint8Array(canvas.width*canvas.height);
     for(let i=0;i<alpha.length;i++)alpha[i]=rgba[i*4+3]!;
-    if(!alpha.some(v=>v>=128))throw new Error('EMPTY_AVATAR_IMAGE');
+    if(!alpha.some(v=>v>=IMAGE_ALPHA_THRESHOLD)){
+      canvas.width=canvas.height=0;
+      if(side==='back')return;
+      throw new Error('EMPTY_AVATAR_IMAGE');
+    }
     const field=await alphaField(alpha,canvas.width,canvas.height,64,signal);
     signal?.throwIfAborted();
     const image=new THREE.CanvasTexture(canvas);image.colorSpace=THREE.SRGBColorSpace;

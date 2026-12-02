@@ -2,6 +2,7 @@ import {validateGaussianSettings,type GaussianSettings} from '../assets/gaussian
 import {validateDirection,type DirectionSettings} from './direction.ts';
 import {validatePost,type PostSettings} from './post-effects.ts';
 import {validateQuality,type QualitySettings} from './quality.ts';
+import {validateSeatingSettings,type SeatingSettings} from './seating.ts';
 import { validateExposure, type ExposureSettings } from './exposure.ts';
 import type { Vec3 } from '../contracts/domain.ts';
 
@@ -36,6 +37,7 @@ export interface StudioScene {
   quality?: QualitySettings;
   post?: PostSettings;
   direction?: DirectionSettings;
+  seating?: SeatingSettings;
   gaussian?: GaussianSettings;
   broadcast?:{enabled:boolean;title:string;subtitle:string};
 }
@@ -83,7 +85,7 @@ function transform(v: unknown): StudioTransform {
   return { position: vec3(x.position,-100,100), yawDeg: finite(x.yawDeg,-360,360), scale: vec3(x.scale,0.01,20) };
 }
 export function validateStudioScene(value: unknown): StudioScene {
-  const scene = object(value,['schemaVersion','revision','tableAnchor','tableEnvelope','objects','camera','broadcast','exposure','quality','post','direction','gaussian','avatarCollisionEnabled']);
+  const scene = object(value,['schemaVersion','revision','tableAnchor','tableEnvelope','objects','camera','broadcast','exposure','quality','post','direction','seating','gaussian','avatarCollisionEnabled']);
   if (scene.schemaVersion !== 1) throw new Error('STUDIO_SCHEMA_UNSUPPORTED');
   const rev=finite(scene.revision,0,Number.MAX_SAFE_INTEGER);
   if (!Number.isSafeInteger(rev)) throw new Error('STUDIO_SCENE_INVALID');
@@ -133,6 +135,7 @@ export function validateStudioScene(value: unknown): StudioScene {
     ...(scene.avatarCollisionEnabled===undefined?{}:{avatarCollisionEnabled:scene.avatarCollisionEnabled}),
     ...(scene.gaussian===undefined?{}:{gaussian:validateGaussianSettings(scene.gaussian)}),
     ...(scene.direction===undefined?{}:{direction:validateDirection(scene.direction)}),
+    ...(scene.seating===undefined?{}:{seating:validateSeatingSettings(scene.seating)}),
     ...(scene.camera===undefined?{}:{camera:validateStudioCamera(scene.camera)}),
     ...(scene.broadcast===undefined?{}:{broadcast:validateBroadcast(scene.broadcast)}),
     ...(scene.quality===undefined?{}:{quality:validateQuality(scene.quality)}),

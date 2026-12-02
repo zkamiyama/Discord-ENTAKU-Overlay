@@ -1,6 +1,15 @@
 export const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 export const MAX_IMAGE_SIDE = 4096;
-export interface ImageInfo { width: number; height: number; mime: 'image/png' | 'image/webp' }
+/** Shared by the body shader and the full-resolution silhouette measurement. */
+export const IMAGE_ALPHA_CUTOFF = .1;
+export const IMAGE_ALPHA_THRESHOLD = Math.ceil(255 * IMAGE_ALPHA_CUTOFF);
+/** Normalised pixel-edge bounds: x, y, width, height. Null means no visible pixel. */
+export type ImageAlphaBounds = readonly [number, number, number, number];
+export interface ImageInfo {
+  width: number; height: number; mime: 'image/png' | 'image/webp';
+  /** Absent only in older profiles. Calculated from the stored image bytes. */
+  alphaBounds?: ImageAlphaBounds | null;
+}
 const crcTable = Uint32Array.from({ length: 256 }, (_, n) => {
   let c = n; for (let i = 0; i < 8; i++) c = (c & 1) ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0;
 });

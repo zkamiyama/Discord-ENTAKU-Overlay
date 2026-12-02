@@ -50,9 +50,13 @@ export async function main(embeddedAssets?: WebAssets, compiled=false, args=proc
   const sessions=replay?.session?[replay.session]:options.mode==='replay'?[]:settingsStore.loadSessions(options.mode);
   const avatarStore=new AvatarStore(writableDirectory),studioStore=new StudioStore(writableDirectory),presets=new PresetStore(writableDirectory);
   await Promise.all([avatarStore.initialize(),studioStore.initialize(),presets.list()]);
+  const hydratedProfiles=await avatarStore.hydrateImageProfiles(avatarProfiles);
+  // Persist derived metadata once so environment previews and later settings
+  // edits use the same silhouette. Replay and safe mode keep an in-memory store.
+  if(JSON.stringify(hydratedProfiles)!==JSON.stringify(avatarProfiles))settingsStore.commit({...settingsStore.snapshot(),avatarProfiles:hydratedProfiles});
   const vcChat=new VcChatFeed(options.mode==='ipc'?'connecting':'unavailable');
   const start=performance.now();
-  const engine=new AppEngine({source:options.mode,serverEpoch:randomUUID(),sessions,avatarProfiles,studio,seatingDefaults:preferences?.seating,autoCamera:preferences?.autoCamera,
+  const engine=new AppEngine({source:options.mode,serverEpoch:randomUUID(),sessions,avatarProfiles:hydratedProfiles,studio,seatingDefaults:preferences?.seating,autoCamera:preferences?.autoCamera,
     ...(options.mode==='replay'?{utcNow:()=>new Date(0).toISOString(),sessionId:()=> 'replay-session'}:{})});
   const player=replay?new ReplayPlayer(replay,engine):null;
   let replayPaused=false,replayRate=1,replaySeeking=false,replayTick=performance.now();
