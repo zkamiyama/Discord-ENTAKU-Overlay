@@ -1,7 +1,7 @@
 import {MathUtils,PerspectiveCamera} from 'three';
-import type {AppSnapshot,SeatTransform,CameraPose} from '../../contracts/domain.ts';
-import {avatarFramingBounds} from '../../assets/avatar-profile.ts';
-import {samplePlan,widePose} from '../../domain/camera-planner.ts';
+import type {AppSnapshot,SeatTransform,CameraPose,Participant} from '../../contracts/domain.ts';
+import {samplePlan,widePose,wideFaces} from '../../domain/camera-planner.ts';
+import {CameraContext} from '../../domain/camera-context.ts';
 import {DEFAULT_DIRECTION} from '../../studio/direction.ts';
 /** Pure frame sampling keeps network state immutable. Desk and seats use the
  * same easing/progress, including the fixed moderator end during growth. */
@@ -18,15 +18,20 @@ export function sampleStage(state:AppSnapshot|null,now:number){
 export function sampleSeat(target:SeatTransform,old:SeatTransform|undefined,progress:number):SeatTransform {
  if(!old||progress>=1)return target;
  const position=target.position.map((x,i)=>MathUtils.lerp(old.position[i]!,x,progress)) as [number,number,number];
+ const faceAnchor=target.faceAnchor.map((x,i)=>MathUtils.lerp(old.faceAnchor[i]!,x,progress)) as [number,number,number];
  const yaw=old.baseYawRad+Math.atan2(Math.sin(target.baseYawRad-old.baseYawRad),Math.cos(target.baseYawRad-old.baseYawRad))*progress;
- return {...target,position,faceAnchor:[position[0],1.25,position[2]],baseYawRad:yaw,inward:[Math.sin(yaw),0,Math.cos(yaw)]};
+ return {...target,position,faceAnchor,baseYawRad:yaw,inward:[Math.sin(yaw),0,Math.cos(yaw)]};
 }
 export function cameraPose(state:AppSnapshot|null,now:number,ready:boolean):CameraPose {
  if(state&&ready)return samplePlan(state.camera,now);
- const hidden=new Set(state?.session.hiddenUserIds??[]);
- return widePose(state?.straightLength??0,state?.avatarProfiles.filter(p=>!hidden.has(p.userId)).map(p=>{
-  const b=avatarFramingBounds(p);return {halfWidth:Math.max(-b.left,b.right)+Math.abs(p.offsetX),topY:1.25+p.offsetY+b.top,bottomY:Math.max(0,1.25+p.offsetY+b.bottom)};
- })??[],state?.deskOffsetZ??0,(state?.studio.direction??DEFAULT_DIRECTION).wideHeightRatio);
+ if(!state)return widePose(0);
+ const {length,offsetZ,progress}=sampleStage(state,now),direction=state.studio.direction??DEFAULT_DIRECTION;
+ const layout={straightLength:length,offsetZ,seats:state.seats.map(seat=>sampleSeat(seat,state.layoutMotion?.fromSeats[seat.slotIndex],progress))};
+ // A disconnected overlay may still show stale participants. Frame their
+ // sampled body anchors with the same geometry as the authoritative camera.
+ const participants=new Map(state.participants.filter(p=>p.presence!=='absent').map((p):[string,Participant]=>[p.userId,p.presence==='present'?p:{...p,presence:'present'}]));
+ const geometry=new CameraContext().geometry(()=>state.session,layout,participants,new Map(state.avatarProfiles.map(p=>[p.userId,p])),state.studio);
+ return widePose(length,geometry.extents.values(),offsetZ,direction.wideHeightRatio,wideFaces(geometry.seats,geometry.extents),direction.nearClip);
 }
 export function setLocalCamera(camera:PerspectiveCamera,pose:CameraPose,near:number):void {
  const changed=camera.near!==near||camera.fov!==pose.fov;

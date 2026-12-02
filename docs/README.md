@@ -14,7 +14,7 @@
 
 | 分野 | 文書 |
 |---|---|
-| 2D画像 | [カスタムアバター](custom-avatars.md) |
+| 2D画像 | [カスタムアバター](custom-avatars.md)、[シルエットによる席間隔と自動後退](adr/0044-image-silhouette-seating.md)（透明な余白、重なり許容率、幅が大きい人の配置） |
 | 3DGS | [利用手順](gaussian-avatars.md)、[素材形式](gaussian-package.md)、[native geometry](gaussian-native-geometry.md)、[発話グロー](gaussian-speech-glow.md) |
 | メッシュアバター | [glTF 2.0 PBRの取り込みと調整](mesh-avatars.md)、[発話表示](mesh-avatar-speech.md)、[ADR 0035](adr/0035-gltf-pbr-mesh-avatars.md)、[ADR 0038](adr/0038-mesh-screen-speech-cutout.md)（画面上の発話グローと本体の除外） |
 | スタジオ・画質 | [スタジオ](studio.md)、[露出](exposure.md)、[画質と机](quality-and-desk.md)、[ポストエフェクト](post-effects.md)、[カメラのモーションブラー](adr/0042-camera-motion-blur.md) |

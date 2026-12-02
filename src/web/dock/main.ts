@@ -9,6 +9,7 @@ import {PresetPanel} from './preset-panel.ts';
 import {EnvironmentPackagePanel} from './environment-package-panel.ts';
 import {StudioPanel} from './studio-panel.ts';
 import {DirectionPanel} from './direction-panel.ts';
+import {SeatingPanel} from './seating-panel.ts';
 import {installNumericControls,syncNumericControls} from './numeric-controls.ts';
 import {PostPanel} from './post-panel.ts';
 import {QualityPanel} from './quality-panel.ts';
@@ -26,6 +27,7 @@ const misskeyPanel=new MisskeyPanel(client);
 const noteIntroductionPanel=new NoteIntroductionPanel(client);
 const seatReservationPanel=new SeatReservationPanel(client);
 const studioPanel=new StudioPanel(client),presetPanel=new PresetPanel(client);new DiagnosticsPanel(client);const exposurePanel=new ExposurePanel(client),qualityPanel=new QualityPanel(client),postPanel=new PostPanel(client),directionPanel=new DirectionPanel(client);
+const seatingPanel=new SeatingPanel(client);
 const environmentPanel=new EnvironmentPackagePanel(client,()=>{presetPanel.resetActive();misskeyPanel.reloadSettings();noteIntroductionPanel.reloadSettings();});
 installNumericControls();
 const get=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
@@ -106,7 +108,7 @@ const visibilityNames:Record<string,string>={OVER_SHOULDER:'肩越し',ELEVATED_
 client.onState=state=>{
  seatReservationPanel.update(state);
  const peopleById=new Map(state.participants.map(p=>[p.userId,p])),speechById=new Map(state.speech.map(p=>[p.userId,p]));
- exposurePanel.update(state);qualityPanel.update(state);postPanel.update(state);directionPanel.update(state);
+ exposurePanel.update(state);qualityPanel.update(state);postPanel.update(state);directionPanel.update(state);seatingPanel.update(state);
  studioPanel.update(state);presetPanel.update(state);
  get('mode').textContent=state.mode;get('shot').textContent=state.camera.shot.kind;get('camera-transition').textContent=state.camera.transition;
  get('composition').textContent=compositionNames[state.camera.composition??state.camera.shot.kind]??state.camera.shot.kind;

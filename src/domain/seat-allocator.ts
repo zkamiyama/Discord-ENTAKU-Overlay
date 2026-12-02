@@ -1,5 +1,5 @@
 import { TABLE } from './defaults.ts';
-import type { KnownSeatMember, SeatSession } from '../contracts/domain.ts';
+import type { AvatarSeatSpacing, KnownSeatMember, SeatSession } from '../contracts/domain.ts';
 import {MAX_KNOWN_SEAT_MEMBERS,parseSeatLabel,parseSeatMemberIdentity,parseSeatUserId} from '../contracts/seat-members.ts';
 
 export function compareIds(a: string, b: string): number { return a.length - b.length || (a < b ? -1 : a > b ? 1 : 0); }
@@ -44,6 +44,14 @@ export function validateSession(input: unknown): SeatSession {
   }
   const pitch=s.seatPitch??TABLE.seatPitch;
   if(!Number.isFinite(pitch)||pitch<TABLE.seatPitch||pitch>3)throw new Error('INVALID_SEAT_PITCH');
+  if(s.avatarSpacing!==undefined){
+    const spacing=s.avatarSpacing;
+    const numbers=(values:unknown,maxLength:number,lo:number,hi:number):values is number[]=>Array.isArray(values)&&values.length<=maxLength&&Array.from(values).every(v=>typeof v==='number'&&Number.isFinite(v)&&v>=lo&&v<=hi);
+    if(!spacing||typeof spacing!=='object'||Array.isArray(spacing)||Object.keys(spacing).some(k=>!['rowGaps','moderatorGap','backoffs','inputKey'].includes(k))||
+      !numbers(spacing.rowGaps,15,TABLE.seatPitch,3)||!numbers(spacing.backoffs,32,0,.6)||
+      spacing.inputKey!==undefined&&(typeof spacing.inputKey!=='string'||!/^[a-f0-9]{64}$/.test(spacing.inputKey))||
+      !Number.isFinite(spacing.moderatorGap)||spacing.moderatorGap<TABLE.seatPitch||spacing.moderatorGap>3)throw new Error('INVALID_AVATAR_SPACING');
+  }
   const moderatorIds=s.moderatorIds??[];
   if(!Array.isArray(moderatorIds)||moderatorIds.length>2||new Set(moderatorIds).size!==moderatorIds.length||moderatorIds.some(id=>!validId(id)||!s.reservations.some(r=>r.userId===id)))throw new Error('INVALID_MODERATORS');
   const moderatorSlots=s.moderatorSlots??(moderatorIds.length?moderatorIds.map(id=>s.reservations.find(r=>r.userId===id)!.slotIndex):[0]);
@@ -121,6 +129,15 @@ export class SeatAllocator {
     if(pitch<=(this.session.seatPitch??TABLE.seatPitch)+1e-9)return false;
     this.session.seatPitch=pitch;this.session.revision++;return true;
   }
+  /** Explicit geometry edits may shrink the desk while keeping seat identities and the rear anchor. */
+  resetGeometry():void {
+    this.session.seatPitch=TABLE.seatPitch;this.session.straightLengthFloor=0;
+    delete this.session.avatarSpacing;this.session.revision++;
+  }
+  setAvatarSpacing(spacing:AvatarSeatSpacing):void {
+    if(JSON.stringify(spacing)===JSON.stringify(this.session.avatarSpacing))return;
+    this.session=validateSession({...this.session,avatarSpacing:spacing,revision:this.session.revision+1});
+  }
   lockGrowthAnchor(length:number):void {
     if(!Number.isFinite(length)||length<0||length>100)throw new Error('INVALID_GROWTH_ANCHOR');
     if(this.session.growthAnchorLength===undefined){this.session.growthAnchorLength=length;this.session.revision++;}
@@ -152,6 +169,7 @@ export class SeatAllocator {
       this.refreshModerators();
       this.session.seatPitch=TABLE.seatPitch;
       this.session.straightLengthFloor=0;
+      delete this.session.avatarSpacing;
     }
     if(hidden.size)this.session.hiddenUserIds=[...hidden];else delete this.session.hiddenUserIds;
     this.session.revision++;

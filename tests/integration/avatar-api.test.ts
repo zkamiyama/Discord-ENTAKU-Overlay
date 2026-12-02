@@ -32,7 +32,7 @@ test('asset API keeps drafts out of program and serializes conflicting edits wit
     const replies = await Promise.all([command(first), command({ ...first, requestId: 'second' })]);
     expect(replies.map(r => r.status).sort()).toEqual([200, 409]);
     expect(engine.snapshot().revision).toBe(1);
-    expect(engine.snapshot().avatarProfiles[0]?.image).toEqual({ width: 64, height: 128, mime: 'image/png' });
+    expect(engine.snapshot().avatarProfiles[0]?.image).toEqual({ width: 64, height: 128, mime: 'image/png', alphaBounds: [7/64,8/128,48/64,120/128] });
     expect((await command(first)).status).toBe(200); // Same request is idempotent even after revision advances.
     const rejected = await command({ ...first, profile: { ...profile, faceRect: [.9, 0, 1, 1] }, expectedRevision: 1, requestId: 'invalid' });
     expect((await rejected.json()).error).toBe('INVALID_FACE_RECT');

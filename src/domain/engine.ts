@@ -6,6 +6,7 @@ import {withDecisionPhase} from './decision-phase.ts';
 import {adjacentSeats} from '../geometry/seat-relations.ts';
 import {seatingSession,validatePreset,type ParameterPreset,type SeatingPreset} from '../presets/schema.ts';
 import {DEFAULT_DIRECTION} from '../studio/direction.ts';
+import {getSeatingSettings} from '../studio/seating.ts';
 import { protectStudioCamera } from '../studio/camera-safety.ts';
 import { DEFAULT_STUDIO_SCENE, validateStudioScene, type StudioScene } from '../studio/manifest.ts';
 import { validateProfile, type AvatarProfile } from '../assets/avatar-profile.ts';
@@ -172,7 +173,7 @@ export class AppEngine {
   private allocate(transition?:{layout:DeskLayout;byUser:ReadonlyMap<string,SeatTransform>}): void {
     this.cameraContext.invalidate();
     const oldLayout=this.layout;
-    const next=updateSeatLayout(this.allocator,this.presentIds(),this.profiles,this.options.utcNow?.()??new Date().toISOString());
+    const next=updateSeatLayout(this.allocator,this.presentIds(),this.profiles,this.options.utcNow?.()??new Date().toISOString(),getSeatingSettings(this.studio.seating),this.options.source==='replay'?'recorded':'live');
     if(transition||JSON.stringify(next)!==JSON.stringify(oldLayout)){
       this.layout=next;
       const from=transition?.layout??sampleSeatLayout(oldLayout,this.layoutMotion,this.now);
@@ -254,8 +255,13 @@ export class AppEngine {
     const framingChanged=['portraitFov','wideHeightRatio','nearClip','closeupScale','reactionWideScale'].some(key=>previous[key as keyof typeof previous]!==next[key as keyof typeof next]);
     const directionChanged=JSON.stringify(previous)!==JSON.stringify(next);
     const structureChanged=studioCameraKey(clean)!==studioCameraKey(this.studio);
+    const seatingChanged=JSON.stringify(getSeatingSettings(clean.seating))!==JSON.stringify(getSeatingSettings(this.studio.seating));
     this.studio=clean;
     if(directionChanged){this.cameraContext.invalidate();this.configureDirection();}
+    if(seatingChanged){
+      this.revision++;this.seq++;this.resetCameraForSettings();this.allocate();
+      this.layoutHoldReason='SEATING_SETTINGS_CHANGED';this.forceWide('SEATING_SETTINGS_CHANGED');this.tick(this.now);return;
+    }
     if(!structureChanged){
       this.revision++;this.seq++;
       const endReaction=directionChanged&&!!this.reactions.current;

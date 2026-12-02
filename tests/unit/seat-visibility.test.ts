@@ -44,15 +44,18 @@ test('only explicit hiding compacts: ordinary departure and return retain their 
  expect(engine.snapshot().session.reservations).toEqual(before.session.reservations);
 });
 
-test('hiding the widest avatar recalculates pitch; showing retains its profile and grows again',()=>{
+test('hiding the widest avatar recalculates local gaps; showing retains its profile and grows again',()=>{
  const profile:ImageAvatarProfile={userId:'2',assetId:'a'.repeat(64),image:{width:1000,height:1000,mime:'image/png'},faceRect:[.4,.1,.2,.2],scale:1.5,offsetX:0,offsetY:0};
  const engine=create(ids(7));engine.setAvatarProfiles([profile],engine.currentRevision,2000);engine.tick(3500);
- const before=engine.snapshot();expect(before.session.seatPitch).toBeGreaterThan(TABLE.seatPitch);
+ const before=engine.snapshot();expect(before.session.seatPitch).toBe(TABLE.seatPitch);
+ expect(before.session.avatarSpacing!.rowGaps.some(gap=>gap>TABLE.seatPitch)).toBe(true);
  visible(engine,'2',false,4000);
  const hidden=engine.snapshot();expect(hidden.session.seatPitch).toBe(TABLE.seatPitch);
+ expect(hidden.session.avatarSpacing!.rowGaps.every(gap=>Math.abs(gap-TABLE.seatPitch)<1e-8)).toBe(true);
  expect(hidden.straightLength).toBeLessThan(before.straightLength);expect(hidden.avatarProfiles).toEqual(before.avatarProfiles);
  visible(engine,'2',true,6000);
  expect(engine.snapshot().session.seatPitch).toBe(before.session.seatPitch);
+ expect(engine.snapshot().session.avatarSpacing!.rowGaps.some(gap=>gap>TABLE.seatPitch)).toBe(true);
  expect(engine.snapshot().avatarProfiles).toEqual(before.avatarProfiles);
  expect(seated(engine).at(-1)).toBe('2');
 });

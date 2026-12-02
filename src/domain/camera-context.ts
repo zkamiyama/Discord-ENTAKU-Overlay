@@ -1,7 +1,7 @@
 import {resolveAvatarAnchor,studioAvatarColliders} from '../studio/avatar-collision.ts';
 import type {StudioScene} from '../studio/manifest.ts';
 import type {AvatarProfile} from '../assets/avatar-profile.ts';
-import {avatarEnvelopeBounds,avatarFramingBounds,isGaussianProfile,isMeshProfile} from '../assets/avatar-profile.ts';
+import {avatarOccupancyBounds,avatarFramingBounds,isGaussianProfile,isMeshProfile} from '../assets/avatar-profile.ts';
 import {gaussianBounds,gaussianFaceSize} from '../assets/gaussian-profile.ts';
 import {meshBounds} from '../assets/mesh-profile.ts';
 import type {Participant,SeatSession,SeatTransform} from '../contracts/domain.ts';
@@ -27,7 +27,7 @@ export class CameraContext {
     const extents=new Map<string,AvatarExtent>();
     for(const [id,p] of profiles){
       if(hidden.has(id))continue;
-      const b=avatarFramingBounds(p),body=avatarEnvelopeBounds(p);
+      const b=avatarFramingBounds(p),body=avatarOccupancyBounds(p);
       // Mesh assets retain their source units: estimate face size from their
       // scaled body height, never from the raw unit-conversion scale alone.
       const meshFace=(body.top-body.bottom)*.0875;

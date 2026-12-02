@@ -39,6 +39,7 @@
   "dependencies": {
     "@sparkjsdev/spark": "2.4.0",
     "fflate": "0.8.3",
+    "imagescript": "4.2.1",
     "mfm-js": "0.28.0",
     "three": "0.187.0"
   },

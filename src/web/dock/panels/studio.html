@@ -12,4 +12,11 @@
 <label>対応する参加者<select id="studio-speaker-user"><option value="">関連付けなし</option></select></label>
 <button id="studio-speaker-apply" type="button">関連付けを保存</button>
 </details>
+<details id="seating-settings"><summary>2Dアバターの間隔</summary>
+<label>シルエット枠の重なり許容率（%）<input id="seating-image-overlap" type="number" min="0" max="50" step="1" value="15" aria-describedby="seating-overlap-help"/></label>
+<p class="hint" id="seating-overlap-help">透明な余白を除いた枠で席間隔を決めます。隣り合う枠のうち、狭い方の幅に対する割合です。0%で重なりを避け、大きくすると間隔を詰められます。</p>
+<label>自動後退の上限（m）<input id="seating-image-backoff" type="number" min="0" max="0.6" step="0.01" value="0.25" aria-describedby="seating-backoff-help"/></label>
+<p class="hint" id="seating-backoff-help">幅が大きい人を卓から離れる方向へ下げます。0で停止します。マイク・名札は卓上に残ります。</p>
+<button id="seating-reset" type="button">間隔を標準に戻す</button><p class="error" id="seating-message" role="status"></p>
+</details>
 <details id="table-settings"><summary>卓上</summary><label>両面名札<select id="quality-nameplates"><option value="blue">青地・白文字</option><option value="white">白地・青文字</option></select></label></details></section>

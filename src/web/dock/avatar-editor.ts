@@ -5,7 +5,7 @@ import { loadImagePair } from '../shared/image-pair.ts';
 import {GaussianAvatarEditor,GAUSSIAN_ERROR_MESSAGES} from './gaussian-editor.ts';
 import {MeshAvatarEditor,MESH_ERROR_MESSAGES} from './mesh-editor.ts';
 import {AvatarPreview} from './avatar-preview.ts';
-import { avatarBounds, validateProfile, isGaussianProfile, isMeshProfile, isImageProfile, type ImageAvatarProfile, type FaceRect } from '../../assets/avatar-profile.ts';
+import { avatarOccupancyBounds, validateProfile, isGaussianProfile, isMeshProfile, isImageProfile, type ImageAvatarProfile, type FaceRect } from '../../assets/avatar-profile.ts';
 import type { StoredImage } from '../../assets/store.ts';
 import { StudioClient } from '../shared/client.ts';
 import {SETTINGS_ERROR_MESSAGES} from './settings-errors.ts';
@@ -121,10 +121,10 @@ export class AvatarEditor {
   private getRect(prefix:string):FaceRect{return ['x','y','w','h'].map(name=>Number($<HTMLInputElement>(prefix+'-'+name).value)/100) as unknown as FaceRect;}
   private draft():ImageAvatarProfile{
     if(!this.image)throw new Error('IMAGE_REQUIRED');
-    return {userId:this.userId,assetId:this.image.assetId,image:{width:this.image.width,height:this.image.height,mime:this.image.mime},
+    return {userId:this.userId,assetId:this.image.assetId,image:{width:this.image.width,height:this.image.height,mime:this.image.mime,...(this.image.alphaBounds===undefined?{}:{alphaBounds:this.image.alphaBounds})},
       faceRect:['face-x','face-y','face-w','face-h'].map(id=>Number($<HTMLInputElement>(id).value)/100) as unknown as FaceRect,
       scale:Number($<HTMLInputElement>('avatar-scale').value),offsetX:Number($<HTMLInputElement>('avatar-offset-x').value),offsetY:Number($<HTMLInputElement>('avatar-offset-y').value),
-      ...(this.backImage?{back:{assetId:this.backImage.assetId,image:{width:this.backImage.width,height:this.backImage.height,mime:this.backImage.mime},faceRect:this.getRect('back-face')}}:{}),
+      ...(this.backImage?{back:{assetId:this.backImage.assetId,image:{width:this.backImage.width,height:this.backImage.height,mime:this.backImage.mime,...(this.backImage.alphaBounds===undefined?{}:{alphaBounds:this.backImage.alphaBounds})},faceRect:this.getRect('back-face')}}:{}),
       ...($<HTMLInputElement>('avatar-frame-enable').checked?{framingRect:this.getRect('frame')}:{})};
   }
   private validDraft():boolean{if(this.kind==='gaussian')return this.gaussian?.valid??false;if(this.kind==='mesh')return this.mesh?.valid??false;try{validateProfile(this.draft());return true;}catch{return false;}}
@@ -179,8 +179,8 @@ export class AvatarEditor {
     const draft=this.draft(),r=draft.faceRect;
     context.strokeStyle='#70f1ad';context.lineWidth=2;context.strokeRect(f.x+r[0]*f.w,f.y+r[1]*f.h,r[2]*f.w,r[3]*f.h);
     if(draft.framingRect){const r=draft.framingRect;context.strokeStyle='#f3cb6d';context.strokeRect(f.x+r[0]*f.w,f.y+r[1]*f.h,r[2]*f.w,r[3]*f.h);}
-    const b=avatarBounds(draft);
-    $('avatar-size').textContent=`${this.image.width}×${this.image.height}px · 幅 ${(100*(b.right-b.left)).toFixed(1)}cm · 顔高 ${(28*draft.scale).toFixed(1)}cm`;
+    const b=avatarOccupancyBounds(draft);
+    $('avatar-size').textContent=`${this.image.width}×${this.image.height}px · シルエット幅 ${(100*(b.right-b.left)).toFixed(1)}cm · 顔高 ${(28*draft.scale).toFixed(1)}cm`;
     try{validateProfile(draft);if($('avatar-feedback').dataset.validation==='true'){this.feedback('「適用」するまで映像は変わりません。');delete $('avatar-feedback').dataset.validation;}}
     catch(e){this.report(e);$('avatar-feedback').dataset.validation='true';}
     $<HTMLButtonElement>('avatar-apply').disabled=this.busy||!this.validDraft();this.updatePreview();

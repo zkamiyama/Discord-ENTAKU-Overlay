@@ -1,5 +1,5 @@
 import {Box3,Matrix4,Quaternion,Vector3} from 'three';
-import {avatarEnvelopeBounds,isGaussianProfile,isMeshProfile,type AvatarProfile} from '../assets/avatar-profile.ts';
+import {avatarOccupancyBounds,isGaussianProfile,isMeshProfile,type AvatarProfile} from '../assets/avatar-profile.ts';
 import {gaussianBounds} from '../assets/gaussian-profile.ts';
 import {meshBounds} from '../assets/mesh-profile.ts';
 import type {SeatTransform,Vec3} from '../contracts/domain.ts';
@@ -37,7 +37,7 @@ export function desiredAvatarAnchor(seat:SeatTransform,profile?:AvatarProfile):V
  * For billboards use a rotation-independent horizontal radius. */
 export function avatarCollisionBounds(seat:SeatTransform,profile?:AvatarProfile):Box3{
  if(!profile)return new Box3(new Vector3(-.28,-.28,-.28),new Vector3(.28,.28,.28));
- const bounds=avatarEnvelopeBounds(profile);
+ const bounds=avatarOccupancyBounds(profile);
  if(isGaussianProfile(profile)||isMeshProfile(profile)){
   const body=isGaussianProfile(profile)?gaussianBounds(profile):meshBounds(profile);
   return new Box3(new Vector3(body.left,body.bottom,body.back),new Vector3(body.right,body.top,body.front)).applyMatrix4(new Matrix4().makeRotationY(seat.baseYawRad));

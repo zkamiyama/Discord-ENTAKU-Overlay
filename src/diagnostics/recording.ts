@@ -28,6 +28,7 @@ export class ProviderRecording {
       waitingUserIds:session.waitingUserIds.map(id=>this.alias('user',id)),
       ...(session.hiddenUserIds===undefined?{}:{hiddenUserIds:session.hiddenUserIds.map(id=>this.alias('user',id))}),
       ...(session.seatPitch===undefined?{}:{seatPitch:session.seatPitch}),
+      ...(session.avatarSpacing===undefined?{}:{avatarSpacing:{rowGaps:[...session.avatarSpacing.rowGaps],moderatorGap:session.avatarSpacing.moderatorGap,backoffs:[...session.avatarSpacing.backoffs]}}),
       ...(session.moderatorIds===undefined?{}:{moderatorIds:session.moderatorIds.map(id=>this.alias('user',id))}),
       ...(session.moderatorSlots===undefined?{}:{moderatorSlots:[...session.moderatorSlots]}),
       ...(session.straightLengthFloor===undefined?{}:{straightLengthFloor:session.straightLengthFloor}),
