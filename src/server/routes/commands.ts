@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {boundedText} from '../bounded-body.ts';
+import {MAX_COMMAND_BYTES,MAX_STUDIO_COMMAND_BYTES} from '../payload-limits.ts';
 import {parseCommand} from '../../contracts/commands.ts';
 import type {ProviderEvent} from '../../contracts/domain.ts';
 import {capturePreset} from '../../presets/schema.ts';
@@ -19,7 +20,12 @@ export function commandRoute(context:RouteContext):HttpRoute {
         if (!validOrigin(request, port)) return json({ error: 'ORIGIN_REJECTED' }, 403);
                 if (!request.headers.get('content-type')?.startsWith('application/json')) return json({ error: 'JSON_REQUIRED' }, 415);
         let raw:string,c:ReturnType<typeof parseCommand>;
-        try{raw=await boundedText(request,256*1024);c=parseCommand(JSON.parse(raw));}
+        try{
+          raw=await boundedText(request,MAX_STUDIO_COMMAND_BYTES);
+          const value=JSON.parse(raw);
+          if(value?.type!=='studio-set'&&Buffer.byteLength(raw)>MAX_COMMAND_BYTES)throw new Error('COMMAND_TOO_LARGE');
+          c=parseCommand(value);
+        }
         catch(error){
           if(error instanceof Error&&error.message==='COMMAND_TOO_LARGE')return json({error:'COMMAND_TOO_LARGE'},413);
           return json({error:error instanceof Error&&error.message==='INVALID_COMMAND'?'INVALID_COMMAND':'COMMAND_REJECTED'},422);

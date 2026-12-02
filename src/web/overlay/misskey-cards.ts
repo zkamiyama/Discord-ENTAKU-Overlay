@@ -3,6 +3,8 @@ import * as THREE from 'three';
 import {MISSKEY_MAX_TEXT_UNITS,type MisskeyCard,type MisskeyState} from '../../contracts/misskey.ts';
 import {MISSKEY_CARD_DEPTH_SPACING,MISSKEY_CARD_WIDTH,misskeyCardFacing,misskeyCardPosition,type MisskeyCardPosition} from '../../geometry/misskey-card-layout.ts';
 import {protectDisplayObject} from '../studio/exposure-renderer.ts';
+import type {StudioScene} from '../../studio/manifest.ts';
+import {buildStudioCardColliders,fitStudioCard,type StudioCardCollider} from '../../studio/card-collision.ts';
 
 export const MISSKEY_TEXTURE_WIDTH=512;
 const bodyLineHeight=27,cardFixedHeight=121;
@@ -13,6 +15,8 @@ export const MISSKEY_TEXTURE_MAX_BYTES=MISSKEY_TEXTURE_WIDTH*MISSKEY_TEXTURE_MAX
 const font='"Yu Gothic",Meiryo,"Noto Sans CJK JP",sans-serif';
 const graphemes=new Intl.Segmenter('ja',{granularity:'grapheme'});
 const ease=(n:number)=>{const t=Math.max(0,Math.min(1,n));return t*t*(3-2*t);};
+/** Keep card centers outside the seated capsule when studio space is tight. */
+const CARD_INNER_INSET=1.3;
 
 export interface MisskeyCardStats {
   /** Live cards before per-camera near-side suppression and frustum culling. */
@@ -98,6 +102,13 @@ export class MisskeyCards {
   private readonly worldRotation=new THREE.Quaternion();
   private readonly inverseRoot=new THREE.Matrix4();
   private readonly rootMatrix=new THREE.Matrix4();
+  private readonly cardMatrix=new THREE.Matrix4();
+  private readonly innerPosition=new THREE.Vector3();
+  private readonly cardHalfAxes=[new THREE.Vector3(),new THREE.Vector3(),new THREE.Vector3()] as const;
+  private collisionScene:StudioScene|null|undefined;
+  private collisionLength=NaN;
+  private collisionOffset=NaN;
+  private colliders:StudioCardCollider[]=[];
   private rootInvertible=true;
   constructor(private readonly canvasFactory:()=>HTMLCanvasElement=()=>document.createElement('canvas'),private readonly avatarLoader:MisskeyAvatarLoader=loadMisskeyAvatar){
     this.root.name='Misskey public hashtag cards';this.root.visible=false;
@@ -127,8 +138,16 @@ export class MisskeyCards {
       for(const slot of this.slots.values()){slot.mesh.visible=false;slot.card=null;}
     }
   }
-  prepare(straightLength:number,offsetZ:number,connected:boolean,wallNow=Date.now(),frameNow=performance.now()):void {
+  prepare(straightLength:number,offsetZ:number,connected:boolean,wallNow=Date.now(),frameNow=performance.now(),studio?:StudioScene|null):void {
     if(this.disposed)return;
+    // Custom models do not move during table growth. Reuse their spatial index
+    // throughout the animation; only the procedural set follows the desk.
+    const collisionLength=studio?.broadcast?.enabled?straightLength:Number(!!studio&&straightLength>studio.tableEnvelope.maxStraightLength);
+    const collisionOffset=studio?.broadcast?.enabled?offsetZ:0;
+    if(studio!==this.collisionScene||collisionLength!==this.collisionLength||collisionOffset!==this.collisionOffset){
+      this.collisionScene=studio;this.collisionLength=collisionLength;this.collisionOffset=collisionOffset;
+      this.colliders=studio?buildStudioCardColliders(studio,straightLength,offsetZ):[];
+    }
     // Motion uses the monotonic frame clock, independently of note expiry.
     // A resumed/throttled tab takes a bounded step instead of teleporting.
     const dt=Number.isFinite(frameNow)&&this.lastFrameTime!==null?THREE.MathUtils.clamp((frameNow-this.lastFrameTime)/1000,0,.1):0;
@@ -223,6 +242,17 @@ export class MisskeyCards {
       // the inverse-parent product as a matrix: decompose loses the shear that
       // cancels non-uniform parent scale. r187 computes modelViewMatrix next.
       mesh.matrixWorld.compose(this.worldPosition,this.worldRotation,this.worldScale);
+      if(this.colliders.length&&material.opacity>.001){
+        // Use this view's complete, screen-parallel rectangle in table space.
+        // Work from the authored center on every callback, including SPLIT;
+        // never feed the previous view's fitted position back into the layout.
+        this.cardMatrix.multiplyMatrices(this.inverseRoot,mesh.matrixWorld);
+        for(let axis=0;axis<3;axis++)this.cardHalfAxes[axis]!.setFromMatrixColumn(this.cardMatrix,axis).multiplyScalar(axis===2?.005:.5);
+        this.innerPosition.set(slot.position.x+slot.position.inwardX*CARD_INNER_INSET,mesh.position.y,slot.position.z+slot.position.inwardZ*CARD_INNER_INSET);
+        const fitted=fitStudioCard({desired:mesh.position,inner:this.innerPosition,halfAxes:this.cardHalfAxes,colliders:this.colliders});
+        if(fitted.visible){this.worldPosition.copy(fitted.position).applyMatrix4(matrix);mesh.matrixWorld.setPosition(this.worldPosition);}
+        else material.opacity=0;
+      }
       mesh.matrix.multiplyMatrices(this.inverseRoot,mesh.matrixWorld);mesh.matrixWorldNeedsUpdate=false;
     };
     protectDisplayObject(mesh);this.root.add(mesh);this.slots.set(index,slot);return slot;
@@ -272,6 +302,7 @@ export class MisskeyCards {
   dispose():void {
     if(this.disposed)return;
     this.disposed=true;this.state=null;this.active=0;this.root.visible=false;
+    this.colliders=[];this.collisionScene=undefined;
     for(const [index,slot] of this.slots)this.release(index,slot);
     this.geometry.dispose();this.slots.clear();this.root.removeFromParent();this.root.clear();
   }

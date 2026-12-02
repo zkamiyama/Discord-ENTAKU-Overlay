@@ -4,7 +4,7 @@ import {sampleStage,sampleSeat,setLocalCamera,cameraPose} from '../../src/web/ov
 import {AppEngine} from '../../src/domain/engine.ts';
 import {makeLayout} from '../../src/geometry/capsule.ts';
 import {platePosition} from '../../src/geometry/desk-props.ts';
-import {desiredAvatarAnchor} from '../../src/studio/avatar-collision.ts';
+import {desiredAvatarAnchor} from '../../src/geometry/avatar-anchor.ts';
 import type {SeatTransform} from '../../src/contracts/domain.ts';
 import {demoEvents} from '../../src/replay/demo.ts';
 import {avatarFramePoints,fitsCameraFrame} from '../../src/domain/camera-planner.ts';

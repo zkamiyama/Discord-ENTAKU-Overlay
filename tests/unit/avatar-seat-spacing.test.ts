@@ -4,7 +4,7 @@ import {validateSession} from '../../src/domain/seat-allocator.ts';
 import {validateProfile,type AvatarProfile,type ImageAvatarProfile} from '../../src/assets/avatar-profile.ts';
 import {validateGaussianProfile} from '../../src/assets/gaussian-profile.ts';
 import {makeLayout,makeSessionLayout} from '../../src/geometry/capsule.ts';
-import {desiredAvatarAnchor} from '../../src/studio/avatar-collision.ts';
+import {desiredAvatarAnchor} from '../../src/geometry/avatar-anchor.ts';
 import {DEFAULT_STUDIO_SCENE} from '../../src/studio/manifest.ts';
 import {DEFAULT_SEATING,type SeatingSettings} from '../../src/studio/seating.ts';
 import {capturePreset,validatePreset} from '../../src/presets/schema.ts';

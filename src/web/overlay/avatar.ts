@@ -1,4 +1,4 @@
-import {desiredAvatarAnchor} from '../../studio/avatar-collision.ts';
+import {desiredAvatarAnchor} from '../../geometry/avatar-anchor.ts';
 import * as THREE from 'three';
 import type {Participant,SeatTransform,AppSnapshot} from '../../contracts/domain.ts';
 import type {AvatarProfile} from '../../assets/avatar-profile.ts';
@@ -134,13 +134,13 @@ export class Avatar {
     this.body.material.uniforms.map!.value=texture;previous.dispose();
     if(typeof ImageBitmap!=='undefined'&&previous.image instanceof ImageBitmap)previous.image.close();
   }
-  render(seat:SeatTransform,dt:number,time:number,connected:boolean,anchor?:SeatTransform['faceAnchor']):void {
+  render(seat:SeatTransform,dt:number,time:number,connected:boolean):void {
     if(connected&&this.user.presence!=='absent')this.mesh?.retry();
     const fallback=!!this.gaussian&&this.context.gaussian.renderFailed;
     if(fallback!==this.gaussianFallback){this.gaussianFallback=fallback;this.refreshBodyVisibility();}
     this.envelope.update(this.user,dt,time,connected);
     this.root.visible=this.plate.visible=this.opacity>.005;
-    this.root.position.fromArray(anchor??desiredAvatarAnchor(seat,this.profile));
+    this.root.position.fromArray(desiredAvatarAnchor(seat,this.profile));
     // Follow the current shot immediately. Camera MOVE may interpolate its pose,
     // but avatars must not keep swivelling after a CUT.
     this.baseYaw=seat.baseYawRad;this.faceCamera(this.context.camera.position);

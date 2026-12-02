@@ -1,7 +1,4 @@
-import type {SeatTransform,Vec3} from '../../contracts/domain.ts';
-import {isMeshProfile,type AvatarProfile} from '../../assets/avatar-profile.ts';
-import {resolveAvatarAnchor,studioAvatarColliders} from '../../studio/avatar-collision.ts';
-import type {StudioScene} from '../../studio/manifest.ts';
+import {isMeshProfile} from '../../assets/avatar-profile.ts';
 import * as THREE from 'three';
 import type {AppSnapshot,CameraPose} from '../../contracts/domain.ts';
 import type {RenderStatus} from '../../contracts/diagnostics.ts';
@@ -47,10 +44,6 @@ export class OverlayScene {
  private readonly worldTarget=new THREE.Vector3();
  private readonly meshVoices=new Map<string,{visible:boolean;opacity:number;intensity:number}>();
  private stopped=false;
- private colliderScene?:StudioScene;
- private colliderOverflow?:boolean;
- private colliders:THREE.Box3[]=[];
- private readonly resolved=new WeakMap<Avatar,{seat:SeatTransform;profile:AvatarProfile|undefined;colliders:THREE.Box3[];anchor:Vec3}>();
 
  constructor(client:StudioClient,renderer:THREE.WebGLRenderer){
   this.scene.add(this.stage);this.stage.add(this.table,this.misskey.root);
@@ -61,12 +54,6 @@ export class OverlayScene {
    client,stage:this.stage,camera:this.camera,gaussian:this.gaussian,failures:this.failures,state:()=>this.presentedState,
    models:this.meshModels,meshEnvironment:()=>{this.meshEnvironment??=new MeshAvatarEnvironment(renderer);return this.meshEnvironment.texture;},
   },person,profile));
- }
- private resolveAnchor(avatar:Avatar,seat:SeatTransform):Vec3{
-  const existing=this.resolved.get(avatar);
-  if(existing?.seat===seat&&existing.profile===avatar.profile&&existing.colliders===this.colliders)return existing.anchor;
-  const anchor=resolveAvatarAnchor(seat,avatar.profile,this.colliders);
-  this.resolved.set(avatar,{seat,profile:avatar.profile,colliders:this.colliders,anchor});return anchor;
  }
  setMisskey(state:MisskeyState|null):void{if(!this.stopped)this.misskey.setState(state);}
  apply(next:AppSnapshot):void{
@@ -85,18 +72,16 @@ export class OverlayScene {
   const state=this.presentedState,{length,offsetZ,progress}=sampleStage(state,now),motion=state?.layoutMotion;
   if(Math.abs(length-this.lastLength)>.00001){this.table.update(length);this.lastLength=length;}
   this.table.position.z=offsetZ;
-  this.misskey.prepare(length,offsetZ,connected&&!!state,Date.now(),time);
+  this.misskey.prepare(length,offsetZ,connected&&!!state,Date.now(),time,state?.camera.studioHidden?null:state?.studio);
   const pose=cameraPose(state,now,connected&&this.studio.readyForCamera);
   const cameraSwitch=sampleCameraSwitch(connected&&this.studio.readyForCamera&&state?.connection==='ready'?state.camera:undefined,now);
   const near=state?.studio.direction?.nearClip??DEFAULT_DIRECTION.nearClip;
   setLocalCamera(this.camera,pose,near);
   let studioStatus:RenderStatus='STATE_WAITING';
   if(state){
-   const overflow=length>state.studio.tableEnvelope.maxStraightLength;
-   if(this.colliderScene!==state.studio||this.colliderOverflow!==overflow){this.colliderScene=state.studio;this.colliderOverflow=overflow;this.colliders=studioAvatarColliders(state.studio,length);}
    for(const reservation of state.session.reservations){
     const target=state.seats[reservation.slotIndex],avatar=this.roster.avatars.get(reservation.userId);
-    if(target&&avatar){const seat=sampleSeat(target,motion?.fromSeats[reservation.slotIndex],progress);avatar.render(seat,dt,time,connected&&state.connection==='ready',this.resolveAnchor(avatar,seat));}
+    if(target&&avatar){const seat=sampleSeat(target,motion?.fromSeats[reservation.slotIndex],progress);avatar.render(seat,dt,time,connected&&state.connection==='ready');}
    }
    this.roster.pruneFaded();
    this.stage.position.fromArray(state.studio.tableAnchor.position);
@@ -127,6 +112,6 @@ export class OverlayScene {
  dispose():void{
   if(this.stopped)return;
   this.stopped=true;this.roster.dispose();this.meshModels.dispose();this.meshEnvironment?.dispose();this.meshEnvironment=undefined;this.misskey.dispose();this.gaussian.dispose();this.studio.dispose();disposeObject(this.table);this.scene.clear();
-  this.state=null;this.colliders=[];this.colliderScene=undefined;this.presentation.clear();this.meshVoices.clear();this.failures.clear();
+  this.state=null;this.presentation.clear();this.meshVoices.clear();this.failures.clear();
  }
 }

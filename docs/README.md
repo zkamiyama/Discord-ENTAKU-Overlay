@@ -17,12 +17,12 @@
 | 2D画像 | [カスタムアバター](custom-avatars.md)、[シルエットによる席間隔と自動後退](adr/0044-image-silhouette-seating.md)（透明な余白、重なり許容率、幅が大きい人の配置） |
 | 3DGS | [利用手順](gaussian-avatars.md)、[素材形式](gaussian-package.md)、[native geometry](gaussian-native-geometry.md)、[発話グロー](gaussian-speech-glow.md) |
 | メッシュアバター | [glTF 2.0 PBRの取り込みと調整](mesh-avatars.md)、[発話表示](mesh-avatar-speech.md)、[ADR 0035](adr/0035-gltf-pbr-mesh-avatars.md)、[ADR 0038](adr/0038-mesh-screen-speech-cutout.md)（画面上の発話グローと本体の除外） |
-| スタジオ・画質 | [スタジオ](studio.md)、[露出](exposure.md)、[画質と机](quality-and-desk.md)、[ポストエフェクト](post-effects.md)、[カメラのモーションブラー](adr/0042-camera-motion-blur.md) |
+| スタジオ・画質 | [スタジオ](studio.md)、[カードとスタジオの衝突回避](adr/0045-studio-card-collision.md)（アバターの退避を撤去、空洞を保つ判定、既存モデルの更新）、[露出](exposure.md)、[画質と机](quality-and-desk.md)、[ポストエフェクト](post-effects.md)、[カメラのモーションブラー](adr/0042-camera-motion-blur.md) |
 | カメラ・席 | [肩なめの望遠化と話者を注視する横移動](adr/0043-telephoto-shoulder-and-reaction-slide.md)、[発話のテンポとリアクションカット](adr/0041-live-conversation-direction.md)、[カット切り替え時の演出](adr/0040-camera-switch-entrances.md)、[自動ワイドの俯瞰ループ](adr/0039-auto-wide-motion.md)、[メンバーを選んで席を予約](seat-reservations.md)、[RC.15](rc15-controls-and-camera.md)、[発話終了](rc11-speech-end.md)、[分割](rc10-dialogue-split.md)、[プリセットと席](rc12-presets-and-seats.md) |
 | 環境の共有 | [環境パッケージ](environment-package.md)（書き出し・内容確認・適用・保存時プレビュー）、[ADR 0032](adr/0032-portable-environment-packages.md)（形式・整合検査・Discord画像の扱い） |
 | Discord | [認証とスタジオ](rc13-auth-and-studio.md)、[VC-CHAT](rc14-vc-chat.md)、[チャット検証](vc-chat-probe.md) |
 | ノート紹介 | [VCチャットからの紹介](note-introduction.md)（Dockでの設定・差し替え・取り下げ・全文表示）、[ADR 0033](adr/0033-vc-note-introduction.md)（変更通知と画面上のカード） |
-| Misskey | [ハッシュタグ受信・3Dカード](misskey-hashtag-cards.md)（設定、制限、荒らし対策、実験）、[ADR 0029](adr/0029-public-hashtag-cards.md)（初期設計）、[ADR 0030](adr/0030-tilted-cards-and-phrase-moderation.md)（平面メッシュ、フレーズ反復）、[ADR 0031](adr/0031-screen-parallel-cards.md)（装飾の傾きを除き、各画面に平行な姿勢）、[ADR 0034](adr/0034-recency-layered-misskey-cards.md)（新着を前に描き、古いカードを奥へ移動）、[ADR 0036](adr/0036-content-sized-misskey-cards.md)（本文の行数に合わせたカードの高さ）、[ADR 0037](adr/0037-misskey-resume-and-web-updates.md)（行数制限の撤去、再開時の取得と画面更新） |
+| Misskey | [ハッシュタグ受信・3Dカード](misskey-hashtag-cards.md)（設定、制限、荒らし対策、実験）、[ADR 0029](adr/0029-public-hashtag-cards.md)（初期設計）、[ADR 0030](adr/0030-tilted-cards-and-phrase-moderation.md)（平面メッシュ、フレーズ反復）、[ADR 0031](adr/0031-screen-parallel-cards.md)（装飾の傾きを除き、各画面に平行な姿勢）、[ADR 0034](adr/0034-recency-layered-misskey-cards.md)（新着を前に描き、古いカードを奥へ移動）、[ADR 0036](adr/0036-content-sized-misskey-cards.md)（本文の行数に合わせたカードの高さ）、[ADR 0037](adr/0037-misskey-resume-and-web-updates.md)（行数制限の撤去、再開時の取得と画面更新）、[ADR 0045](adr/0045-studio-card-collision.md)（壁・床・天井を避けるカード配置と視点別の非表示） |
 
 ## 過去の検証記録
 

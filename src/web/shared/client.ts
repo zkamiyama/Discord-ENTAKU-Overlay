@@ -35,6 +35,8 @@ export class StudioClient {
   watchNoteIntroduction():void{if(this.environmentPreview)return;this.wantsNoteIntroduction=true;if(this.greeted)this.send({type:'note-introduction-subscribe'});}
   private socket: WebSocket | null = null;
   private lifetime:AbortController|null=null;
+  /** Ties asynchronous asset preparation to the connection that requested it. */
+  get connectionSignal():AbortSignal|undefined{return this.lifetime?.signal;}
   private greeted=false;
   private readonly stream=new StateReceiver();
   private awaitingFull=false;

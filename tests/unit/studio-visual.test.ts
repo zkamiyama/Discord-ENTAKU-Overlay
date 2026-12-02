@@ -2,7 +2,8 @@ import {expect,test} from 'bun:test';
 import * as THREE from 'three';
 import {StudioVisual} from '../../src/web/studio/visual.ts';
 import {meshSpeechGlowForObject} from '../../src/web/studio/mesh-speech.ts';
-import {DEFAULT_STUDIO_SCENE,type StudioScene} from '../../src/studio/manifest.ts';
+import {DEFAULT_STUDIO_SCENE,STUDIO_COLLISION_VERSION,type StudioScene} from '../../src/studio/manifest.ts';
+import {studioCameraKey} from '../../src/studio/change-keys.ts';
 import type {StudioClient} from '../../src/web/shared/client.ts';
 
 function scene(id:string):StudioScene {
@@ -113,6 +114,20 @@ test('camera blocker edits do not rebuild visual resources',async()=>{
   await visual.update(updated);
   expect(loads).toBe(1);expect(a.disposed()).toBe(0);
   expect(visual.definition).toBe(updated);expect(visual.matchesRequested).toBe(true);
+ }finally{visual.dispose();}
+});
+
+test('card collision regeneration preserves loaded geometry, camera keys and hidden authored markers',async()=>{
+ const a=asset(),marker=new THREE.Group();marker.name='COLLIDER_wall';a.group.add(marker);let loads=0;
+ const visual=new StudioVisual(client,renderer,async()=>{loads++;return a.group;});
+ try{
+  const first=scene('one');await visual.update(first);const generation=visual.renderGeneration,key=studioCameraKey(first);
+  const instance=visual.root.children[0]!.children[0]!;
+  expect(instance.getObjectByName('COLLIDER_wall')!.visible).toBe(false);
+  const updated:StudioScene={...first,revision:1,cardCollisionEnabled:false,objects:first.objects.map(object=>object.kind==='model'?{...object,collisionVersion:STUDIO_COLLISION_VERSION,collisionBoxes:[{min:[-2,0,-2],max:[2,.01,2]}]}:object)};
+  await visual.update(updated);
+  expect(loads).toBe(1);expect(visual.renderGeneration).toBe(generation);expect(a.disposed()).toBe(0);
+  expect(visual.definition).toBe(updated);expect(visual.matchesRequested).toBe(true);expect(studioCameraKey(updated)).toBe(key);
  }finally{visual.dispose();}
 });
 

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import {MAX_MODEL_COLLISION_BOXES,type StudioCollisionBox} from '../../studio/manifest.ts';
 
+const CELL_SIZE=.25,MIN_THICKNESS=.01,PRECISION=1e-6;
+const MAX_WORK=4_000_000,MAX_CELLS=131_072,MAX_NODES=65_536,YIELD_INTERVAL=4096;
 const marker=(object:THREE.Object3D)=>/^COLLIDER(?:_|$)/i.test(object.name);
 function marked(object:THREE.Object3D,root:THREE.Object3D):boolean{
  for(let node:THREE.Object3D|null=object;node;node=node.parent){
@@ -11,71 +13,172 @@ function marked(object:THREE.Object3D,root:THREE.Object3D):boolean{
 export function hideStudioCollisionMarkers(root:THREE.Object3D):void{
  root.traverse(object=>{if(object!==root&&marker(object))object.visible=false;});
 }
-const valid=(box:THREE.Box3)=>!box.isEmpty()&&[...box.min.toArray(),...box.max.toArray()].every(n=>Number.isFinite(n)&&Math.abs(n)<=999999);
-function mergeToBudget(boxes:THREE.Box3[],limit:number):THREE.Box3[]{
- if(boxes.length<=limit)return boxes;
- if(limit===1)return [boxes.reduce((all,box)=>all.union(box),new THREE.Box3())];
- const centres=new THREE.Box3().setFromPoints(boxes.map(box=>box.getCenter(new THREE.Vector3())));
- const span=centres.getSize(new THREE.Vector3()),axis=span.x>=span.y&&span.x>=span.z?0:span.y>=span.z?1:2;
- boxes.sort((a,b)=>(a.min.getComponent(axis)+a.max.getComponent(axis))-(b.min.getComponent(axis)+b.max.getComponent(axis)));
- const leftLimit=Math.floor(limit/2),split=Math.round(boxes.length*leftLimit/limit);
- return [...mergeToBudget(boxes.slice(0,split),leftLimit),...mergeToBudget(boxes.slice(split),limit-leftLimit)];
-}
-/** Large room shells are not solid boxes. Group triangle bounds by dominant
- * surface-normal axis and eight slabs along that axis. A merged floor/wall
- * mesh produces thin surface bands rather than an AABB filling the room.
- * Conservative unions may overestimate curved or diagonal surfaces. */
-async function surfaceBands(mesh:THREE.Mesh,matrix:THREE.Matrix4,box:THREE.Box3):Promise<THREE.Box3[]>{
- const geometry=mesh.geometry,position=geometry.getAttribute('position'),index=geometry.index;
- if(!position)return [box];
- const count=Math.floor((index?.count??position.count)/3);
- if(!count||count>5_000_000)return [box];
- const triangle=new THREE.Triangle(),normal=new THREE.Vector3(),center=new THREE.Vector3(),size=box.getSize(new THREE.Vector3());
- const bands=new Map<number,THREE.Box3>(),vertices=[triangle.a,triangle.b,triangle.c];
- for(let i=0;i<count;i++){
-  for(let offset=0;offset<3;offset++){
-   const at=i*3+offset;mesh.getVertexPosition(index?index.getX(at):at,vertices[offset]!).applyMatrix4(matrix);
-  }
-  triangle.getNormal(normal);triangle.getMidpoint(center);
-  const x=Math.abs(normal.x),y=Math.abs(normal.y),z=Math.abs(normal.z),axis=x>=y&&x>=z?0:y>=z?1:2;
-  const slab=Math.max(0,Math.min(7,Math.floor(8*(center.getComponent(axis)-box.min.getComponent(axis))/Math.max(1e-8,size.getComponent(axis)))));
-  const key=axis*8+slab,bounds=bands.get(key)??new THREE.Box3();
-  bounds.expandByPoint(triangle.a).expandByPoint(triangle.b).expandByPoint(triangle.c);bands.set(key,bounds);
-  if((i+1)%8192===0)await new Promise<void>(resolve=>setTimeout(resolve,0));
+const validPoint=(point:THREE.Vector3)=>Number.isFinite(point.x)&&Number.isFinite(point.y)&&Number.isFinite(point.z)&&Math.max(Math.abs(point.x),Math.abs(point.y),Math.abs(point.z))<=999999;
+const valid=(box:THREE.Box3)=>!box.isEmpty()&&validPoint(box.min)&&validPoint(box.max);
+const complexity=()=>{throw Error('STUDIO_COLLISION_COMPLEXITY_LIMIT');};
+
+/** Shared across every mesh/instance and the compaction pass. Small meshes must
+ * not individually reset the CPU or memory budget of an imported scene. */
+class WorkBudget{
+ private used=0;
+ private nextYield=YIELD_INTERVAL;
+ constructor(private readonly signal?:AbortSignal){}
+ check(cost=0):void{
+  this.signal?.throwIfAborted();
+  if(!Number.isSafeInteger(cost)||cost<0||cost>MAX_WORK-this.used)complexity();
  }
- const result=[...bands.values()];
- if(result.some(b=>!valid(b)))throw Error('STUDIO_COLLISION_BOUNDS_INVALID');
- return result.length?result:[box];
+ step():boolean{
+  this.used++;if(this.used>MAX_WORK)complexity();
+  if(this.used<this.nextYield)return false;
+  this.nextYield=this.used+YIELD_INTERVAL;return true;
+ }
+ async yield():Promise<void>{
+  this.check();await new Promise<void>(resolve=>setTimeout(resolve,0));this.check();
+ }
 }
-/** Use the loaded GLTFLoader geometry in model-local space. Explicit Blender
- * COLLIDER_* meshes override automatic proxies and are hidden in presentation.
- * Bound serialized proxies without dropping any covered geometry. */
-export async function collectStudioCollisionBoxes(root:THREE.Object3D,limit=MAX_MODEL_COLLISION_BOXES):Promise<StudioCollisionBox[]>{
+
+/** Only merge boxes whose union is itself a box. In particular, reducing the
+ * count must never bridge an unoccupied cell between separate room surfaces. */
+async function compactRectangles(input:THREE.Box3[],budget:WorkBudget):Promise<THREE.Box3[]>{
+ let boxes=input;
+ for(let pass=0;pass<3;pass++){
+  const previous=boxes.length;
+  for(const axis of [0,2,1]){
+   const a=(axis+1)%3,b=(axis+2)%3,groups=new Map<string,THREE.Box3[]>();
+   for(const box of boxes){
+    const key=[box.min.getComponent(a),box.max.getComponent(a),box.min.getComponent(b),box.max.getComponent(b)].join(',');
+    const group=groups.get(key);if(group)group.push(box);else groups.set(key,[box]);
+    if(budget.step())await budget.yield();
+   }
+   const merged:THREE.Box3[]=[];
+   for(const group of groups.values()){
+    group.sort((left,right)=>left.min.getComponent(axis)-right.min.getComponent(axis)||left.max.getComponent(axis)-right.max.getComponent(axis));
+    let current:THREE.Box3|undefined;
+    for(const box of group){
+     if(current&&box.min.getComponent(axis)<=current.max.getComponent(axis))current.union(box);
+     else{current=box;merged.push(box);}
+     if(budget.step())await budget.yield();
+    }
+   }
+   boxes=merged;budget.check();
+  }
+  if(boxes.length===previous)break;
+ }
+ return boxes;
+}
+
+/** Round outwards, not to the nearest value. This retains the covered surface
+ * while giving coplanar triangles stable bounds despite floating point noise. */
+function snapOutwards(box:THREE.Box3):void{
+ for(let axis=0;axis<3;axis++){
+  box.min.setComponent(axis,Math.floor(box.min.getComponent(axis)/PRECISION)*PRECISION);
+  box.max.setComponent(axis,Math.ceil(box.max.getComponent(axis)/PRECISION)*PRECISION);
+ }
+}
+
+function vertex(mesh:THREE.Mesh,at:number,target:THREE.Vector3,matrix:THREE.Matrix4):void{
+ const geometry=mesh.geometry,index=geometry.index,position=geometry.getAttribute('position');
+ const id=index?index.getX(at):at;
+ if(!Number.isSafeInteger(id)||id<0||id>=position.count)throw Error('STUDIO_COLLISION_BOUNDS_INVALID');
+ mesh.getVertexPosition(id,target).applyMatrix4(matrix);
+ if(!validPoint(target))throw Error('STUDIO_COLLISION_BOUNDS_INVALID');
+}
+
+function drawRange(geometry:THREE.BufferGeometry):[number,number]|undefined{
+ const position=geometry.getAttribute('position');if(!position)return;
+ const total=geometry.index?.count??position.count,{start,count}=geometry.drawRange;
+ if(!Number.isSafeInteger(total)||total<0||!Number.isSafeInteger(start)||start<0||count!==Infinity&&(!Number.isSafeInteger(count)||count<0))throw Error('STUDIO_COLLISION_BOUNDS_INVALID');
+ return [Math.min(start,total),Math.min(total,start+count)];
+}
+
+/** Classify actual triangles with Three.js' SAT test, then intersect the cell
+ * with the triangle's bounds. Horizontal floors/ceilings retain their real Y
+ * extent instead of becoming a full-height voxel. Other surfaces overestimate
+ * by at most one cell; an empty cell is never occupied by a mesh-level AABB. */
+async function collectSurfaceCells(mesh:THREE.Mesh,matrix:THREE.Matrix4,cells:Map<string,THREE.Box3>,budget:WorkBudget):Promise<void>{
+ const range=drawRange(mesh.geometry);if(!range)return;
+ const [start,end]=range,count=Math.floor((end-start)/3);
+ budget.check(count);
+ const triangle=new THREE.Triangle(),bounds=new THREE.Box3(),cell=new THREE.Box3(),fragment=new THREE.Box3(),normal=new THREE.Vector3();
+ for(let at=start;at+2<end;at+=3){
+  if(budget.step())await budget.yield();
+  vertex(mesh,at,triangle.a,matrix);vertex(mesh,at+1,triangle.b,matrix);vertex(mesh,at+2,triangle.c,matrix);
+  if(triangle.getNormal(normal).lengthSq()===0)continue;
+  bounds.makeEmpty().expandByPoint(triangle.a).expandByPoint(triangle.b).expandByPoint(triangle.c);
+  const minX=Math.floor(bounds.min.x/CELL_SIZE),minY=Math.floor(bounds.min.y/CELL_SIZE),minZ=Math.floor(bounds.min.z/CELL_SIZE);
+  const maxX=Math.max(minX,Math.ceil(bounds.max.x/CELL_SIZE)-1),maxY=Math.max(minY,Math.ceil(bounds.max.y/CELL_SIZE)-1),maxZ=Math.max(minZ,Math.ceil(bounds.max.z/CELL_SIZE)-1);
+  budget.check((maxX-minX+1)*(maxY-minY+1)*(maxZ-minZ+1));
+  for(let x=minX;x<=maxX;x++)for(let y=minY;y<=maxY;y++)for(let z=minZ;z<=maxZ;z++){
+   if(budget.step())await budget.yield();
+   cell.min.set(x*CELL_SIZE,y*CELL_SIZE,z*CELL_SIZE);cell.max.set((x+1)*CELL_SIZE,(y+1)*CELL_SIZE,(z+1)*CELL_SIZE);
+   if(!cell.intersectsTriangle(triangle))continue;
+   fragment.copy(bounds).intersect(cell);
+   const key=x+','+y+','+z,existing=cells.get(key);
+   if(existing)existing.union(fragment);
+   else{
+    if(cells.size>=MAX_CELLS)complexity();
+    cells.set(key,fragment.clone());
+   }
+  }
+ }
+}
+
+/** A COLLIDER_* is deliberately an authored solid box. Compute each instance's
+ * own bounds; an InstancedMesh's aggregate bounds would fill the gaps between
+ * its instances, even when the user supplied separate collision markers. */
+async function explicitBounds(mesh:THREE.Mesh,matrix:THREE.Matrix4,budget:WorkBudget):Promise<THREE.Box3|undefined>{
+ const range=drawRange(mesh.geometry);if(!range)return;
+ const [start,end]=range;
+ budget.check(end-start);
+ const box=new THREE.Box3(),point=new THREE.Vector3();
+ for(let at=start;at<end;at++){
+  if(budget.step())await budget.yield();
+  vertex(mesh,at,point,matrix);box.expandByPoint(point);
+ }
+ return box.isEmpty()?undefined:box;
+}
+
+/** Use loaded GLTFLoader geometry in model-local space. Automatic proxies cover
+ * mesh surfaces, including small/combined room shells. Explicit COLLIDER_*
+ * meshes keep their solid-box meaning. A scene that cannot fit the bounded
+ * surface representation fails rather than replacing empty space by a box. */
+export async function collectStudioCollisionBoxes(root:THREE.Object3D,limit=MAX_MODEL_COLLISION_BOXES,signal?:AbortSignal):Promise<StudioCollisionBox[]>{
  if(!Number.isSafeInteger(limit)||limit<1||limit>MAX_MODEL_COLLISION_BOXES)throw Error('STUDIO_COLLISION_LIMIT');
- root.updateMatrixWorld(true);
- if(!Number.isFinite(root.matrixWorld.determinant())||root.matrixWorld.determinant()===0)throw Error('STUDIO_COLLISION_BOUNDS_INVALID');
- const inverse=root.matrixWorld.clone().invert(),all:THREE.Mesh[]=[],visible:THREE.Mesh[]=[];
- root.traverse(object=>{if(object instanceof THREE.Mesh&&marked(object,root))all.push(object);});
+ const budget=new WorkBudget(signal);budget.check();
+ const all:THREE.Mesh[]=[],visible:THREE.Mesh[]=[];let nodes=0;
+ root.traverse(object=>{if(++nodes>MAX_NODES)complexity();if(object instanceof THREE.Mesh&&marked(object,root))all.push(object);});
  root.traverseVisible(object=>{if(object instanceof THREE.Mesh)visible.push(object);});
- const explicit=all.length>0,meshes=explicit?all:visible,boxes:THREE.Box3[]=[];
+ root.updateWorldMatrix(true,true);
+ if(!Number.isFinite(root.matrixWorld.determinant())||root.matrixWorld.determinant()===0)throw Error('STUDIO_COLLISION_BOUNDS_INVALID');
+ const inverse=root.matrixWorld.clone().invert(),explicit=all.length>0,meshes=explicit?all:visible;
+ const cells=new Map<string,THREE.Box3>(),boxes:THREE.Box3[]=[];
  for(const mesh of meshes){
-  const matrix=new THREE.Matrix4().multiplyMatrices(inverse,mesh.matrixWorld);
-  let local:THREE.Box3|null;
-  if(mesh instanceof THREE.InstancedMesh||mesh instanceof THREE.SkinnedMesh){mesh.computeBoundingBox();local=mesh.boundingBox;}
-  else{mesh.geometry.computeBoundingBox();local=mesh.geometry.boundingBox;}
-  if(!local||local.isEmpty())continue;
-  const box=local.clone().applyMatrix4(matrix);if(!valid(box))throw Error('STUDIO_COLLISION_BOUNDS_INVALID');
-  const size=box.getSize(new THREE.Vector3());
-  if(!explicit&&size.x>4&&size.z>4&&size.y>1&&!(mesh instanceof THREE.InstancedMesh)&&!(mesh instanceof THREE.SkinnedMesh)&&!mesh.morphTargetInfluences?.some(n=>n!==0)){
-   boxes.push(...await surfaceBands(mesh,matrix,box));
-  }else boxes.push(box);
- }
- return mergeToBudget(boxes,limit).map(box=>{
-  // Triangle/plane bounds can have zero thickness.
-  for(let axis=0;axis<3;axis++)if(box.max.getComponent(axis)-box.min.getComponent(axis)<.01){
-   const middle=(box.min.getComponent(axis)+box.max.getComponent(axis))/2;
-   box.min.setComponent(axis,middle-.005);box.max.setComponent(axis,middle+.005);
+  budget.check();
+  const base=new THREE.Matrix4().multiplyMatrices(inverse,mesh.matrixWorld);
+  if(mesh instanceof THREE.SkinnedMesh)mesh.skeleton.update();
+  const instanced=mesh instanceof THREE.InstancedMesh,instances=instanced?mesh.count:1;
+  budget.check(instances);
+  const source=instanced?new THREE.Mesh(mesh.geometry,mesh.material):mesh,instance=new THREE.Matrix4(),matrix=new THREE.Matrix4();
+  for(let i=0;i<instances;i++){
+   if(budget.step())await budget.yield();budget.check();
+   matrix.copy(base);
+   if(instanced){mesh.getMatrixAt(i,instance);matrix.multiply(instance);if(mesh.morphTexture)mesh.getMorphAt(i,source);}
+   if(explicit){const box=await explicitBounds(source,matrix,budget);if(box)boxes.push(box);if(boxes.length>MAX_CELLS)complexity();}
+   else await collectSurfaceCells(source,matrix,cells,budget);
   }
+ }
+ if(!explicit)for(const box of cells.values())boxes.push(box);
+ for(const box of boxes){snapOutwards(box);if(budget.step())await budget.yield();}
+ const compact=await compactRectangles(boxes,budget);
+ if(compact.length>limit)complexity();
+ budget.check();
+ return compact.map(box=>{
+  // A triangle may have zero thickness. Add only the small collision skin.
+  for(let axis=0;axis<3;axis++)if(box.max.getComponent(axis)-box.min.getComponent(axis)<MIN_THICKNESS){
+   const middle=(box.min.getComponent(axis)+box.max.getComponent(axis))/2;
+   box.min.setComponent(axis,middle-MIN_THICKNESS/2);box.max.setComponent(axis,middle+MIN_THICKNESS/2);
+  }
+  if(!valid(box))throw Error('STUDIO_COLLISION_BOUNDS_INVALID');
   return {min:box.min.toArray(),max:box.max.toArray()};
  });
 }

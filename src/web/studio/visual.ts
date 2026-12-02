@@ -121,7 +121,7 @@ export class StudioVisual {
     let object:THREE.Object3D;
     if(item.kind==='model'){
      const instance=await this.models.instantiate(item.bundleId,signal);
-     candidate.models.push(instance);object=instance.root;if(item.collisionBoxes!==undefined)hideStudioCollisionMarkers(object);
+     candidate.models.push(instance);object=instance.root;hideStudioCollisionMarkers(object);
     }else if(item.kind==='box')object=new THREE.Mesh(new THREE.BoxGeometry(...item.size),new THREE.MeshStandardMaterial({color:item.color,roughness:.75}));
     else if(item.kind==='plane'){
      const plane=new THREE.Mesh(new THREE.PlaneGeometry(...item.size),new THREE.MeshStandardMaterial({color:item.color,side:THREE.DoubleSide,roughness:.9}));

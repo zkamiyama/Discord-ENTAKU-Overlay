@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { DEFAULT_STUDIO_SCENE, MAX_GLB_BYTES, safeStudioPath, studioAssetUrlAllowed, validateStudioScene } from '../../src/studio/manifest.ts';
+import { DEFAULT_STUDIO_SCENE, MAX_GLB_BYTES, MAX_MODEL_COLLISION_BOXES, MAX_STUDIO_COLLISION_BOXES, STUDIO_COLLISION_VERSION, safeStudioPath, studioAssetUrlAllowed, validateStudioScene } from '../../src/studio/manifest.ts';
 import { inspectGltfEntry } from '../../src/studio/gltf.ts';
 const enc=new TextEncoder();
 const bytes=(text:string)=>enc.encode(text);
@@ -77,5 +77,12 @@ test('studio GLB may bind to a participant; invalid identifiers and non-model bi
 test('studio collision proxies are finite, bounded, model-local and opt-out is explicit',()=>{
  const value=scene(),model={id:'room',kind:'model' as const,bundleId:'a'.repeat(64),transform:{position:[0,0,0] as [number,number,number],yawDeg:0,scale:[1,1,1] as [number,number,number]},collisionBoxes:[{min:[-1,0,-1] as [number,number,number],max:[1,.1,1] as [number,number,number]}]};
  value.objects=[model];value.avatarCollisionEnabled=false;expect(validateStudioScene(value)).toEqual(value);
- for(const collisionBoxes of [Array(65).fill(model.collisionBoxes[0]),[{min:[0,0,0],max:[0,1,1]}],[{min:[NaN,0,0],max:[1,1,1]}]])expect(()=>validateStudioScene({...value,objects:[{...model,collisionBoxes}]})).toThrow('STUDIO_SCENE_INVALID');
+ const current={...value,cardCollisionEnabled:false,objects:[{...model,collisionVersion:STUDIO_COLLISION_VERSION}]};
+ expect(validateStudioScene(current)).toEqual(current);
+ for(const collisionVersion of [0,1,3,'2',null])expect(()=>validateStudioScene({...current,objects:[{...model,collisionVersion}]})).toThrow('STUDIO_SCENE_INVALID');
+ expect(()=>validateStudioScene({...current,objects:[{...model,collisionBoxes:undefined,collisionVersion:STUDIO_COLLISION_VERSION}]})).toThrow('STUDIO_SCENE_INVALID');
+ for(const cardCollisionEnabled of [0,'true',null])expect(()=>validateStudioScene({...current,cardCollisionEnabled})).toThrow('STUDIO_SCENE_INVALID');
+ for(const collisionBoxes of [Array(MAX_MODEL_COLLISION_BOXES+1).fill(model.collisionBoxes[0]),[{min:[0,0,0],max:[0,1,1]}],[{min:[NaN,0,0],max:[1,1,1]}]])expect(()=>validateStudioScene({...value,objects:[{...model,collisionBoxes}]})).toThrow('STUDIO_SCENE_INVALID');
+ const objects=Array.from({length:MAX_STUDIO_COLLISION_BOXES/MAX_MODEL_COLLISION_BOXES+1},(_,i)=>({...model,id:'room'+i,collisionBoxes:Array(MAX_MODEL_COLLISION_BOXES).fill(model.collisionBoxes[0])}));
+ expect(()=>validateStudioScene({...value,objects})).toThrow('STUDIO_SCENE_INVALID');
 });
