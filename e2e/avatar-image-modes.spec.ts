@@ -41,6 +41,7 @@ test('silhouette cutoff accepts a translucent front and an empty optional back',
  await page.locator('#avatar-file').setInputFiles({name:'translucent.png',mimeType:'image/png',buffer:rgbaPng(64,128,()=>26)});
  await expect(page.locator('#avatar-size')).toContainText('シルエット幅');
  await expect(page.locator('#avatar-apply')).toBeEnabled();
+ await page.locator('#avatar-editor details').first().locator('summary').click();
  await page.locator('#avatar-back-file').setInputFiles({name:'empty-back.png',mimeType:'image/png',buffer:rgbaPng(64,128,()=>0)});
  await expect(page.locator('#avatar-back-preview')).toBeVisible();
  await expect(page.locator('#avatar-apply')).toBeEnabled();
