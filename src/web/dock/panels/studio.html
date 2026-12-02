@@ -1,9 +1,9 @@
 <section class="pane" id="studio-panel"><div class="pane-header"><h2>スタジオ</h2></div><p class="metadata" id="studio-current">標準セット</p><div class="studio-assets"><div class="asset-buttons"><button id="studio-pick" type="button" data-icon="cube" data-label="true" aria-label="GLB/GLTFを読み込む"></button><button id="studio-folder-pick" type="button" data-icon="folder-open" data-label="true" aria-label="フォルダを読み込む"></button></div><input id="studio-files" type="file" multiple hidden aria-label="スタジオGLB・GLTFを選択"><input id="studio-folder" type="file" multiple webkitdirectory hidden aria-label="スタジオのフォルダーを選択"><div class="controls"><button id="studio-reset" type="button" data-icon="arrow-counter-clockwise" data-label="true" aria-label="標準セット"></button></div><p id="studio-feedback" class="metadata" role="status"></p></div>
-<details id="studio-collision-controls"><summary>アバターの衝突回避</summary>
-<label><input id="studio-collision-enabled" type="checkbox" checked>スタジオへのめり込みを防ぐ</label>
-<p class="hint">アバターの保存位置は変更せず、描画時に判定箱から退避します。GLB/GLTFの読み込み時に自動生成します。以前取り込んだスタジオは再生成してください。</p>
+<details id="studio-collision-controls"><summary>カードの衝突回避</summary>
+<label><input id="studio-collision-enabled" type="checkbox" checked>カードがスタジオに埋まるのを防ぐ</label>
+<p class="hint">スタジオ内のMisskey 3Dカードが対象です。壁や天井に重なるカードを室内側へ寄せます。アバターは設定した席の位置に保ちます。</p>
 <p id="studio-collision-status" class="metadata"></p><button id="studio-collision-build" type="button">現在のモデルから判定箱を再生成</button>
-<p class="hint">箱による近似判定です。室内の空間を誤って塞ぐ場合は、BlenderでCOLLIDER_から始まる名前の専用メッシュを作るか、衝突回避を解除してください。</p>
+<p class="hint">衝突回避が有効なときに判定形状を作成し、古い形式は自動更新します。形状が複雑で生成できない場合は、BlenderでCOLLIDER_から始まる名前の簡単な専用メッシュを作り、再生成してください。</p>
 </details>
 <details id="studio-mesh-speaker-controls" hidden>
 <summary>3Dメッシュアバターの発話グロー</summary>

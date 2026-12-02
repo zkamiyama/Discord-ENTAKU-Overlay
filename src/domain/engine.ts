@@ -199,10 +199,10 @@ export class AppEngine {
     this.membershipDue=null;
   }
   private byUser(): Map<string, SeatTransform> {
-    return this.cameraContext.geometry(()=>this.allocator.snapshot(false),this.layout,this.membership.participants,this.profiles,this.studio).seats;
+    return this.cameraContext.geometry(()=>this.allocator.snapshot(false),this.layout,this.membership.participants,this.profiles).seats;
   }
   private avatarExtents(): Map<string,AvatarExtent> {
-    return this.cameraContext.geometry(()=>this.allocator.snapshot(false),this.layout,this.membership.participants,this.profiles,this.studio).extents;
+    return this.cameraContext.geometry(()=>this.allocator.snapshot(false),this.layout,this.membership.participants,this.profiles).extents;
   }
   /** Roll back synchronous settings failures, including camera/layout planning.
    * The optional commit runs last and must be synchronous. Never span an await:
@@ -416,7 +416,7 @@ export class AppEngine {
     this.advance(now);
     this.membership.expire(this.now);
     if (this.membershipDue !== null && this.now >= this.membershipDue) this.allocate();
-    const {seats:byUser,extents,presentIds:present}=this.cameraContext.geometry(()=>this.allocator.snapshot(false),this.layout,this.membership.participants,this.profiles,this.studio);
+    const {seats:byUser,extents,presentIds:present}=this.cameraContext.geometry(()=>this.allocator.snapshot(false),this.layout,this.membership.participants,this.profiles);
     if(this.pendingManual&&this.connection==='ready'&&this.now>=this.layoutHoldUntil){
       const shot=this.pendingManual;this.cancelPendingManual();
       if(shot.userIds.every(id=>present.includes(id))){

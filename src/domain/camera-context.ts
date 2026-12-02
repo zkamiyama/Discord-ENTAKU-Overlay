@@ -1,5 +1,4 @@
-import {resolveAvatarAnchor,studioAvatarColliders} from '../studio/avatar-collision.ts';
-import type {StudioScene} from '../studio/manifest.ts';
+import {desiredAvatarAnchor} from '../geometry/avatar-anchor.ts';
 import type {AvatarProfile} from '../assets/avatar-profile.ts';
 import {avatarOccupancyBounds,avatarFramingBounds,isGaussianProfile,isMeshProfile} from '../assets/avatar-profile.ts';
 import {gaussianBounds,gaussianFaceSize} from '../assets/gaussian-profile.ts';
@@ -15,14 +14,13 @@ export class CameraContext {
   readonly pairs=new Map<string,boolean>();
   readonly splits=new Map<string,boolean>();
   invalidate():void {this.cached=undefined;this.pairs.clear();this.splits.clear();}
-  geometry(session:()=>SeatSession,layout:DeskLayout,participants:ReadonlyMap<string,Participant>,profiles:ReadonlyMap<string,AvatarProfile>,studio?:StudioScene){
+  geometry(session:()=>SeatSession,layout:DeskLayout,participants:ReadonlyMap<string,Participant>,profiles:ReadonlyMap<string,AvatarProfile>){
     if(this.cached)return this.cached;
     const seats=new Map<string,SeatTransform>(),saved=session(),reservations=saved.reservations,hidden=new Set(saved.hiddenUserIds??[]);
-    const colliders=studio?studioAvatarColliders(studio,layout.straightLength):[];
     for(const r of reservations){
       if(participants.get(r.userId)?.presence!=='present')continue;
       const seat=layout.seats[r.slotIndex]!,p=profiles.get(r.userId);
-      seats.set(r.userId,p||colliders.length?{...seat,faceAnchor:resolveAvatarAnchor(seat,p,colliders)}:seat);
+      seats.set(r.userId,p?{...seat,faceAnchor:desiredAvatarAnchor(seat,p)}:seat);
     }
     const extents=new Map<string,AvatarExtent>();
     for(const [id,p] of profiles){
@@ -44,8 +42,6 @@ export class CameraContext {
         Object.assign(extents.get(id)!,{back:volume.back,front:volume.front,bodyBack:volume.back,bodyFront:volume.front,faceBack:volume.back,faceFront:volume.front});
       }
     }
-    // Even the standard Discord icon may be displaced by a studio collider.
-    if(colliders.length)for(const [id,seat] of seats)if(!profiles.has(id))extents.set(id,{halfWidth:.28,topY:seat.faceAnchor[1]+.28,bottomY:Math.max(0,seat.faceAnchor[1]-.28)});
     // Physical seat order breaks speech ties and fixes split sides. It changes
     // with this geometry, not on each clock or START/STOP event.
     const presentIds=reservations.filter(r=>seats.has(r.userId)).sort((a,b)=>a.slotIndex-b.slotIndex).map(r=>r.userId);

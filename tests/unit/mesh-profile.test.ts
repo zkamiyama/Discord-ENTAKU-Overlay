@@ -1,8 +1,7 @@
 import {expect,test} from 'bun:test';
-import {Box3,Vector3} from 'three';
 import {defaultMeshProfile,meshBounds,validateMeshProfile} from '../../src/assets/mesh-profile.ts';
 import {avatarEnvelopeBounds,avatarFramingBounds,backProfile,isImageProfile,isMeshProfile,requiredAvatarPitch,validateProfile} from '../../src/assets/avatar-profile.ts';
-import {avatarCollisionBounds,desiredAvatarAnchor,resolveAvatarAnchor} from '../../src/studio/avatar-collision.ts';
+import {desiredAvatarAnchor} from '../../src/geometry/avatar-anchor.ts';
 import {CameraContext} from '../../src/domain/camera-context.ts';
 import {AppEngine} from '../../src/domain/engine.ts';
 import {demoEvents} from '../../src/replay/demo.ts';
@@ -47,13 +46,12 @@ test('mesh profiles reject non-renderable transforms, empty height and mixed ava
   expect(()=>validateMeshProfile({...p,image:{width:64,height:64,mime:'image/png'}})).toThrow('INVALID_AVATAR_PROFILE');
 });
 
-test('mesh offsets follow seat axes and collision displacement uses the actual volume without mutating settings',()=>{
+test('mesh offsets follow seat axes without changing authored height or settings',()=>{
   const seat:SeatTransform={slotIndex:0,position:[0,0,0],baseYawRad:Math.PI/2,faceAnchor:[0,1.25,0],inward:[1,0,0]};
   const moved={...profile(),offsetX:2,offsetY:1,offsetZ:3};
   const desired=desiredAvatarAnchor(seat,moved);expect(desired[0]).toBeCloseTo(3);expect(desired[1]).toBeCloseTo(2.25);expect(desired[2]).toBeCloseTo(-2);
-  const p=profile(),floor=new Box3(new Vector3(-5,-.2,-5),new Vector3(5,0,5)),anchor=resolveAvatarAnchor(seat,p,[floor]);
-  const body=avatarCollisionBounds(seat,p).translate(new Vector3(...anchor));
-  expect(body.intersectsBox(floor)).toBe(false);expect(anchor[1]).toBeGreaterThan(seat.faceAnchor[1]);
+  const p=profile(),anchor=desiredAvatarAnchor(seat,p);
+  expect(anchor).toEqual(seat.faceAnchor);
   expect(p.offsetY).toBe(0);expect(p.bounds).toEqual(sourceBounds);
 });
 

@@ -30,7 +30,7 @@ export function cameraPose(state:AppSnapshot|null,now:number,ready:boolean):Came
  // A disconnected overlay may still show stale participants. Frame their
  // sampled body anchors with the same geometry as the authoritative camera.
  const participants=new Map(state.participants.filter(p=>p.presence!=='absent').map((p):[string,Participant]=>[p.userId,p.presence==='present'?p:{...p,presence:'present'}]));
- const geometry=new CameraContext().geometry(()=>state.session,layout,participants,new Map(state.avatarProfiles.map(p=>[p.userId,p])),state.studio);
+ const geometry=new CameraContext().geometry(()=>state.session,layout,participants,new Map(state.avatarProfiles.map(p=>[p.userId,p])));
  return widePose(length,geometry.extents.values(),offsetZ,direction.wideHeightRatio,wideFaces(geometry.seats,geometry.extents),direction.nearClip);
 }
 export function setLocalCamera(camera:PerspectiveCamera,pose:CameraPose,near:number):void {

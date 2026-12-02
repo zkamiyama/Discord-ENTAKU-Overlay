@@ -1,6 +1,7 @@
 import {parseRenderReport} from './render-report.ts';
 import {StatePublisher} from '../contracts/state-stream.ts';
 import {WorkQueue} from './work-queue.ts';
+import {MAX_SOCKET_BACKPRESSURE_BYTES} from './payload-limits.ts';
 import {GAUSSIAN_LIMITS} from '../assets/gaussian-profile.ts';
 import {headers,json} from './http.ts';
 import {statusRoutes} from './routes/status.ts';
@@ -103,7 +104,7 @@ export function startServer(options: ServerOptions) {
   const sendEncoded = (socket: ServerWebSocket<SocketData>, message: string): boolean => {
     if(stopping||!clients.has(socket))return false;
     try{
-      if(socket.getBufferedAmount()<=1024*1024&&socket.send(message)!==0)return true;
+      if(socket.getBufferedAmount()<=MAX_SOCKET_BACKPRESSURE_BYTES&&socket.send(message)!==0)return true;
     }catch{/* Retire only the failing socket. */}
     closeSocket(socket,1013,'SLOW_CLIENT');return false;
   };
@@ -164,7 +165,7 @@ export function startServer(options: ServerOptions) {
       return json({ error: 'NOT_FOUND' }, 404);
     },
     websocket: {
-      maxPayloadLength: 1024 * 1024, backpressureLimit: 1024 * 1024, closeOnBackpressureLimit: true,
+      maxPayloadLength: 1024 * 1024, backpressureLimit: MAX_SOCKET_BACKPRESSURE_BYTES, closeOnBackpressureLimit: true,
       open(socket) {
         if(stopping){closeSocket(socket,1001,'SHUTDOWN');return;}
         if (clients.size >= 8) { closeSocket(socket,1013,'CLIENT_LIMIT');return; }
