@@ -2,6 +2,7 @@ import {expect,test} from './fixtures.ts';
 import {personAction} from './controls.ts';
 import {png} from '../tests/helpers/png.ts';
 import {rgbaPng} from '../tests/helpers/image-silhouette.ts';
+import {jpeg} from '../tests/helpers/jpeg.ts';
 
 for(const kind of ['mesh','gaussian'] as const)test(`saved 2D image keeps its calibration and preview across ${kind} mode`,async({page})=>{
  const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
@@ -48,6 +49,38 @@ test('silhouette cutoff accepts a translucent front and an empty optional back',
  await page.locator('#avatar-apply').click();await expect(page.locator('#avatar-editor')).not.toBeVisible();
  await personAction(page,person,'アバターを調整');
  await expect(page.locator('#avatar-size')).toContainText('64×128px');
+ await expect(page.locator('#avatar-apply')).toBeEnabled();
+ await page.locator('#avatar-cancel').click();
+ expect(errors).toEqual([]);
+});
+
+test('JPG and progressive JPEG keep Exif orientation in front/back previews and saved profiles',async({page})=>{
+ const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/dock');await expect(page.locator('#transport')).toHaveText('接続済み');
+ const person=page.locator('.person').first();await personAction(page,person,'アバターを調整');
+ await expect(page.locator('#avatar-file')).toHaveAttribute('accept',/image\/jpeg/);
+ await page.locator('#avatar-file').setInputFiles({name:'portrait.JPG',mimeType:'image/jpeg',buffer:jpeg({orientation:6})});
+ await expect(page.locator('#avatar-size')).toContainText('16×32px');
+ await expect(page.locator('#avatar-apply')).toBeEnabled();
+ // Exif 6 rotates the original bottom-left blue quadrant to the top left.
+ const pixel=await page.locator('#avatar-preview').evaluate((element:HTMLCanvasElement)=>
+   Array.from(element.getContext('2d')!.getImageData(160,128,1,1).data));
+ expect(pixel[2]!).toBeGreaterThan(pixel[0]!+60);expect(pixel[2]!).toBeGreaterThan(pixel[1]!+60);
+ await page.locator('#avatar-editor details').first().locator('summary').click();
+ await expect(page.locator('#avatar-back-file')).toHaveAttribute('accept',/image\/jpeg/);
+ await page.locator('#avatar-back-file').setInputFiles({name:'back.jpeg',mimeType:'image/jpeg',buffer:jpeg({progressive:true,orientation:8})});
+ await expect(page.locator('#avatar-back-preview')).toBeVisible();
+ const backPixel=await page.locator('#avatar-back-preview').evaluate((element:HTMLCanvasElement)=>
+   Array.from(element.getContext('2d')!.getImageData(160,128,1,1).data));
+ expect(backPixel[1]!).toBeGreaterThan(backPixel[0]!+60);expect(backPixel[1]!).toBeGreaterThan(backPixel[2]!+60);
+ await page.locator('#avatar-offset-y').fill('0.1');
+ await expect(page.locator('#avatar-apply')).toBeEnabled();
+ await page.locator('#avatar-apply').click();await expect(page.locator('#avatar-editor')).not.toBeVisible();
+ await page.reload();await expect(page.locator('#transport')).toHaveText('接続済み');
+ await personAction(page,page.locator('.person').first(),'アバターを調整');
+ await expect(page.locator('#avatar-size')).toContainText('16×32px');
+ await expect(page.locator('#avatar-offset-y')).toHaveValue('0.1');
+ await expect(page.locator('#avatar-back-preview')).not.toHaveAttribute('hidden','');
  await expect(page.locator('#avatar-apply')).toBeEnabled();
  await page.locator('#avatar-cancel').click();
  expect(errors).toEqual([]);

@@ -6,7 +6,7 @@ export const IMAGE_ALPHA_THRESHOLD = Math.ceil(255 * IMAGE_ALPHA_CUTOFF);
 /** Normalised pixel-edge bounds: x, y, width, height. Null means no visible pixel. */
 export type ImageAlphaBounds = readonly [number, number, number, number];
 export interface ImageInfo {
-  width: number; height: number; mime: 'image/png' | 'image/webp';
+  width: number; height: number; mime: 'image/png' | 'image/webp' | 'image/jpeg';
   /** Absent only in older profiles. Calculated from the stored image bytes. */
   alphaBounds?: ImageAlphaBounds | null;
 }
@@ -20,10 +20,51 @@ function dimensions(width: number, height: number, mime: ImageInfo['mime']): Ima
   if (width < 1 || height < 1 || width > MAX_IMAGE_SIDE || height > MAX_IMAGE_SIDE) throw new Error('IMAGE_DIMENSIONS_REJECTED');
   return { width, height, mime };
 }
-/** Check container structure without invoking a native image codec in the server. */
+/** Walk JPEG segments without decoding pixels or interpreting Exif. Entropy
+ * bytes are opaque; only stuffing/restart markers and segment bounds matter. */
+function inspectJpeg(b:Buffer):ImageInfo {
+  let offset=2,segments=0,scans=0,info:ImageInfo|undefined;
+  while(offset<b.length){
+    if(b[offset++]!==0xff)throw new Error('INVALID_IMAGE');
+    while(b[offset]===0xff)offset++;
+    const marker=b[offset++];
+    if(marker===0xd9){
+      if(!info||!scans||offset!==b.length)throw new Error('INVALID_IMAGE');
+      return info;
+    }
+    if(marker===undefined||marker===0||marker===0xd8||marker===1||(marker>=0xd0&&marker<=0xd7)||
+      ++segments>4096||offset+2>b.length)throw new Error('INVALID_IMAGE');
+    const size=b.readUInt16BE(offset),end=offset+size;
+    if(size<2||end>b.length)throw new Error('INVALID_IMAGE');
+    if(marker>=0xc0&&marker<=0xcf&&![0xc4,0xc8,0xcc].includes(marker)){
+      if(![0xc0,0xc1,0xc2].includes(marker))throw new Error('IMAGE_FORMAT_REJECTED');
+      if(info||size<8)throw new Error('INVALID_IMAGE');
+      if(b[offset+2]!==8)throw new Error('IMAGE_FORMAT_REJECTED');
+      const components=b[offset+7]!;
+      if(![1,3,4].includes(components)||size!==8+3*components)throw new Error('INVALID_IMAGE');
+      info=dimensions(b.readUInt16BE(offset+5),b.readUInt16BE(offset+3),'image/jpeg');
+    }
+    if(marker===0xda){
+      if(!info||size<6||!b[offset+2]||b[offset+2]!>4||size!==6+2*b[offset+2]!)throw new Error('INVALID_IMAGE');
+      scans++;offset=end;
+      // Progressive JPEGs have several scans, separated by ordinary segments.
+      while(offset<b.length){
+        const next=b.indexOf(0xff,offset);if(next<0)throw new Error('INVALID_IMAGE');
+        let code=next+1;while(b[code]===0xff)code++;
+        const value=b[code];if(value===undefined)throw new Error('INVALID_IMAGE');
+        if(value===0||(value>=0xd0&&value<=0xd7)){offset=code+1;continue;}
+        offset=next;break;
+      }
+    }else offset=end;
+  }
+  throw new Error('INVALID_IMAGE');
+}
+/** Check container structure and encoded dimensions before decoding. Displayed
+ * JPEG dimensions after Exif orientation come from inspectImageSilhouette. */
 export function inspectImage(input: Uint8Array): ImageInfo {
   if (input.byteLength > MAX_IMAGE_BYTES) throw new Error('IMAGE_TOO_LARGE');
   const b = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
+  if(b.length>=2&&b[0]===0xff&&b[1]===0xd8)return inspectJpeg(b);
   if (b.length >= 8 && b.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))) {
     let offset = 8, info: ImageInfo | undefined, ended = false, data = false, chunks = 0;
     while (offset < b.length) {
