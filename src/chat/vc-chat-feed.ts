@@ -7,18 +7,41 @@ const record=(value:unknown):Packet|null=>value!==null&&typeof value==='object'&
 const id=(value:unknown):value is string=>typeof value==='string'&&/^\d{1,20}$/.test(value);
 const text=(value:string,limit:number)=>value.slice(0,limit).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,'');
 const date=(value:unknown):string|null=>typeof value==='string'&&value.length<80&&Number.isFinite(Date.parse(value))?new Date(value).toISOString():null;
-function normalize(raw:unknown,channelId:string,previous?:VcChatMessage):VcChatMessage|null {
+// Discord forwards carry an immutable copy, not the live referenced_message used by replies.
+const HAS_SNAPSHOT=1<<14;
+function isForward(m:Packet):boolean {
+  const type=record(m.message_reference)?.type;
+  if(typeof type==='number')return type===1;
+  return (typeof m.flags==='number'&&(m.flags&HAS_SNAPSHOT)!==0)||
+    (Array.isArray(m.message_snapshots)&&m.message_snapshots.length>0);
+}
+function snapshotContent(m:Packet,depth=0):string|undefined {
+  // Discord currently sends one snapshot. Bound even malformed/nested payloads.
+  if(depth>=4||!Array.isArray(m.message_snapshots))return undefined;
+  const snapshot=record(record(m.message_snapshots[0])?.message);
+  if(!snapshot||snapshot.blocked===true)return undefined;
+  if(isForward(snapshot)){
+    const nested=snapshotContent(snapshot,depth+1);if(nested!==undefined)return nested;
+  }
+  return typeof snapshot.content==='string'?snapshot.content:undefined;
+}
+function normalize(raw:unknown,channelId:string,previous?:VcChatMessage,knownForward=false):VcChatMessage|null {
   const m=record(raw);if(!m||!id(m.id)||m.blocked===true||(m.channel_id!=null&&m.channel_id!==channelId))return null;
   const a=record(m.author),member=record(m.member),authorId=a?.id??previous?.authorId;
   if(!id(authorId))return null;
   const name=[member?.nick,m.nick,a?.global_name,a?.username,previous?.authorName].find(v=>typeof v==='string'&&v.length) as string|undefined;
   const timestamp=date(m.timestamp)??previous?.timestamp;if(!timestamp||!name)return null;
-  const content=typeof m.content==='string'?m.content:previous?.content;
+  const forwarded=knownForward||previous?.forwarded===true||isForward(m);
+  const snapshot=forwarded?snapshotContent(m):undefined;
+  // A partial update may contain the empty outer content but omit the immutable snapshot.
+  const retain=forwarded? snapshot===undefined&&previous?.forwarded===true : typeof m.content!=='string';
+  const content=retain?previous?.content:snapshot??(typeof m.content==='string'?m.content:forwarded?'':undefined);
   if(content===undefined)return null;
   return {id:m.id,channelId,authorId,authorName:text(name,100),content:text(content,4000),timestamp,
+    ...(forwarded?{forwarded:true as const}:{}),
     editedTimestamp:m.edited_timestamp===undefined?previous?.editedTimestamp??null:date(m.edited_timestamp),
     attachmentCount:Array.isArray(m.attachments)?Math.min(100,m.attachments.length):previous?.attachmentCount??0,
-    truncated:content.length>4000||(m.content===undefined&&previous?.truncated===true)};
+    truncated:content.length>4000||(retain&&previous?.truncated===true)};
 }
 /** One selected VC, bounded RAM only. Errors cannot interrupt the voice session. */
 export class VcChatFeed {
@@ -28,6 +51,13 @@ export class VcChatFeed {
   private off:(()=>void)|null=null;private generation=0;
   // Live changes win over GET_CHANNEL responses already in flight.
   private touched=new Set<string>();private deleted=new Set<string>();
+  // Keep only bounded forward IDs after chat rows are evicted. No source-channel history or raw payloads.
+  private forwardedIds=new Set<string>();
+  private rememberForward(message:VcChatMessage):void {
+    if(!message.forwarded)return;
+    this.forwardedIds.add(message.id);
+    if(this.forwardedIds.size>1000)this.forwardedIds.delete(this.forwardedIds.values().next().value!);
+  }
   constructor(status:VcChatStatus='connecting',private readonly sinceUtcMs=Date.now()){this.state=emptyVcChat(status);}
   snapshot():VcChatState{return structuredClone(this.state);}
   observe(listener:(state:VcChatState)=>void):()=>void{this.listeners.add(listener);return ()=>{this.listeners.delete(listener);};}
@@ -40,7 +70,7 @@ export class VcChatFeed {
     for(const listener of this.listeners)try{listener(this.snapshot());}catch{/* A UI consumer must not close RPC. */}
   }
   disconnect(status:VcChatStatus='disconnected'):void {
-    ++this.generation;this.off?.();this.off=null;this.touched.clear();this.deleted.clear();
+    ++this.generation;this.off?.();this.off=null;this.touched.clear();this.deleted.clear();this.forwardedIds.clear();
     const revision=this.state.revision;this.state={...emptyVcChat(status),revision};this.publish();this.change({type:'reset'});
   }
   /** Returns the CREATE subscription so the optional terminal probe shares it. */
@@ -83,7 +113,7 @@ export class VcChatFeed {
     const before=JSON.stringify(this.state.messages),messages=new Map(this.state.messages.map(m=>[m.id,m]));
     for(const rawMessage of channel.messages.slice(0,500)){
       const message=normalize(rawMessage,channelId);if(!message||Date.parse(message.timestamp)<this.sinceUtcMs||this.touched.has(message.id)||this.deleted.has(message.id))continue;
-      messages.set(message.id,message);
+      this.rememberForward(message);messages.set(message.id,message);
     }
     this.replace([...messages.values()]);if(JSON.stringify(this.state.messages)!==before)this.publish();
   }
@@ -103,16 +133,22 @@ export class VcChatFeed {
     const previous=this.state.messages.find(p=>p.id===m.id);
     if(packet.evt==='MESSAGE_CREATE'&&previous)return;
     const remove=packet.evt==='MESSAGE_DELETE'||m.blocked===true;
-    const next=remove?null:normalize(m,this.state.channelId,previous);
+    const forward=this.forwardedIds.has(m.id)||previous?.forwarded===true||isForward(m);
+    const forwardedText=forward?snapshotContent(m):undefined;
+    // An unretained forward with an omitted snapshot is not an edit to the copied text.
+    if(!remove&&packet.evt==='MESSAGE_UPDATE'&&!previous&&forward&&forwardedText===undefined)return;
+    const next=remove?null:normalize(m,this.state.channelId,previous,forward);
     if(!remove&&(!next||Date.parse(next.timestamp)<this.sinceUtcMs)){
-      if(packet.evt==='MESSAGE_UPDATE'&&!previous&&Object.hasOwn(m,'content')){
+      const content=forward?forwardedText:m.content;
+      if(packet.evt==='MESSAGE_UPDATE'&&!previous&&(forward?content!==undefined:Object.hasOwn(m,'content'))){
         this.touched.add(m.id);if(this.touched.size>1000)this.touched.delete(this.touched.values().next().value!);
-        this.change({type:'invalidate',messageId:m.id,channelId:this.state.channelId,...(typeof m.content==='string'?{content:text(m.content,4000)}:{})});
+        this.change({type:'invalidate',messageId:m.id,channelId:this.state.channelId,...(typeof content==='string'?{content:text(content,4000)}:{})});
       }
       return;
     }
     this.touched.add(m.id);if(this.touched.size>1000)this.touched.delete(this.touched.values().next().value!);
     if(remove){this.deleted.add(m.id);if(this.deleted.size>1000)this.deleted.delete(this.deleted.values().next().value!);if(previous){this.state.messages=this.state.messages.filter(p=>p.id!==m.id);this.publish();}this.change({type:'delete',messageId:m.id,channelId:this.state.channelId});return;}
+    this.rememberForward(next!);
     if(previous&&JSON.stringify(next)===JSON.stringify(previous))return;
     this.replace([...this.state.messages.filter(p=>p.id!==m.id),next!]);this.publish();
     this.change({type:packet.evt==='MESSAGE_CREATE'?'create':'update',message:next!,...(previous?{previous}:{})});

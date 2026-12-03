@@ -69,6 +69,14 @@ test('default production chat delivers IPC posts independently of camera events 
   peer.dispatch('MESSAGE_UPDATE',{channel_id:'200',message:{id:'100',content:'EDITED',edited_timestamp:new Date().toISOString()}});
   await until(()=>p.vcChat.snapshot().messages[0]?.content==='EDITED');
   peer.dispatch('MESSAGE_DELETE',{channel_id:'200',message:{id:'100'}});await until(()=>p.vcChat.snapshot().messages.length===0);
+  peer.dispatch('MESSAGE_CREATE',{channel_id:'200',message:{id:'101',author:{id:'102',username:'test-user'},content:'',timestamp:new Date().toISOString(),
+    flags:1<<14,message_reference:{type:1,channel_id:'999',message_id:'888'},
+    message_snapshots:[{message:{content:'https://otomad.site/notes/forwarded',type:0}}]}});
+  await until(()=>p.vcChat.snapshot().messages.some(m=>m.id==='101'&&m.content==='https://otomad.site/notes/forwarded'&&m.forwarded===true));
+  peer.dispatch('MESSAGE_UPDATE',{channel_id:'200',message:{id:'101',content:'',edited_timestamp:new Date().toISOString()}});
+  await until(()=>p.vcChat.snapshot().messages.some(m=>m.id==='101'&&m.editedTimestamp!==null));
+  expect(p.vcChat.snapshot().messages.find(m=>m.id==='101')?.content).toBe('https://otomad.site/notes/forwarded');
+  peer.dispatch('MESSAGE_DELETE',{channel_id:'200',message:{id:'101'}});await until(()=>p.vcChat.snapshot().messages.length===0);
   peer.dispatch('SPEAKING_START',{channel_id:'200',user_id:'101'});await until(()=>events.some(e=>e.type==='speaking'));
   expect(JSON.stringify(events)).not.toMatch(/TEST_MESSAGE|EDITED/);
   peer.move();await until(()=>p.vcChat.snapshot().channelId==='201'&&p.vcChat.snapshot().status==='live');

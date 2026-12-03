@@ -144,3 +144,58 @@ test('stale history cannot restore deleted or blocked messages after the touched
   expect(f.feed.snapshot().messages).toEqual([]);f.feed.disconnect();
  }
 });
+
+const forwardMessage=(messageId:string,content:string)=>({...message(messageId,''),flags:1<<14,
+ message_reference:{type:1,message_id:'990',channel_id:'201',guild_id:'300'},
+ message_snapshots:[{message:{content,timestamp:'2020-01-01T00:00:00.000Z',type:0}}]});
+
+test('forwarded note uses the snapshot URL and the VC sharer; metadata updates and duplicate creates do not refetch',async()=>{
+ const f=setup();let calls=0;
+ const introduction=new NoteIntroductionFeed({schemaVersion:1,enabled:true,instances:['https://otomad.site'],includeHome:false},{
+  fetch:(async()=>{calls++;return Response.json({id:'note1',createdAt:new Date().toISOString(),visibility:'public',text:'Forwarded note',user:{id:'u1',username:'synthetic'},files:[]});}) as unknown as typeof fetch,
+ });
+ f.feed.observeChanges(change=>introduction.accept(change));
+ try{
+  await f.feed.start(f.rpc,selected);
+  const forwarded=forwardMessage('1','https://otomad.site/notes/note1');
+  f.send('MESSAGE_CREATE',forwarded);f.send('MESSAGE_CREATE',forwarded);
+  await settle();
+  expect(f.feed.snapshot().messages[0]).toMatchObject({id:'1',channelId:'200',authorId:'42',authorName:'Synthetic author',forwarded:true,content:'https://otomad.site/notes/note1'});
+  expect(introduction.snapshot()).toMatchObject({status:'showing',card:{id:'note1',sourceMessageId:'1',sourceChannelId:'200',introducedBy:'Synthetic author'}});
+  f.send('MESSAGE_UPDATE',{id:'1',content:'',edited_timestamp:new Date().toISOString()});
+  await settle();expect(introduction.snapshot().card?.id).toBe('note1');expect(calls).toBe(1);
+  for(let i=2;i<=102;i++)f.send('MESSAGE_CREATE',message(String(i),'ordinary chat'));
+  expect(f.feed.snapshot().messages.some(m=>m.id==='1')).toBe(false);
+  f.send('MESSAGE_UPDATE',{id:'1',content:''});expect(introduction.snapshot().card?.id).toBe('note1');
+  f.send('MESSAGE_DELETE',{id:'1'});expect(introduction.snapshot()).toMatchObject({status:'idle',card:null});
+  expect(f.requests.every(evt=>['MESSAGE_CREATE','MESSAGE_UPDATE','MESSAGE_DELETE'].includes(evt))).toBe(true);
+ }finally{introduction.dispose();f.feed.disconnect();}
+});
+
+test('forward recognition uses reference type or flag; reply references and malformed snapshots are not followed',async()=>{
+ const f=setup();await f.feed.start(f.rpc,selected);
+ const snapshot=forwardMessage('1','https://otomad.site/notes/note1').message_snapshots;
+ f.send('MESSAGE_CREATE',{...message('1',''),message_reference:{type:1},message_snapshots:snapshot});
+ f.send('MESSAGE_CREATE',{...message('2',''),flags:1<<14,message_snapshots:snapshot});
+ f.send('MESSAGE_CREATE',{...message('3',''),message_snapshots:snapshot});
+ f.send('MESSAGE_CREATE',{...message('4','a reply'),message_reference:{type:0},referenced_message:{content:'https://otomad.site/notes/private'}});
+ f.send('MESSAGE_CREATE',{...message('5',''),flags:1<<14,message_snapshots:[null,{message:{content:'ignored'}}]});
+ f.send('MESSAGE_CREATE',{...message('6',''),message_reference:{type:1},message_snapshots:[{message:{blocked:true,content:'hidden'}}]});
+ expect(f.feed.snapshot().messages.map(m=>m.content)).toEqual(['https://otomad.site/notes/note1','https://otomad.site/notes/note1','https://otomad.site/notes/note1','a reply','','']);
+ expect(f.feed.snapshot().messages[3]?.forwarded).toBeUndefined();
+ expect(f.feed.snapshot().messages[4]?.forwarded).toBe(true);
+ f.feed.disconnect();
+});
+
+test('forwarded history is normalized without replaying introductions; nested snapshots and bounds are respected',async()=>{
+ const f=setup(),changes:ChatChange[]=[];f.feed.observeChanges(change=>changes.push(change));
+ await f.feed.start(f.rpc,selected,{...selected,messages:[forwardMessage('1','historical note')]});
+ expect(changes).toEqual([{type:'reset'}]);expect(f.feed.snapshot().messages[0]?.content).toBe('historical note');
+ const nested=forwardMessage('2','');nested.message_snapshots=[{message:{...nested.message_snapshots[0]!.message,
+  ...{flags:1<<14,message_snapshots:[{message:{content:'nested URL'}}]}}}];
+ f.send('MESSAGE_CREATE',nested);expect(f.feed.snapshot().messages.at(-1)?.content).toBe('nested URL');
+ f.send('MESSAGE_CREATE',forwardMessage('3','x'.repeat(5000)));
+ expect(f.feed.snapshot().messages.at(-1)).toMatchObject({content:'x'.repeat(4000),truncated:true});
+ f.send('MESSAGE_UPDATE',{id:'3',content:''});expect(f.feed.snapshot().messages.at(-1)?.truncated).toBe(true);
+ f.feed.disconnect();
+});
