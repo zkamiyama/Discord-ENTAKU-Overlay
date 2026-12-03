@@ -4,6 +4,8 @@ export interface VcChatMessage {
   id: string; channelId: string; authorId: string; authorName: string;
   content: string; timestamp: string; editedTimestamp: string | null;
   attachmentCount: number; truncated: boolean;
+  /** Content is resolved from the Discord forward snapshot; author/id remain the VC sharer. */
+  forwarded?: true;
 }
 /** Live dispatches only; history hydration never starts an introduction. An
  * unretained partial edit can invalidate an already tracked source message. */
