@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, readFile, writeFile, rename, rm, lstat, readdir } from 'node:fs/promises';
+import {constants} from 'node:fs';
+import { mkdir, open, writeFile, rename, rm, lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import {selectStudioEntry} from './archive.ts';
 export {unpackStudioZip,selectStudioEntry} from './archive.ts';
@@ -22,9 +23,14 @@ const metadata=(path:string,bytes:Uint8Array):BundleFile=>({path,hash:hash(bytes
 async function bounded(path: string, maximum: number): Promise<Buffer> {
   const info = await lstat(path);
   if (!info.isFile() || info.size > maximum) throw new Error('STUDIO_FILE_REJECTED');
-  const bytes = await readFile(path);
-  if (bytes.byteLength !== info.size || bytes.byteLength > maximum) throw new Error('STUDIO_FILE_REJECTED');
-  return bytes;
+  const file=await open(path,constants.O_RDONLY|(constants.O_NOFOLLOW??0));
+  try{
+    const current=await file.stat();
+    if(!current.isFile()||current.size!==info.size||current.dev!==info.dev||current.ino!==info.ino)throw new Error('STUDIO_FILE_REJECTED');
+    const bytes=Buffer.alloc(Math.min(maximum+1,current.size+1));let size=0;
+    while(size<bytes.length){const read=await file.read(bytes,size,bytes.length-size,null);if(!read.bytesRead)break;size+=read.bytesRead;}
+    if(size!==current.size||size>maximum)throw new Error('STUDIO_FILE_REJECTED');return bytes.subarray(0,size);
+  }finally{await file.close();}
 }
 function verify(bytes:Uint8Array,f:BundleFile):void {
   if(bytes.byteLength!==f.byteLength||hash(bytes)!==f.hash)throw new Error('STUDIO_FILE_CORRUPT');
@@ -43,7 +49,8 @@ export class StudioStore {
   constructor(private directory: string | null = null) {}
   private root():string {return join(this.directory!,'assets','studios');}
   private async ensureRoot():Promise<void>{
-    await mkdir(this.root(),{recursive:true,mode:0o700});await checkedDirectory(this.root());
+    await mkdir(this.directory!,{recursive:true,mode:0o700});await checkedDirectory(this.directory!);
+    await checkedDirectory(join(this.directory!,'assets'),true);await checkedDirectory(this.root(),true);
   }
   async initialize(): Promise<void> {
     if(!this.directory)return;
@@ -133,6 +140,41 @@ export class StudioStore {
   async importFiles(input: readonly StudioFile[], requested?: string): Promise<StudioBundle> {
     return (await this.importBatch([{files:input,entry:requested}]))[0]!;
   }
+  /** A valid newer raw model must survive even if initialize has not accepted
+   * it yet. Unknown indexes allow repair only when every surviving file is an
+   * exact subset of the incoming snapshot; uncertain ownership fails closed. */
+  private async importSnapshot(id:string,incoming:PreparedBundle,saved:StudioBundle|null):Promise<StudioBundle|null>{
+    if(!this.directory||saved&&studioContentId(saved)!==incoming.bundle.bundleId)return saved;
+    const target=join(this.root(),id),present=await pathInfo(target);if(!present)return null;
+    await checkedDirectory(this.root());await checkedDirectory(target);
+    const root=join(target,'files');if(!await pathInfo(root))return saved;
+    const files:StudioFile[]=[];let total=0,entries=0;
+    const walk=async(relative:string):Promise<void>=>{
+      const folder=relative?join(root,...relative.split('/')):root;await checkedDirectory(folder);
+      for(const name of await readdir(folder)){
+        if(++entries>4096)throw new Error('STUDIO_FILE_LIMIT');
+        const path=relative?relative+'/'+name:name;validateRawPaths([path]);
+        const absolute=join(folder,name),info=await lstat(absolute);
+        if(info.isDirectory())await walk(path);
+        else{
+          if(!info.isFile()||files.length>=256)throw new Error('STUDIO_FILE_REJECTED');
+          const bytes=await bounded(absolute,MAX_GLB_BYTES);total+=bytes.length;
+          if(total>MAX_STUDIO_UNPACKED_BYTES)throw new Error('STUDIO_ARCHIVE_TOO_LARGE');files.push({path,bytes});
+        }
+      }
+    };
+    await walk('');validateRawPaths(files.map(file=>file.path));
+    const expected=new Map(incoming.bundle.files.map(file=>[file.path,file]));
+    const unchanged=files.every(file=>{const match=expected.get(file.path);return match&&match.byteLength===file.bytes.length&&match.hash===hash(file.bytes);});
+    if(unchanged)return saved;
+    if(!saved)throw new Error('STUDIO_FILE_CORRUPT');
+    try{return {...this.prepareFiles(files,saved.entry).bundle,bundleId:id};}
+    catch{
+      // The old verified index establishes what belonged here. Broken model
+      // data or missing dependencies can be restored from that same snapshot.
+      return saved;
+    }
+  }
   /** Import snapshots without overwriting an accepted offline edit. If the
    * canonical ID now belongs to different bytes, reserve a separate local ID. */
   async importBatch(input:readonly {files:readonly StudioFile[];entry?:string}[]):Promise<StudioBundle[]> {
@@ -142,14 +184,14 @@ export class StudioStore {
     const byContent=new Map(prepared.map(item=>[item.bundle.bundleId,item]));
     const canonical=new Set(byContent.keys());
     const existing=new Map((await this.stored(canonical)).map(b=>[b.bundleId,b]));
-    for(const id of canonical){
-      const saved=await this.bundle(id).catch(()=>null);
-      if(saved&&studioContentId(saved)!==id)existing.set(id,saved);
-    }
     const unique=new Map<string,PreparedBundle>(),assigned=new Map<string,string>();
     for(const [contentId,item] of byContent){
       let localId=contentId;
-      for(let attempt=1;existing.has(localId)&&studioContentId(existing.get(localId)!)!==contentId;attempt++){
+      for(let attempt=1;;attempt++){
+        const saved=existing.get(localId)??await this.bundle(localId).catch(()=>null);
+        const current=await this.importSnapshot(localId,item,saved);
+        if(!current||studioContentId(current)===contentId)break;
+        existing.set(localId,current);
         // Alias IDs are still 64 hex digits, but are independent of the bytes.
         if(attempt>32)throw new Error('STUDIO_STORE_FULL');
         localId=hash('entaku-studio-local:'+contentId+':'+attempt);
@@ -237,7 +279,7 @@ export class StudioStore {
     const cached=this.bundles.get(id); if(cached)return structuredClone(cached);
     if (!this.directory) throw new Error('STUDIO_BUNDLE_NOT_FOUND');
     try {
-      const root=this.root(),target=join(root,id);await checkedDirectory(root);await checkedDirectory(target);
+      const root=this.root(),target=join(root,id);await checkedDirectory(this.directory);await checkedDirectory(join(this.directory,'assets'));await checkedDirectory(root);await checkedDirectory(target);
       const b:DiskBundle=JSON.parse((await bounded(join(target,'bundle.json'),1024*1024)).toString('utf8'));
       if (b.schemaVersion!==1 || b.bundleId!==id || !Array.isArray(b.files) || !b.files.length || b.files.length>256) throw new Error();
       if(b.files.some(f=>safeStudioPath(f.path)!==f.path||!validId(f.hash)||!Number.isSafeInteger(f.byteLength)||f.byteLength<0||f.byteLength>MAX_GLB_BYTES||f.mime!==mime(f.path)))throw new Error();
@@ -262,7 +304,7 @@ export class StudioStore {
     if (!f) throw new Error('STUDIO_FILE_NOT_FOUND');
     let bytes:Uint8Array|undefined;
     if(this.directory){
-      const target=join(this.root(),id);await checkedDirectory(this.root());await checkedDirectory(target);
+      const target=join(this.root(),id);await checkedDirectory(this.directory);await checkedDirectory(join(this.directory,'assets'));await checkedDirectory(this.root());await checkedDirectory(target);
       const filename=this.raw.has(id)?await rawFilePath(join(target,'files'),f.path):join(target,f.hash);
       bytes=await bounded(filename,MAX_GLB_BYTES);
     }else bytes=this.data.get(id+'/'+f.hash);

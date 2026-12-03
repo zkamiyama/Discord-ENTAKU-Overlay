@@ -2,10 +2,9 @@ import {createHash} from 'node:crypto';
 import {setImmediate as yieldTurn} from 'node:timers/promises';
 import {Inflate,Zip,ZipPassThrough} from 'fflate';
 import {ENVIRONMENT_LIMITS as limits} from './types.ts';
+import {environmentPath,validateEnvironmentPaths,MAX_ENVIRONMENT_PATH_BYTES} from './paths.ts';
 
-const hashPath=/^assets\/[a-f0-9]{64}$/;
 const fail=(code='ARCHIVE_INVALID'):never=>{throw new Error(`ENVIRONMENT_${code}`);};
-const pathAllowed=(path:string)=>path==='entaku.json'||hashPath.test(path);
 const maximum=(path:string)=>path==='entaku.json'?limits.manifestBytes:limits.fileBytes;
 const table=Uint32Array.from({length:256},(_,index)=>{
   let value=index;for(let bit=0;bit<8;bit++)value=value&1?(value>>>1)^0xedb88320:value>>>1;return value>>>0;
@@ -48,10 +47,12 @@ async function directory(bytes:Uint8Array):Promise<Member[]> {
     while(start<stop){if(start+4>stop)return fail();const id=u16(start),size=u16(start+2);if(id===1)return fail('ZIP64_UNSUPPORTED');start+=4+size;}
     if(start!==stop)return fail();
   };
-  const nameAt=(start:number,length:number)=>{
-    if(!length||length>71)return fail('PATH_REJECTED');
-    let name='';for(const byte of bytes.subarray(start,start+length)){if(byte>127)return fail('PATH_REJECTED');name+=String.fromCharCode(byte);}
-    if(!pathAllowed(name))return fail('PATH_REJECTED');return name;
+  const nameAt=(start:number,length:number,flags:number)=>{
+    if(!length||length>MAX_ENVIRONMENT_PATH_BYTES||start+length>bytes.length)return fail('PATH_REJECTED');
+    const raw=bytes.subarray(start,start+length);
+    if(!(flags&0x0800)&&raw.some(byte=>byte>127))return fail('PATH_REJECTED');
+    let name:string;try{name=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(raw);}catch{return fail('PATH_REJECTED');}
+    return environmentPath(name);
   };
   for(let index=0;index<count;index++){
     if(at+46>end||u32(at)!==0x02014b50)return fail();
@@ -59,7 +60,7 @@ async function directory(bytes:Uint8Array):Promise<Member[]> {
     const nameLength=u16(at+28),extraLength=u16(at+30),commentLength=u16(at+32),offset=u32(at+42),next=at+46+nameLength+extraLength+commentLength;
     const fileType=(u32(at+38)>>>16)&0xf000;
     if(next>end||u16(at+34)||flags&~0x080e||(compression!==0&&compression!==8)||(compression===0&&(flags&6))||(fileType!==0&&fileType!==0x8000))return fail();
-    const name=nameAt(at+46,nameLength);extra(at+46+nameLength,extraLength);
+    const name=nameAt(at+46,nameLength,flags);extra(at+46+nameLength,extraLength);
     if(names.has(name))return fail('DUPLICATE_PATH');names.add(name);
     if(originalSize>maximum(name))return fail('FILE_TOO_LARGE');
     total+=originalSize;if(total>limits.unpackedBytes)return fail('ARCHIVE_TOO_LARGE');
@@ -69,12 +70,13 @@ async function directory(bytes:Uint8Array):Promise<Member[]> {
     if(index%256===255)await yieldTurn();
   }
   if(at!==end||!names.has('entaku.json'))return fail('MANIFEST_MISSING');
+  validateEnvironmentPaths(names);
   members.sort((a,b)=>a.offset-b.offset);let local=0;
   for(const member of members){
     const {offset,size,flags,compression,crc,originalSize}=member;
     if(offset!==local||u32(offset)!==0x04034b50||u16(offset+6)!==flags||u16(offset+8)!==compression)return fail();
     const nameLength=u16(offset+26),extraLength=u16(offset+28),start=offset+30+nameLength+extraLength;
-    if(start+size>centralStart||nameAt(offset+30,nameLength)!==member.name)return fail();
+    if(start+size>centralStart||nameAt(offset+30,nameLength,flags)!==member.name)return fail();
     extra(offset+30+nameLength,extraLength);
     const localCrc=u32(offset+14),localSize=u32(offset+18),localOriginal=u32(offset+22);
     let finish=start+size;
@@ -119,11 +121,11 @@ export async function unpackEnvironmentArchive(bytes:Uint8Array):Promise<Map<str
 export async function packEnvironmentArchive(files:ReadonlyMap<string,Uint8Array>):Promise<Uint8Array> {
   if(!files.has('entaku.json'))return fail('MANIFEST_MISSING');
   if(files.size>limits.files)return fail('FILE_LIMIT');
+  validateEnvironmentPaths(files.keys());
   let total=0,estimated=22;
   for(const [name,bytes] of files){
-    if(!pathAllowed(name))return fail('PATH_REJECTED');
     if(!(bytes instanceof Uint8Array)||bytes.length>maximum(name))return fail('FILE_TOO_LARGE');
-    total+=bytes.length;estimated+=bytes.length+92+name.length*2;
+    total+=bytes.length;estimated+=bytes.length+92+new TextEncoder().encode(name).length*2;
   }
   if(total>limits.unpackedBytes||estimated>limits.archiveBytes)return fail('ARCHIVE_TOO_LARGE');
   const chunks:Uint8Array[]=[];let size=0,finished=false,failure:Error|null=null,budget=0,turn=performance.now();

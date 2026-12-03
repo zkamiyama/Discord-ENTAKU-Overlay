@@ -8,7 +8,7 @@ import {presetPreferences,type SettingsSnapshot} from '../storage/settings-schem
 import type {SettingsStore} from '../storage/settings-store.ts';
 import {createEnvironmentPreview} from '../environment/preview.ts';
 import {environmentHash} from '../environment/archive.ts';
-import {collectEnvironmentPackage,inspectEnvironmentPackage,publishEnvironmentPackage,exportEnvironmentPackage} from '../environment/package.ts';
+import {collectEnvironmentPackage,inspectEnvironmentPackage,publishEnvironmentSnapshot,exportEnvironmentPackage} from '../environment/package.ts';
 import {ENVIRONMENT_LIMITS,validateEnvironmentPeople,type EnvironmentExportRequest,type EnvironmentImportRequest,
   type EnvironmentImportResult,type EnvironmentInspection,type EnvironmentPerson,type EnvironmentStatus,type EnvironmentVersion} from '../environment/types.ts';
 import {VERSION} from '../version.ts';
@@ -52,7 +52,7 @@ export class EnvironmentService {
   }
   status():EnvironmentStatus {
     const settings=this.saved();
-    return {generation:settings.generation,previewAvailable:settings.environment!==null,limits:ENVIRONMENT_LIMITS};
+    return {generation:settings.generation,previewAvailable:settings.environment!==null,limits:ENVIRONMENT_LIMITS,people:settings.environment};
   }
   /** Saved Discord portraits belong to reproduction previews. A live Discord
    * participant always uses the current provider's avatarUrl, including removal. */
@@ -148,14 +148,14 @@ export class EnvironmentService {
     const {content,summary}=await inspectEnvironmentPackage(bytes);
     if(summary.sha256!==request.sha256)throw new Error('ENVIRONMENT_PACKAGE_CHANGED');
     check();
-    const localPreset=await publishEnvironmentPackage(content,{studios:this.studios,avatars:this.avatars});
+    const local=await publishEnvironmentSnapshot(content,{studios:this.studios,avatars:this.avatars});
     check();
-    const before=this.saved(),preset=validatePreset(localPreset);
+    const before=this.saved(),preset=validatePreset(local.preset);
     preset.studio.revision=before.studio.revision+1;
     this.engine.applyPreset(preset,request.expectedRevision,this.now(),()=>{
       const source=this.engine.source,session=this.engine.currentSession();
       this.settings.commit({...before,studio:preset.studio,avatarProfiles:preset.avatarProfiles,preferences:presetPreferences(preset),
-        misskey:content.manifest.misskey,environment:content.manifest.people,noteIntroduction:content.manifest.noteIntroduction??before.noteIntroduction},
+        misskey:content.manifest.misskey,environment:local.people,noteIntroduction:content.manifest.noteIntroduction??before.noteIntroduction},
       session&&source!=='replay'?{source,session}:undefined);
     });
     this.inspected.delete(request.sha256);

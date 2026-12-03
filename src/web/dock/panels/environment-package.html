@@ -5,6 +5,7 @@
     <section aria-labelledby="environment-export-title">
       <h3 id="environment-export-title">現在の環境を渡す</h3>
       <p class="hint">この環境の再現に必要な素材をまとめます。出演者名とDiscordのユーザーIDも含みます。標準アイコンは再現プレビュー用で、通常接続ではDiscordの最新画像を使用します。</p>
+      <p class="hint">素材は元の名前とフォルダ構成で収録します。旧画像で元の名前が記録されていない場合も、形式に合う拡張子を付けて復元します。</p>
       <button id="environment-package-export" type="button" data-icon="download-simple" data-label="true" aria-label="現在の環境を書き出す">現在の環境を書き出す</button>
     </section>
     <section aria-labelledby="environment-import-title">
@@ -26,5 +27,6 @@
     <h3>適用済みの環境</h3>
     <a id="environment-preview-link" href="/overlay?environment=preview" target="_blank" rel="noopener noreferrer">保存時の出演者でプレビュー</a>
     <p class="hint">保存した出演者と配置を別の映像ページで確認できます。Discordへの接続は不要です。</p>
+    <p class="hint">出演者のアバターはDockの人物メニューから調整できます。素材を直接編集するときはENTAKUを終了し、data/assets内の各素材のfilesフォルダへ同じ名前で上書きしてから再起動してください。</p>
   </section>
 </dialog>

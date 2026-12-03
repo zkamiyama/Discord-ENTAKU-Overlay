@@ -106,7 +106,7 @@ test('a Studio batch charges every logical file and its combined size before rep
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 
-test('a Studio batch resumes after a later publication fails and leaves completed content reusable',async()=>{
+test('a Studio batch rejects an obstructed destination before publishing and succeeds after the obstruction is removed',async()=>{
  const dir=await mkdtemp(join(tmpdir(),'entaku-studio-batch-retry-'));
  const source=[{files:files()},{files:[{path:'second.gltf',bytes:json({asset:{version:'2.0'}})}]}];
  try{
@@ -114,7 +114,7 @@ test('a Studio batch resumes after a later publication fails and leaves complete
   await mkdir(root,{recursive:true});await writeFile(blocked,'occupied');
   const store=new StudioStore(dir);
   await expect(store.importBatch(source)).rejects.toThrow('STUDIO_FILE_REJECTED');
-  expect((await store.file(expected[0]!.bundleId,'shared/mesh.bin')).bytes).toEqual(source[0]!.files[1]!.bytes);
+  await expect(store.file(expected[0]!.bundleId,'shared/mesh.bin')).rejects.toThrow('STUDIO_BUNDLE_NOT_FOUND');
   expect(await readFile(blocked,'utf8')).toBe('occupied');
   expect((await readdir(root)).filter(name=>name.startsWith('.'))).toEqual([]);
   await rm(blocked);

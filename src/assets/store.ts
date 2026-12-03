@@ -1,77 +1,19 @@
-import { createHash } from 'node:crypto';
-import { mkdir, open, lstat, readdir } from 'node:fs/promises';
-import { join } from 'node:path';
-import { inspectImage, MAX_IMAGE_BYTES, type ImageInfo } from './image.ts';
-import {inspectImageSilhouette} from './image-silhouette.ts';
+import {type ImageInfo} from './image.ts';
 import {GaussianStore} from './gaussian-store.ts';
 import {GAUSSIAN_LIMITS,type GaussianAvatarProfile} from './gaussian-profile.ts';
 import { validateProfile, isGaussianProfile, isMeshProfile, isImageProfile, type ImageAvatarProfile, type MeshAvatarProfile, type AvatarProfile } from './avatar-profile.ts';
 import type {StudioStore} from '../studio/store.ts';
-import {publishContentFile} from './content-files.ts';
-export interface StoredImage extends ImageInfo { assetId: string; byteLength: number }
-const validId = (id: string) => /^[a-f0-9]{64}$/.test(id);
-async function readBounded(path: string, maximum: number): Promise<Buffer> {
-  const stat = await lstat(path);
-  if (!stat.isFile() || stat.size > maximum) throw new Error('ASSET_FILE_REJECTED');
-  const handle = await open(path, 'r');
-  try {
-    const bytes = Buffer.alloc(Math.min(maximum + 1, stat.size + 1)); let length = 0;
-    while (length < bytes.length) {
-      const { bytesRead } = await handle.read(bytes, length, bytes.length - length, null);
-      if (!bytesRead) break; length += bytesRead;
-    }
-    if (length !== stat.size || length > maximum) throw new Error('ASSET_FILE_REJECTED');
-    return bytes.subarray(0, length);
-  } finally { await handle.close(); }
-}
+import {EditableImageStore,type ImageImport,type StoredImage} from './image-store.ts';
+export {imageContentId,validateImageFilename,type ImageImport,type StoredImage} from './image-store.ts';
 /** null directory is the safe-mode / test memory store, never a disk fallback. */
 export class AvatarStore {
-  private memory = new Map<string, Uint8Array>();
-  private metadata = new Map<string, StoredImage>();
-  private pendingMetadata = new Map<string, Promise<StoredImage>>();
-  private inspection: Promise<unknown> = Promise.resolve();
-  private imageBytes = 0;
-  readonly gaussian: GaussianStore;
-  constructor(private directory: string | null = null) { this.gaussian=new GaussianStore(directory); }
-  async initialize(): Promise<void> {
-    if (this.directory) await mkdir(join(this.directory, 'assets', 'avatars'), { recursive: true, mode: 0o700 });
-  }
-  private imageInfo(input:Uint8Array,assetId:string):Promise<StoredImage>{
-    const cached=this.metadata.get(assetId);if(cached)return Promise.resolve(cached);
-    const pending=this.pendingMetadata.get(assetId);if(pending)return pending;
-    // One full-resolution decode at a time, even when several requests refer
-    // to different files. Keep only the small result, never decoded pixels.
-    const operation=this.inspection.then(async()=>{
-      const info={...await inspectImageSilhouette(input),assetId,byteLength:input.byteLength};
-      if(this.metadata.size>=256)this.metadata.delete(this.metadata.keys().next().value!);
-      this.metadata.set(assetId,info);return info;
-    }).finally(()=>this.pendingMetadata.delete(assetId));
-    this.pendingMetadata.set(assetId,operation);this.inspection=operation.catch(()=>{});return operation;
-  }
-  async importImage(input: Uint8Array): Promise<StoredImage> {
-    inspectImage(input);
-    const assetId = createHash('sha256').update(input).digest('hex'),result=await this.imageInfo(input,assetId);
-    if (!this.directory&&this.memory.has(assetId)) return result;
-    if (!this.directory) {
-      if (this.memory.size >= 256 || this.imageBytes + input.byteLength > 128 * 1024 * 1024) throw new Error('ASSET_STORE_FULL');
-      this.memory.set(assetId, input.slice()); this.imageBytes += input.byteLength;
-    } else {
-      const root = join(this.directory, 'assets', 'avatars');
-      await mkdir(root, { recursive: true, mode: 0o700 });
-      const existing = (await readdir(root)).filter(n => /^[a-f0-9]{64}$/.test(n));
-      let otherBytes = 0; for (const name of existing) if(name!==assetId)otherBytes += (await lstat(join(root, name))).size;
-      if ((!existing.includes(assetId) && existing.length >= 256) || otherBytes + input.byteLength > 512 * 1024 * 1024) throw new Error('ASSET_STORE_FULL');
-      await publishContentFile(join(root,assetId),input);
-    }
-    return result;
-  }
-  async get(assetId: string): Promise<{ info: StoredImage; bytes: Uint8Array }> {
-    if (typeof assetId !== 'string' || !validId(assetId)) throw new Error('ASSET_NOT_FOUND');
-    const bytes = this.directory ? await readBounded(join(this.directory, 'assets', 'avatars', assetId), MAX_IMAGE_BYTES) : this.memory.get(assetId);
-    if (!bytes || createHash('sha256').update(bytes).digest('hex') !== assetId) throw new Error('ASSET_NOT_FOUND');
-    const info = await this.imageInfo(bytes,assetId);
-    return { info, bytes };
-  }
+  private images:EditableImageStore;
+  readonly gaussian:GaussianStore;
+  constructor(directory:string|null=null){this.images=new EditableImageStore(directory);this.gaussian=new GaussianStore(directory);}
+  async initialize():Promise<void>{await this.images.initialize();await this.gaussian.initialize();}
+  async importImage(input:Uint8Array,filename?:string):Promise<StoredImage>{return (await this.images.importImages([{bytes:input,...(filename===undefined?{}:{filename})}]))[0]!;}
+  async importImages(input:readonly ImageImport[]):Promise<StoredImage[]>{return this.images.importImages(input);}
+  async get(assetId:string):Promise<{info:StoredImage;bytes:Uint8Array}>{return this.images.get(assetId);}
   async validateDraft(draft: {kind:'gaussian'} & Record<string,unknown>, studios?:StudioStore): Promise<GaussianAvatarProfile>;
   async validateDraft(draft: {kind:'mesh'} & Record<string,unknown>, studios?:StudioStore): Promise<MeshAvatarProfile>;
   async validateDraft(draft: {kind?:'image'} & Record<string,unknown>, studios?:StudioStore): Promise<ImageAvatarProfile>;
@@ -99,8 +41,15 @@ export class AvatarStore {
       if(!isImageProfile(profile)){hydrated.push(profile);continue;}
       const front=await this.get(profile.assetId).catch(()=>null);
       const back=profile.back?await this.get(profile.back.assetId).catch(()=>null):null;
-      hydrated.push(validateProfile({...profile,...(front?{image:this.profileImage(front.info)}:{}),
-        ...(profile.back&&back?{back:{...profile.back,image:this.profileImage(back.info)}}:{})}));
+      try{
+        hydrated.push(validateProfile({...profile,...(front?{image:this.profileImage(front.info)}:{}),
+          ...(profile.back&&back?{back:{...profile.back,image:this.profileImage(back.info)}}:{})}));
+      }catch{
+        // A changed image may need its face crop calibrated again. Preserve the
+        // saved assignment while allowing unrelated participants to start.
+        console.warn('ASSET_PROFILE_RECALIBRATION_REQUIRED: '+profile.userId);
+        hydrated.push(profile);
+      }
     }
     return hydrated;
   }

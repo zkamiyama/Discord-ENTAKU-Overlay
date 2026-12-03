@@ -1,7 +1,7 @@
 import {GaussianPlyDataError} from '../../contracts/gaussian-errors.ts';
 import {GAUSSIAN_LIMITS,validateGaussianFileSize} from '../../assets/gaussian-profile.ts';
 import {unpackStudioZip} from '../../studio/store.ts';
-import {MAX_IMAGE_BYTES} from '../../assets/image.ts';
+import {inspectImage,MAX_IMAGE_BYTES} from '../../assets/image.ts';
 import {boundedBytes,boundedText} from '../bounded-body.ts';
 import {validOrigin} from '../security.ts';
 import {json,headers,assetErrors} from '../http.ts';
@@ -77,10 +77,17 @@ export function assetRoutes(context:RouteContext):HttpRoute {
       }
       if (request.method === 'POST' && url.pathname === '/api/assets') {
         if (!validOrigin(request,port)) return json({error:'ORIGIN_REJECTED'},403);
-        if (!['image/png','image/jpeg','image/webp'].includes(request.headers.get('content-type')??'')) return json({error:'IMAGE_FORMAT_REJECTED'},415);
+        const mediaType=request.headers.get('content-type')??'application/octet-stream';
+        if (!['image/png','image/jpeg','image/webp','application/octet-stream'].includes(mediaType)) return json({error:'IMAGE_FORMAT_REJECTED'},415);
         if(Number(request.headers.get('content-length')??0)>MAX_IMAGE_BYTES)return json({error:'IMAGE_TOO_LARGE'},413);
         return serial(async()=>{
-          try { const data=await boundedBytes(request,MAX_IMAGE_BYTES,'IMAGE_TOO_LARGE');return json(await customAssets.importImage(data),201); }
+          try {
+            const name=request.headers.get('x-entaku-filename');let filename:string|undefined;
+            if(name!==null){if(!name||name.length>2048)throw new Error('ASSET_FILENAME_REJECTED');try{filename=decodeURIComponent(name);}catch{throw new Error('ASSET_FILENAME_REJECTED');}}
+            const data=await boundedBytes(request,MAX_IMAGE_BYTES,'IMAGE_TOO_LARGE');
+            if(mediaType!=='application/octet-stream'&&inspectImage(data).mime!==mediaType)throw new Error('IMAGE_FORMAT_REJECTED');
+            return json(await customAssets.importImage(data,filename),201);
+          }
           catch(e){const code=e instanceof Error&&assetErrors.has(e.message)?e.message:'ASSET_IMPORT_FAILED';return json({error:code},code==='IMAGE_TOO_LARGE'?413:422);}
         },request.signal);
       }

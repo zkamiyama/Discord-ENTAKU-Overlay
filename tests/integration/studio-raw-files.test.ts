@@ -60,3 +60,67 @@ test('a linked resource directory is rejected rather than followed',async()=>{
     await expect(store.importFiles([{path:'model.gltf',bytes:model('original','textures/mesh.bin')},{path:'textures/mesh.bin',bytes:new Uint8Array([1,2,3,4])}])).rejects.toThrow('STUDIO_FILE_REJECTED');
   }finally{await rm(directory,{recursive:true,force:true});}
 });
+
+test('restoring a model preserves valid raw edits even before startup accepts them, including edits to a prior restore alias',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'entaku-model-live-edit-'));
+  try{
+    const store=new StudioStore(directory),original=await store.importFiles(source());
+    const edited=model('edited before restart'),originalRoot=join(directory,'assets','studios',original.bundleId,'files');
+    await writeFile(join(originalRoot,'model.gltf'),edited);
+    const restored=await store.importFiles(source());
+    expect(restored.bundleId).not.toBe(original.bundleId);
+    expect(new Uint8Array(await readFile(join(originalRoot,'model.gltf')))).toEqual(edited);
+    expect((await store.file(restored.bundleId,'model.gltf')).bytes).toEqual(model('original'));
+    // The original assignment stays pinned until the next initialization.
+    await expect(store.file(original.bundleId,'model.gltf')).rejects.toThrow('STUDIO_FILE_CORRUPT');
+    const aliasEdit=model('edited restored alias');
+    await writeFile(join(directory,'assets','studios',restored.bundleId,'files','model.gltf'),aliasEdit);
+    const again=await store.importFiles(source());
+    expect(new Set([original.bundleId,restored.bundleId,again.bundleId]).size).toBe(3);
+    expect(new Uint8Array(await readFile(join(directory,'assets','studios',restored.bundleId,'files','model.gltf')))).toEqual(aliasEdit);
+    expect((await store.file(again.bundleId,'model.gltf')).bytes).toEqual(model('original'));
+    const restarted=new StudioStore(directory);await restarted.initialize();
+    expect((await restarted.file(original.bundleId,'model.gltf')).bytes).toEqual(edited);
+    expect((await restarted.file(restored.bundleId,'model.gltf')).bytes).toEqual(aliasEdit);
+    expect((await restarted.importFiles(source())).bundleId).toBe(again.bundleId);
+  }finally{await rm(directory,{recursive:true,force:true});}
+});
+
+test('an unknown model index cannot authorize overwriting changed source files',async()=>{
+  for(const missing of [false,true]){
+    const directory=await mkdtemp(join(tmpdir(),'entaku-model-unknown-index-'));
+    try{
+      const original=await new StudioStore(directory).importFiles(source()),target=join(directory,'assets','studios',original.bundleId);
+      const edited=model('valuable local edit');await writeFile(join(target,'files','model.gltf'),edited);
+      if(missing)await rm(join(target,'bundle.json'));else await writeFile(join(target,'bundle.json'),'{broken');
+      const store=new StudioStore(directory);
+      await expect(store.importFiles(source())).rejects.toThrow('STUDIO_FILE_CORRUPT');
+      expect(new Uint8Array(await readFile(join(target,'files','model.gltf')))).toEqual(edited);
+      expect((await readdir(join(directory,'assets','studios'))).filter(name=>!name.startsWith('.'))).toEqual([original.bundleId]);
+      expect((await readdir(target)).some(name=>name.startsWith('.'))).toBe(false);
+    }finally{await rm(directory,{recursive:true,force:true});}
+  }
+});
+
+test('lost model indexes with matching surviving sources and damaged known sources remain repairable',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'entaku-model-safe-repair-'));
+  try{
+    const original=await new StudioStore(directory).importFiles(source()),target=join(directory,'assets','studios',original.bundleId);
+    await writeFile(join(target,'bundle.json'),'{broken');await rm(join(target,'files','mesh.bin'));
+    const recovered=await new StudioStore(directory).importFiles(source());expect(recovered.bundleId).toBe(original.bundleId);
+    const known=new StudioStore(directory);await known.bundle(original.bundleId);
+    await writeFile(join(target,'files','model.gltf'),new Uint8Array([0,1,2]));
+    expect((await known.importFiles(source())).bundleId).toBe(original.bundleId);
+    expect((await known.file(original.bundleId,'model.gltf')).bytes).toEqual(model('original'));
+  }finally{await rm(directory,{recursive:true,force:true});}
+});
+
+test('a linked assets parent cannot redirect a model import outside its data directory',async()=>{
+  if(process.platform==='win32')return;
+  const directory=await mkdtemp(join(tmpdir(),'entaku-model-parent-link-')),outside=await mkdtemp(join(tmpdir(),'entaku-model-outside-'));
+  try{
+    await symlink(outside,join(directory,'assets'));
+    await expect(new StudioStore(directory).importFiles(source())).rejects.toThrow('STUDIO_FILE_REJECTED');
+    expect(await readdir(outside)).toEqual([]);
+  }finally{await rm(directory,{recursive:true,force:true});await rm(outside,{recursive:true,force:true});}
+});

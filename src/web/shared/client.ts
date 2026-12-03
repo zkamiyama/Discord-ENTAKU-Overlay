@@ -336,7 +336,9 @@ export class StudioClient {
   }
   async importImage(file: Blob): Promise<StoredImage> {
     this.assertEditable();
-    return this.request('/api/assets',{method:'POST',headers:{'Content-Type':file.type},body:file},async response=>{
+    const headers:Record<string,string>={'Content-Type':file.type||'application/octet-stream'};
+    if(file instanceof File)headers['X-ENTAKU-Filename']=encodeURIComponent(file.name);
+    return this.request('/api/assets',{method:'POST',headers,body:file},async response=>{
       const value=await response.json();if(!response.ok)throw new Error(value.error??'ASSET_IMPORT_FAILED');return value as StoredImage;
     },true,this.transferTimeoutMs);
   }

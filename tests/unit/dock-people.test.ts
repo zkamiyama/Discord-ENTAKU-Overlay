@@ -3,6 +3,8 @@ import { AppEngine } from '../../src/domain/engine.ts';
 import { dockPeople } from '../../src/web/dock/people.ts';
 import { newSession, SeatAllocator } from '../../src/domain/seat-allocator.ts';
 import { demoParticipant } from '../../src/replay/demo.ts';
+import {AvatarStore} from '../../src/assets/store.ts';
+import {png} from '../helpers/png.ts';
 function restored() {
   const allocator = new SeatAllocator(newSession('200', 'restored'));
   allocator.updatePresent(['1', '2'], '2026-11-06T00:00:00Z');
@@ -33,4 +35,16 @@ test('unconfirmed membership never enables release, including while reconnecting
   expect(dockPeople(engine.snapshot()).every(p => !p.canRelease)).toBe(true);
   expect(() => engine.control({ type: 'release', userId: '1' }, 0, 4)).toThrow('MEMBERSHIP_UNCONFIRMED');
   expect(engine.snapshot().session.reservations).toHaveLength(2);
+});
+
+test('saved avatars and imported identities remain editable while Discord membership is unavailable',async()=>{
+  const store=new AvatarStore(),image=await store.importImage(png(),'人物.png');
+  const profile=await store.validateDraft({userId:'501',assetId:image.assetId,faceRect:[.25,.1,.5,.25],scale:1,offsetX:0,offsetY:0});
+  const engine=new AppEngine({source:'ipc',serverEpoch:'offline-recipient',avatarProfiles:[profile]});
+  const saved={identities:[{userId:'501',username:'host',displayName:'保存した司会'},{userId:'502',username:'guest',displayName:'保存したゲスト'}],presentUserIds:['501','502']};
+  const people=dockPeople(engine.snapshot(),saved);
+  expect(people.map(person=>[person.userId,person.name])).toEqual([['501','保存した司会'],['502','保存したゲスト']]);
+  for(const person of people){expect(person.participant).toBeUndefined();expect(person.presence).toBe('unverified');expect(person.canRelease).toBe(false);expect(person.canChangeVisibility).toBe(false);}
+  expect(engine.snapshot().participants).toEqual([]);
+  expect(dockPeople(engine.snapshot()).map(person=>person.userId)).toEqual(['501']);
 });

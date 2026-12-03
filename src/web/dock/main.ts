@@ -1,4 +1,5 @@
 import type {Command} from '../../contracts/commands.ts';
+import type {EnvironmentPeople} from '../../environment/types.ts';
 import {DEFAULT_DIRECTION} from '../../studio/direction.ts';
 import {VcChatPanel} from './vc-chat-panel.ts';
 import {MisskeyPanel} from './misskey-panel.ts';
@@ -23,12 +24,13 @@ import {decorate,decorateShell,icon} from './icons.ts';
 import {installTheme} from './theme.ts';
 decorateShell();installTheme();
 const client=new StudioClient(),editor=new AvatarEditor(client);new VcChatPanel(client);
+let savedPeople:EnvironmentPeople|null=null;
 const misskeyPanel=new MisskeyPanel(client);
 const noteIntroductionPanel=new NoteIntroductionPanel(client);
 const seatReservationPanel=new SeatReservationPanel(client);
 const studioPanel=new StudioPanel(client),presetPanel=new PresetPanel(client);new DiagnosticsPanel(client);const exposurePanel=new ExposurePanel(client),qualityPanel=new QualityPanel(client),postPanel=new PostPanel(client),directionPanel=new DirectionPanel(client);
 const seatingPanel=new SeatingPanel(client);
-const environmentPanel=new EnvironmentPackagePanel(client,()=>{presetPanel.resetActive();misskeyPanel.reloadSettings();noteIntroductionPanel.reloadSettings();});
+const environmentPanel=new EnvironmentPackagePanel(client,()=>{presetPanel.resetActive();misskeyPanel.reloadSettings();noteIntroductionPanel.reloadSettings();},people=>{savedPeople=people;});
 installNumericControls();
 const get=<T extends HTMLElement>(id:string)=>document.getElementById(id) as T;
 const errors=get('error');let busy=false,replayShown=false;
@@ -72,7 +74,7 @@ function openMenu(row:Row,seats=false):void{
  const add=(glyph:string,label:string,fn:()=>void,disabled=false)=>{const b=document.createElement('button');b.type='button';b.setAttribute('role','menuitem');decorate(b,glyph,label,true);b.disabled=disabled;b.onclick=()=>{closeMenu();fn();};menu.append(b);return b;};
  if(seats){
   add('arrow-counter-clockwise','戻る',()=>{closeMenu();openMenu(row);});
-  for(const seat of state.seats){const other=state.session.reservations.find(r=>r.slotIndex===seat.slotIndex),person=other?dockPeople(state).find(p=>p.userId===other.userId):undefined;
+  for(const seat of state.seats){const other=state.session.reservations.find(r=>r.slotIndex===seat.slotIndex),person=other?dockPeople(state,savedPeople).find(p=>p.userId===other.userId):undefined;
    const label=seatLabel(seat,state.seats)+(seat.slotIndex===user.slotIndex?'（現在）':person?`（${person.name}と入替）`:'（空席）');
    add('users',label,()=>void command({type:'seat-move',userId:user.userId,slotIndex:seat.slotIndex},state.revision),seat.slotIndex===user.slotIndex);
   }
@@ -140,7 +142,8 @@ client.onState=state=>{
  get('add').hidden=state.source!=='demo';get<HTMLButtonElement>('retry').disabled=state.source!=='ipc';
  get('seat-counts').textContent=`VC ${present.length}人 · 非表示設定 ${hiddenIds.size}人 · 最大同時 ${state.session.peakPresentCount}人 · 予約 ${state.session.reservations.length}席 · 待機 ${state.session.waitingUserIds.length}人`;
  if(state.source==='replay'&&!replayShown){get<HTMLDetailsElement>('diagnostics-section').open=true;replayShown=true;}
- const people=dockPeople(state),ids=new Set(people.map(p=>p.userId));
+ environmentPanel.snapshotChanged();
+ const people=dockPeople(state,savedPeople),ids=new Set(people.map(p=>p.userId));
  for(const [id,r]of rows)if(!ids.has(id)){r.element.remove();rows.delete(id);}
  let index=0;
  for(const user of people){let r=rows.get(user.userId);if(!r){r=row(user);rows.set(user.userId,r);}r.user=user;if(r.name.textContent!==user.name)r.name.textContent=user.name;
