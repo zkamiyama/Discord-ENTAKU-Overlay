@@ -29,7 +29,7 @@ test('custom assets roundtrip with content IDs and profiles persist through the 
 test('reimporting verified image bytes repairs a corrupt or missing cached disk asset',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'entaku-avatar-repair-'));
   try{
-    const store=new AvatarStore(dir),bytes=png(),image=await store.importImage(bytes),path=join(dir,'assets','avatars',image.assetId);
+    const store=new AvatarStore(dir),bytes=png(),image=await store.importImage(bytes),path=join(dir,'assets','images',image.assetId,'files',image.filename);
     for(const missing of [false,true]){
       if(missing)await rm(path);else await writeFile(path,new Uint8Array(bytes.length).fill(1));
       await expect(store.get(image.assetId)).rejects.toThrow();
@@ -43,7 +43,7 @@ test('reimporting verified image bytes repairs a corrupt or missing cached disk 
 test('repairing a truncated image still respects the store byte limit after other assets filled the space',async()=>{
   const dir=await mkdtemp(join(tmpdir(),'entaku-avatar-repair-quota-'));
   try{
-    const store=new AvatarStore(dir),bytes=png(),image=await store.importImage(bytes),root=join(dir,'assets','avatars'),path=join(root,image.assetId);
+    const store=new AvatarStore(dir),bytes=png(),image=await store.importImage(bytes),root=join(dir,'assets','avatars'),path=join(dir,'assets','images',image.assetId,'files',image.filename);
     await writeFile(path,new Uint8Array([1]));
     // Sparse files exercise aggregate occupancy without allocating 512 MiB.
     for(let index=0;index<64;index++){
@@ -88,7 +88,7 @@ test('legacy assignments hydrate independently of missing and corrupt assets',as
     expect(result[1]).toEqual(missing);
     expect(result[2]).toMatchObject({image:{alphaBounds:front.alphaBounds},back:backMissing.back});
     expect(legacy.image.alphaBounds).toBeUndefined();
-    await writeFile(join(dir,'assets','avatars',front.assetId),'broken');
+    await writeFile(join(dir,'assets','images',front.assetId,'files',front.filename),'broken');
     expect(await store.hydrateImageProfiles([legacy])).toEqual([legacy]);
   }finally{await rm(dir,{recursive:true,force:true});}
 });

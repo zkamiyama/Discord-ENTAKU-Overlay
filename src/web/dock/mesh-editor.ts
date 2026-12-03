@@ -25,7 +25,7 @@ export const MESH_ERROR_MESSAGES:Record<string,string>={
   STUDIO_RESOURCE_REJECTED:'モデルが外部のファイルを参照しています。画像とバッファをモデルに含めてください。',
   STUDIO_BUNDLE_NOT_FOUND:'保存済みのモデルを読み込めません。必要なファイルをまとめて取り込み直してください。',
   STUDIO_FILE_NOT_FOUND:'モデルの付属ファイルを読み込めません。必要なファイルをまとめて取り込み直してください。',
-  STUDIO_FILE_CORRUPT:'保存済みのモデルに破損があります。同じ素材を取り込み直してください。',
+  STUDIO_FILE_CORRUPT:'モデルが変更されたか、破損しています。編集を完了してENTAKUを再起動するか、元の素材を取り込み直してください。',
   STUDIO_TEXTURE_LOAD_FAILED:'テクスチャを読み込めません。画像の形式と参照先を確認してください。',
   STUDIO_GLTF_INVALID:'glTF 2.0として読み込めません。モデルを書き出し直してください。',
   STUDIO_GLTF_VERSION_UNSUPPORTED:'glTF 2.0形式でモデルを書き出してください。',

@@ -204,8 +204,8 @@ test('import requires the inspected archive and rejects a channel changed after 
 for(const change of ['context','revision','generation'] as const)test(`a ${change} change during asset publication rejects the import without restoring old runtime state`,async()=>{
   const bytes=await imagePackage(),f=await fixture(),before=f.settings.snapshot();
   try{
-    const request=await approved(f,bytes),original=f.avatars.importImage.bind(f.avatars);let changed=false;
-    f.avatars.importImage=async input=>{
+    const request=await approved(f,bytes),original=f.avatars.importImages.bind(f.avatars);let changed=false;
+    f.avatars.importImages=async input=>{
       const value=await original(input);
       if(!changed){
         changed=true;

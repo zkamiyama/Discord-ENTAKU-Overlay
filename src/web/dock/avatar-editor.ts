@@ -6,7 +6,7 @@ import {GaussianAvatarEditor,GAUSSIAN_ERROR_MESSAGES} from './gaussian-editor.ts
 import {MeshAvatarEditor,MESH_ERROR_MESSAGES} from './mesh-editor.ts';
 import {AvatarPreview} from './avatar-preview.ts';
 import { avatarOccupancyBounds, validateProfile, isGaussianProfile, isMeshProfile, isImageProfile, type ImageAvatarProfile, type FaceRect } from '../../assets/avatar-profile.ts';
-import type { StoredImage } from '../../assets/store.ts';
+import type { ImageInfo } from '../../assets/image.ts';
 import { StudioClient } from '../shared/client.ts';
 import {SETTINGS_ERROR_MESSAGES} from './settings-errors.ts';
 const messages: Record<string,string> = {
@@ -19,21 +19,24 @@ const messages: Record<string,string> = {
   AVATAR_TOO_TALL:'画像が高すぎます。余白・倍率・縦位置を調整してください。',
   REVISION_CONFLICT:'編集中に別の設定操作がありました。閉じて開き直すと現在の設定を取得します。',
   ASSET_NOT_FOUND:'保存済みの画像を読み込めません。画像を選び直してください。', ASSET_STORE_FULL:'素材の保存上限に達しました。', EMPTY_AVATAR_IMAGE:'不透明な部分のある画像を選んでください。',
+  ASSET_FILENAME_REJECTED:'画像の名前に使用できない文字があるか、拡張子と画像形式が一致していません。',
+  ASSET_FILE_REJECTED:'画像ファイルを確認できません。素材を編集した場合はENTAKUを再起動してください。',
 };
 const $ = <T extends HTMLElement>(id:string) => document.getElementById(id) as T;
+type EditorImage=ImageInfo&{assetId:string;byteLength:number};
 export class AvatarEditor {
   private dialog = $<HTMLDialogElement>('avatar-editor');
   private canvas = $<HTMLCanvasElement>('avatar-preview');
   private bitmap:ImageBitmap|null=null;
   private backBitmap:ImageBitmap|null=null;
-  private backImage:StoredImage|null=null;
+  private backImage:EditorImage|null=null;
   private backFit={x:0,y:0,w:1,h:1};
   private preview:AvatarPreview|null=null;
   private gaussian:GaussianAvatarEditor|null=null;
   private mesh:MeshAvatarEditor|null=null;
   private kind:'image'|'gaussian'|'mesh'='image';
   private get previewPending():boolean{return this.kind==='gaussian'?(this.gaussian?.pending??false):this.kind==='mesh'?(this.mesh?.pending??false):(this.preview?.pending??false);}
-  private image:StoredImage|null=null;
+  private image:EditorImage|null=null;
   private userId=''; private revision=0; private generation=0; private busy=false;
   private drag: {x:number;y:number;pointer:number}|null=null;
   private fit={x:0,y:0,w:1,h:1};

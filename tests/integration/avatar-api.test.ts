@@ -81,3 +81,21 @@ test('JPEG uploads preserve bytes and apply oriented front and back images', asy
     expect(engine.snapshot().revision).toBe(1);
   } finally { await app.stop(); }
 });
+
+test('image upload retains encoded original names and rejects unsafe or mismatched names before publication',async()=>{
+  const {app,origin}=start();
+  const upload=(filename:string,type='image/png')=>fetch(origin+'/api/assets',{method:'POST',headers:{Origin:origin,'Content-Type':type,'X-ENTAKU-Filename':encodeURIComponent(filename)},body:new Uint8Array(png())});
+  try{
+    const first=await upload('出演者の正面 🌸.png','application/octet-stream');expect(first.status).toBe(201);
+    const named=await first.json();expect(named).toMatchObject({filename:'出演者の正面 🌸.png',originalFilename:true,mime:'image/png'});
+    const second=await upload('別の名前.png');expect(second.status).toBe(201);
+    const renamed=await second.json();expect(renamed.assetId).not.toBe(named.assetId);expect(renamed.contentHash).toBe(named.contentHash);
+    expect(new Uint8Array(await (await fetch(origin+'/api/assets/'+named.assetId)).arrayBuffer())).toEqual(new Uint8Array(png()));
+    for(const filename of ['../人物.png','CON.png','wrong.jpg','image.png.','folder\\image.png']){
+      const response=await upload(filename);expect(response.status).toBe(422);expect((await response.json()).error).toBe('ASSET_FILENAME_REJECTED');
+    }
+    const invalidEncoding=await fetch(origin+'/api/assets',{method:'POST',headers:{Origin:origin,'Content-Type':'image/png','X-ENTAKU-Filename':'%ZZ'},body:new Uint8Array(png())});
+    expect(invalidEncoding.status).toBe(422);expect((await invalidEncoding.json()).error).toBe('ASSET_FILENAME_REJECTED');
+    const mismatch=await upload('image.png','image/jpeg');expect(mismatch.status).toBe(422);expect((await mismatch.json()).error).toBe('IMAGE_FORMAT_REJECTED');
+  }finally{await app.stop();}
+});

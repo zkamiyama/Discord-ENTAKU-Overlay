@@ -1,7 +1,10 @@
 import {readFile} from 'node:fs/promises';
-import {zipSync} from 'fflate';
+import {unzipSync,zipSync} from 'fflate';
 import type {AppSnapshot} from '../src/contracts/domain.ts';
+import type {EnvironmentPackageManifest} from '../src/environment/types.ts';
 import {studioFixture} from '../tests/helpers/gltf.ts';
+import {png} from '../tests/helpers/png.ts';
+import {personAction} from './controls.ts';
 import {expect,test,type Page} from './fixtures.ts';
 
 async function snapshot(page:Page,preview=false):Promise<AppSnapshot>{
@@ -64,6 +67,60 @@ test('environment ZIP restores settings and assets while saved cast stays in its
  await preview.screenshot({path:'.work/environment-preview.png',omitBackground:true});
  await page.reload();await expect(page.locator('#transport')).toHaveText('接続済み');await page.locator('#environment-package-open').click();
  await expect(page.locator('#environment-preview-link')).toBeVisible();
+ expect(errors).toEqual([]);
+});
+
+test('an imported absent person keeps an editable original avatar without joining the live program',async({page})=>{
+ test.setTimeout(120000);const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
+ await page.goto('/dock');await expect(page.locator('#transport')).toHaveText('接続済み');await expect(page.locator('.person')).toHaveCount(6);
+ const userId=(await page.locator('.person').last().getAttribute('data-user-id'))!;
+ const person=page.locator(`.person[data-user-id="${userId}"]`),displayName=await person.locator('.person-name').innerText();
+ const filename='ゲストの正面.png',source=png();
+ await personAction(page,person,'アバターを調整');
+ await page.locator('#avatar-file').setInputFiles({name:filename,mimeType:'image/png',buffer:source});
+ await expect(page.locator('#avatar-size')).toContainText('64×128px');await page.locator('#avatar-offset-y').fill('0.1');
+ await expect(page.locator('#avatar-apply')).toBeEnabled();await page.locator('#avatar-apply').click();
+ await expect(page.locator('#avatar-editor')).not.toBeVisible();
+ await page.locator('#environment-package-open').click();const archive=await downloadEnvironment(page);
+ await expect(page.locator('#environment-package-feedback')).toContainText('書き出しました');await page.locator('#environment-package-close').click();
+ const members=unzipSync(archive),manifest=JSON.parse(new TextDecoder().decode(members['entaku.json'])) as EnvironmentPackageManifest;
+ expect(manifest.schemaVersion).toBe(2);
+ expect(manifest.people.identities.find(person=>person.userId===userId)?.displayName).toBe(displayName);
+ const original=manifest.imageFiles?.find(file=>file.filename===filename);expect(original?.originalFilename).toBe(true);
+ const exported=members[`assets/images/${original!.assetId}/${filename}`];expect(exported).toBeDefined();expect(Buffer.from(exported!)).toEqual(source);
+ // Model an archived off-VC person: keep their saved identity and avatar,
+ // but omit their seat and saved presence so import cannot restore a reservation.
+ manifest.preset.seating.assignments=manifest.preset.seating.assignments.filter(person=>person.userId!==userId);
+ manifest.people.presentUserIds=manifest.people.presentUserIds.filter(id=>id!==userId);
+ members['entaku.json']=new TextEncoder().encode(JSON.stringify(manifest));const offVcArchive=Buffer.from(zipSync(members));
+ // Clear local appearance and membership through the Dock, so only the ZIP
+ // can restore this person; no reservation or cached avatar keeps a row alive.
+ await personAction(page,person,'アバターを調整');page.once('dialog',dialog=>void dialog.accept());await page.locator('#avatar-reset').click();
+ await expect(page.locator('#avatar-editor')).not.toBeVisible();
+ await personAction(page,person,'退出');await expect(person).toHaveAttribute('data-presence','absent');
+ page.once('dialog',dialog=>void dialog.accept());await personAction(page,person,'予約を解放');await expect(person).toHaveCount(0);
+ const before=await snapshot(page),liveIds=before.participants.map(person=>person.userId).sort(),reservedIds=before.session.reservations.map(person=>person.userId).sort();
+ expect(liveIds).not.toContain(userId);expect(reservedIds).not.toContain(userId);expect(before.avatarProfiles.some(profile=>profile.userId===userId)).toBe(false);
+ await page.locator('#environment-package-open').click();
+ await page.locator('#environment-package-file').setInputFiles({name:'shared-avatar.entaku.zip',mimeType:'application/zip',buffer:offVcArchive});
+ await expect(page.locator('#environment-package-review')).toBeVisible();await expect(page.locator('#environment-package-apply')).toBeEnabled();
+ await page.locator('#environment-package-apply').click();await expect(page.locator('#environment-package-feedback')).toContainText('環境を適用しました');
+ await page.locator('#environment-package-close').click();
+ const imported=await snapshot(page);expect(imported.participants.map(person=>person.userId).sort()).toEqual(liveIds);
+ expect(imported.session.reservations.map(person=>person.userId).sort()).toEqual(reservedIds);
+ await page.reload();await expect(page.locator('#transport')).toHaveText('接続済み');
+ await expect(person.locator('.person-name')).toHaveText(displayName);await expect(person).toHaveAttribute('data-presence','absent');
+ await expect(person.locator('.person-identity-status')).toHaveText('Discord情報未取得');await expect(person.locator('.person-identity-status')).toBeVisible();
+ await expect(person).toHaveAttribute('data-slot','');
+ await expect(person.getByRole('button',{name:'この人を撮る',exact:true})).toBeDisabled();
+ await personAction(page,person,'アバターを調整');await expect(page.locator('#avatar-person')).toHaveText(displayName);
+ await expect(page.locator('#avatar-size')).toContainText('64×128px');await expect(page.locator('#avatar-offset-y')).toHaveValue('0.1');
+ await page.locator('#avatar-offset-y').fill('0.2');await expect(page.locator('#avatar-apply')).toBeEnabled();await page.locator('#avatar-apply').click();
+ await expect(page.locator('#avatar-editor')).not.toBeVisible();
+ const after=await snapshot(page);expect(after.avatarProfiles.find(profile=>profile.userId===userId)).toMatchObject({userId,offsetY:.2});
+ expect(after.participants.map(person=>person.userId).sort()).toEqual(liveIds);
+ expect(after.session.reservations.map(person=>person.userId).sort()).toEqual(reservedIds);
+ await personAction(page,person,'アバターを調整');await expect(page.locator('#avatar-offset-y')).toHaveValue('0.2');await page.locator('#avatar-cancel').click();
  expect(errors).toEqual([]);
 });
 

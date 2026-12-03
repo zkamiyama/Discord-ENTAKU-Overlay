@@ -49,7 +49,7 @@ test('invalid manifests, missing references and failed saves never publish parti
   await expect(store.validateDraft({...profile,manifest:{...asset.manifest,proxy:undefined}})).rejects.toThrow('GAUSSIAN_REFERENCE_INVALID');
   expect(settings.snapshot()).toEqual(old);expect(await store.gaussian.list()).toHaveLength(1);expect((await readdir(join(dir,'assets','gaussians'))).some(f=>f.startsWith('.pending'))).toBe(false);
   expect(await new SettingsStore(dir).initialize()).toEqual(old);
-  const model=asset.files.find(f=>f.path==='avatar.ply')!;await writeFile(join(dir,'assets','gaussians',asset.assetId,model.hash),'broken');await expect(store.validateDraft(profile)).rejects.toThrow('GAUSSIAN_FILE_CORRUPT');
+  const model=asset.files.find(f=>f.path==='avatar.ply')!;await writeFile(join(dir,'assets','gaussians',asset.assetId,'files',model.path),'broken');await expect(store.validateDraft(profile)).rejects.toThrow('GAUSSIAN_FILE_CORRUPT');
  }finally{await rm(dir,{recursive:true,force:true});}
 });
 test('archive paths/count/decompression bounds and store quota reject abuse without losing existing assets',async()=>{
@@ -92,7 +92,7 @@ test('verified reimport repairs corrupt Gaussian blobs and missing metadata unde
  try{
   const store=new GaussianStore(dir),asset=await store.importFiles(fixture.files),root=join(dir,'assets','gaussians',asset.assetId);
   const source=fixture.files.find(file=>file.path===asset.manifest.splat)!,blob=asset.files.find(file=>file.path===source.path)!;
-  await writeFile(join(root,blob.hash),new Uint8Array(blob.byteLength).fill(1));
+  await writeFile(join(root,'files',blob.path),new Uint8Array(blob.byteLength).fill(1));
   await expect(store.file(asset.assetId,source.path)).rejects.toThrow('GAUSSIAN_FILE_CORRUPT');
   expect(await store.importFiles(fixture.files)).toEqual(asset);
   expect((await store.file(asset.assetId,source.path)).bytes).toEqual(source.bytes);

@@ -1,4 +1,4 @@
-import {ENVIRONMENT_LIMITS,type EnvironmentInspection,type EnvironmentPackageSummary} from '../../environment/types.ts';
+import {ENVIRONMENT_LIMITS,type EnvironmentInspection,type EnvironmentPackageSummary,type EnvironmentPeople} from '../../environment/types.ts';
 import type {Theme} from '../../presets/schema.ts';
 import type {StudioClient} from '../shared/client.ts';
 import {SETTINGS_ERROR_MESSAGES} from './settings-errors.ts';
@@ -31,6 +31,14 @@ const errors:Record<string,string>={
  IMAGE_TOO_LARGE:'画像の容量が上限を超えています。',
  IMAGE_DIMENSIONS_REJECTED:'画像の大きさが上限を超えています。',
  ASSET_STORE_FULL:'素材の保存容量が上限に達しています。',
+ ENVIRONMENT_PATH_REJECTED:'別のPCで扱えない素材名が含まれています。素材の名前を確認してください。',
+ ENVIRONMENT_DUPLICATE_PATH:'大文字小文字や文字の表記を含め、同じ保存先になる素材があります。',
+ ENVIRONMENT_REFERENCE_MISMATCH:'環境設定とZIP内の素材が一致していません。ENTAKUから書き出し直してください。',
+ ASSET_FILENAME_REJECTED:'画像の名前または拡張子を確認してください。',
+ ASSET_FILE_REJECTED:'素材の実ファイルを確認できません。編集した場合はENTAKUを再起動してから操作してください。',
+ STUDIO_FILE_CORRUPT:'モデル素材が変更されたか、破損しています。編集を完了してENTAKUを再起動するか、元の素材を取り込み直してください。',
+ GAUSSIAN_FILE_CORRUPT:'3DGS素材が変更されたか、破損しています。編集を完了してENTAKUを再起動するか、元の素材を取り込み直してください。',
+ GAUSSIAN_OFFLINE_EDIT_PENDING:'3DGS素材に未反映の編集があります。ENTAKUを再起動してから環境を読み込んでください。',
 };
 type Operation='inspect'|'export'|'import';
 const size=(bytes:number)=>{const unit=bytes>=1024*1024?'MiB':bytes>=1024?'KiB':'B',divisor=unit==='MiB'?1024*1024:unit==='KiB'?1024:1;return `${(bytes/divisor).toLocaleString('ja-JP',{maximumFractionDigits:1})} ${unit}`;};
@@ -45,7 +53,8 @@ export class EnvironmentPackagePanel {
  private controller?:AbortController;
  private statusController?:AbortController;
  private downloadUrl?:string;
- constructor(private readonly client:StudioClient,private readonly onApplied:()=>void){
+ private statusVersion='';
+ constructor(private readonly client:StudioClient,private readonly onApplied:()=>void,private readonly onPeople?:(people:EnvironmentPeople|null)=>void){
   get('open').onclick=()=>this.open();
   get('close').onclick=()=>this.dialog.close();
   get('export').onclick=()=>void this.export();
@@ -58,8 +67,14 @@ export class EnvironmentPackagePanel {
  }
  connectionChanged():void {
   this.controls();
-  if(!this.client.connected)this.clearSelection();
-  else if(this.dialog.open)void this.refreshStatus();
+  if(!this.client.connected){this.clearSelection();this.statusVersion='';this.statusController?.abort();this.onPeople?.(null);}
+  else void this.refreshStatus();
+ }
+ snapshotChanged():void {
+  const state=this.client.state;if(!state||!this.client.connected)return;
+  const version=`${state.serverEpoch}:${state.revision}`;
+  if(version===this.statusVersion)return;
+  this.statusVersion=version;void this.refreshStatus();
  }
  private open():void {
   if(this.dialog.open||this.stopped)return;
@@ -69,8 +84,9 @@ export class EnvironmentPackagePanel {
   this.statusController?.abort();const controller=new AbortController();this.statusController=controller;
   try{
    const status=await this.client.environmentStatus(controller.signal);
-   if(this.stopped||controller!==this.statusController||!this.dialog.open)return;
+   if(this.stopped||controller!==this.statusController||controller.signal.aborted)return;
    this.preview(status.previewAvailable);
+   this.onPeople?.(status.people??null);
   }catch(error){
    if(this.stopped||controller!==this.statusController||controller.signal.aborted||!this.dialog.open)return;
    if(!this.operation&&!get('feedback').textContent)this.report(error,'環境情報を取得できませんでした。');
@@ -154,6 +170,7 @@ export class EnvironmentPackagePanel {
    if(!this.current(request,controller)||this.file!==file||this.inspection!==inspection)return;
    const theme=document.getElementById('theme') as HTMLSelectElement;theme.value=result.theme;theme.dispatchEvent(new Event('change'));
    this.onApplied();this.clearSelection();this.preview(result.previewAvailable);
+   void this.refreshStatus();
    this.feedback(result.previewAvailable?'環境を適用しました。保存時の出演者はプレビューで確認できます。':'環境を適用しました。');
   }catch(error){if(this.current(request,controller)){this.clearSelection();this.report(error,'適用できませんでした。');}}
   finally{this.finish(request,controller);}

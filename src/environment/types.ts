@@ -16,9 +16,11 @@ export interface EnvironmentConfiguration {
   noteIntroduction?:NoteIntroductionSettings;
 }
 export interface EnvironmentFileReference {path:string;blob:string}
+export interface EnvironmentImageReference {assetId:string;filename:string;blob:string;originalFilename:boolean}
 export interface EnvironmentPackageManifest extends EnvironmentConfiguration {
-  schemaVersion:1;kind:'entaku-environment';
+  schemaVersion:1|2;kind:'entaku-environment';
   images:string[];
+  imageFiles?:EnvironmentImageReference[];
   studios:Array<{bundleId:string;entry:string;files:EnvironmentFileReference[]}>;
   gaussians:Array<{assetId:string;files:EnvironmentFileReference[]}>;
   blobs:Array<{sha256:string;byteLength:number}>;
@@ -28,7 +30,7 @@ export interface EnvironmentPackageSummary {
   counts:{studioBundles:number;images:number;gaussians:number;people:number;files:number};
   theme:Theme;
 }
-export interface EnvironmentStatus {generation:number;previewAvailable:boolean;limits:typeof ENVIRONMENT_LIMITS}
+export interface EnvironmentStatus {generation:number;previewAvailable:boolean;limits:typeof ENVIRONMENT_LIMITS;people?:EnvironmentPeople|null}
 export interface EnvironmentInspection {summary:EnvironmentPackageSummary;revision:number;generation:number}
 export interface EnvironmentImportResult {summary:EnvironmentPackageSummary;theme:Theme;generation:number;previewAvailable:boolean}
 export interface EnvironmentVersion {expectedRevision:number;expectedGeneration:number}

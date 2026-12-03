@@ -1,5 +1,5 @@
 import {expect,test} from 'bun:test';
-import {mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {AvatarStore} from '../../src/assets/store.ts';
@@ -30,8 +30,12 @@ test('mesh profiles reference the shared model store and verify every external r
     await expect(avatars.validateDraft(profile,studios)).rejects.toThrow('STUDIO_FILE_CORRUPT');
     await expect(avatars.validateProfiles([profile],studios)).rejects.toThrow('STUDIO_FILE_CORRUPT');
     await expect(new AvatarStore(dir).validateProfiles([profile],new StudioStore(dir))).rejects.toThrow('STUDIO_FILE_CORRUPT');
-    await studios.importFiles(files());
-    expect(await new AvatarStore(dir).validateProfiles([profile],new StudioStore(dir))).toEqual([profile]);
+    const restored=await studios.importFiles(files());
+    expect(restored.bundleId).not.toBe(bundle.bundleId);
+    expect(new Uint8Array(await readFile(join(dir,'assets','studios',bundle.bundleId,'files',stored.path)))).toEqual(new Uint8Array(stored.byteLength));
+    await expect(avatars.validateDraft(profile,studios)).rejects.toThrow('STUDIO_FILE_CORRUPT');
+    const restoredProfile={...profile,assetId:restored.bundleId};
+    expect(await new AvatarStore(dir).validateProfiles([restoredProfile],new StudioStore(dir))).toEqual([restoredProfile]);
   }finally{await rm(dir,{recursive:true,force:true});}
 });
 

@@ -41,7 +41,9 @@ async function fixture() {
   return {stores,config,model,modelBytes,gaussian,image,backImage,iconId,extra:new Map([[iconId,icon]])};
 }
 function unsafeArchive(content:EnvironmentContent):Uint8Array {
-  return zipSync({'entaku.json':json(content.manifest),...Object.fromEntries([...content.blobs].map(([hash,bytes])=>[`assets/${hash}`,bytes]))},{level:0});
+  // Deliberately construct legacy v1 payloads to keep its validation covered.
+  const manifest={...content.manifest,schemaVersion:1};delete manifest.imageFiles;
+  return zipSync({'entaku.json':json(manifest),...Object.fromEntries([...content.blobs].map(([hash,bytes])=>[`assets/${hash}`,bytes]))},{level:0});
 }
 
 test('one package recreates settings, logical model paths, both avatar sides, Gaussian calibration and standard icons in an empty environment',async()=>{
@@ -150,7 +152,7 @@ test('a verified environment backup repairs damaged images, model dependencies a
   const f=await fixture(),content=await collectEnvironmentPackage(f.config,f.stores,f.extra),directory=await mkdtemp(join(tmpdir(),'entaku-environment-corrupt-'));
   try{
     const stores:EnvironmentStores={avatars:new AvatarStore(directory),studios:new StudioStore(directory)};await publishEnvironmentPackage(content,stores);
-    await writeFile(join(directory,'assets','avatars',f.image.assetId),new Uint8Array([1]));
+    await writeFile(join(directory,'assets','images',f.image.assetId,'files',f.image.filename),new Uint8Array([1]));
     await rm(join(directory,'assets','studios',f.model.bundleId,'files','shared','mesh.bin'));
     await writeFile(join(directory,'assets','gaussians',f.gaussian.assetId,'asset.json'),'{incomplete');
     // Invalid backup bytes are rejected before they can repair any target.

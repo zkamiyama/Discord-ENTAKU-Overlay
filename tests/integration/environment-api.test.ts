@@ -143,8 +143,8 @@ test('an environment import completing after emergency pause cannot resume the f
  const f=fixture(),{bytes}=await savedPackage(true),review=await f.inspect(bytes);
  let release!:()=>void,entered!:()=>void;
  const gate=new Promise<void>(resolve=>{release=resolve;}),started=new Promise<void>(resolve=>{entered=resolve;});
- const importImage=f.avatars.importImage.bind(f.avatars);
- f.avatars.importImage=async input=>{entered();await gate;return importImage(input);};
+ const importImages=f.avatars.importImages.bind(f.avatars);
+ f.avatars.importImages=async input=>{entered();await gate;return importImages(input);};
  const applying=f.apply(bytes,review);
  try{
   await started;

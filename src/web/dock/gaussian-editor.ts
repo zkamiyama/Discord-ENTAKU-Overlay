@@ -9,6 +9,8 @@ const element=<T extends HTMLElement>(id:string)=>document.getElementById(id) as
 const input=(id:string)=>element<HTMLInputElement>('gaussian-'+id);
 export const GAUSSIAN_ERROR_MESSAGES:Record<string,string>={
   GAUSSIAN_ASSET_NOT_FOUND:'素材を読み込めません。保存済みの素材を選ぶか、取り込み直してください。',
+  GAUSSIAN_FILE_CORRUPT:'素材が変更されたか、破損しています。編集を完了してENTAKUを再起動するか、元の素材を取り込み直してください。',
+  GAUSSIAN_OFFLINE_EDIT_PENDING:'素材に未反映の編集があります。編集を完了してENTAKUを再起動してから取り込んでください。',
   GAUSSIAN_PLY_NOT_3DGS:'通常の点群PLYには対応していません。回転・縮尺・不透明度を持つ3DGS形式のPLYを選んでください。',
   GAUSSIAN_FILE_TOO_LARGE:`ファイルが大きすぎます。SPZ・PLYは${GAUSSIAN_LIMITS.sourceFileBytes/1024**2}MiB以下、その他は${GAUSSIAN_LIMITS.fileBytes/1024**2}MiB以下にしてください。`,
   GAUSSIAN_ARCHIVE_TOO_LARGE:`ZIPは${GAUSSIAN_LIMITS.archiveBytes/1024**2}MiB以下、展開後の合計は${GAUSSIAN_LIMITS.unpackedBytes/1024**2}MiB以下にしてください。`,

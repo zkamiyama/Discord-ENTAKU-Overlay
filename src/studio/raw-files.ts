@@ -6,6 +6,8 @@ import {safeStudioPath} from './manifest.ts';
 function portablePath(value:string):string {
   const path=safeStudioPath(value);
   for(const part of path.split('/')){
+    const encoded=new TextEncoder().encode(part);
+    if(encoded.length>255||new TextDecoder('utf-8',{fatal:true}).decode(encoded)!==part)throw new Error('STUDIO_PATH_REJECTED');
     if(/[<>:"|?*]/.test(part)||/[. ]$/.test(part)||/^(?:con|prn|aux|nul|conin\$|conout\$|com[1-9¹²³]|lpt[1-9¹²³])$/i.test(part.split('.')[0]!.trimEnd()))
       throw new Error('STUDIO_PATH_REJECTED');
   }
@@ -27,7 +29,7 @@ export async function pathInfo(path:string) {
   return lstat(path).catch(error=>{if(error.code==='ENOENT')return null;throw error;});
 }
 export async function checkedDirectory(path:string,create=false):Promise<void>{
-  if(create&&!await pathInfo(path))await mkdir(path,{mode:0o700});
+  if(create)await mkdir(path,{mode:0o700}).catch(error=>{if(error.code!=='EEXIST')throw error;});
   if(!(await pathInfo(path))?.isDirectory())throw new Error('STUDIO_FILE_REJECTED');
 }
 // Walk each component rather than following symlinks or Windows junctions.
