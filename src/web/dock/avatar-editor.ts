@@ -12,7 +12,7 @@ import {SETTINGS_ERROR_MESSAGES} from './settings-errors.ts';
 const messages: Record<string,string> = {
   ...SETTINGS_ERROR_MESSAGES,
   IMAGE_TOO_LARGE:'画像は20MiB以下にしてください。', IMAGE_DIMENSIONS_REJECTED:'画像の縦横は4096px以下にしてください。',
-  IMAGE_FORMAT_REJECTED:'PNGまたは静止WebPを選んでください。', ANIMATED_IMAGE_REJECTED:'アニメーション画像には対応していません。',
+  IMAGE_FORMAT_REJECTED:'PNG、JPEG、静止WebPのいずれかを選んでください。', ANIMATED_IMAGE_REJECTED:'アニメーション画像には対応していません。',
   INVALID_IMAGE:'画像の形式が正しくありません。別の画像を書き出してください。', INVALID_FACE_RECT:'顔の矩形を画像の中に指定してください。',
   FACE_RECT_TOO_SMALL:'顔の矩形は縦横4px以上にしてください。', INVALID_AVATAR_TRANSFORM:'倍率と位置を設定範囲内にしてください。',
   AVATAR_TOO_WIDE:'顔位置を基準とした左右の占有幅が2.8mを超えます。余白・倍率・横位置を調整してください。',
@@ -173,7 +173,7 @@ export class AvatarEditor {
     this.drawBack();
     const context=this.canvas.getContext('2d')!,w=this.canvas.width,h=this.canvas.height;
     for(let y=0;y<h;y+=20)for(let x=0;x<w;x+=20){context.fillStyle=((x+y)/20)%2?'#253245':'#1b2636';context.fillRect(x,y,20,20);}
-    if(!this.bitmap||!this.image){$('avatar-size').textContent='PNG / 静止WebP · 最大4096×4096px / 20MiB';$<HTMLButtonElement>('avatar-apply').disabled=true;return;}
+    if(!this.bitmap||!this.image){$('avatar-size').textContent='PNG / JPEG / 静止WebP · 最大4096×4096px / 20MiB';$<HTMLButtonElement>('avatar-apply').disabled=true;return;}
     this.fit=fitImage(this.bitmap.width,this.bitmap.height,w,h);
     const f=this.fit;context.drawImage(this.bitmap,f.x,f.y,f.w,f.h);
     const draft=this.draft(),r=draft.faceRect;

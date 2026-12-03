@@ -23,7 +23,11 @@ export async function inspectImageSilhouette(input: Uint8Array): Promise<ImageIn
       maxPixels: MAX_IMAGE_SIDE * MAX_IMAGE_SIDE, threads: 1,
       applyOrientation: true, applyColorProfile: false, gainMap: false,
     });
-    if (decoded.width !== info.width || decoded.height !== info.height) throw new Error('INVALID_IMAGE');
-    return { ...info, alphaBounds: rgbaAlphaBounds(decoded.bitmap, decoded.width, decoded.height) };
+    const sameSize=decoded.width===info.width&&decoded.height===info.height;
+    // ImageScript applies all Exif rotations/mirrors. A quarter turn swaps the
+    // encoded sides; profiles must use the dimensions browsers actually show.
+    const rotatedJpeg=info.mime==='image/jpeg'&&decoded.width===info.height&&decoded.height===info.width;
+    if(!sameSize&&!rotatedJpeg)throw new Error('INVALID_IMAGE');
+    return { ...info, width:decoded.width, height:decoded.height, alphaBounds: rgbaAlphaBounds(decoded.bitmap, decoded.width, decoded.height) };
   } catch (error) { throw new Error('INVALID_IMAGE', { cause: error }); }
 }

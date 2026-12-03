@@ -62,7 +62,7 @@ test('custom image draft calibrates a face, applies an alpha silhouette and rese
   await page.locator('#avatar-cancel').click();
   // Selection alone must not apply the asset.
   await personAction(page,first,'アバターを調整');
-  await expect(page.locator('#avatar-size')).toContainText('PNG / 静止WebP');
+  await expect(page.locator('#avatar-size')).toContainText('PNG / JPEG / 静止WebP');
   await page.locator('#avatar-file').setInputFiles({name:'synthetic-cutout.png',mimeType:'image/png',buffer:png()});
   await expect(page.locator('#avatar-size')).toContainText('64×128px');
   await page.locator('#avatar-offset-y').fill('0.1');

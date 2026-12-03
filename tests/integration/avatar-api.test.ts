@@ -5,6 +5,7 @@ import { AvatarStore } from '../../src/assets/store.ts';
 import { SettingsStore } from '../../src/storage/settings-store.ts';
 import { demoEvents } from '../../src/replay/demo.ts';
 import { png } from '../helpers/png.ts';
+import { jpeg } from '../helpers/jpeg.ts';
 function start(store = new AvatarStore(), settingsStore = new SettingsStore()) {
   const engine = new AppEngine({ source: 'demo', serverEpoch: 'test' });
   for (const event of demoEvents()) engine.apply(event);
@@ -50,5 +51,33 @@ test('failed profile save cannot change program state or edit revision', async (
     const result = await command({ type: 'avatar-set', profile: { userId: '1', assetId, faceRect: [.25, .1, .5, .25], scale: 1, offsetX: 0, offsetY: 0 }, expectedRevision: 0, requestId: 'save-fails' });
     expect(result.status).toBe(500); expect((await result.json()).error).toBe('SETTINGS_WRITE_FAILED');
     expect(engine.snapshot().revision).toBe(0); expect(engine.snapshot().avatarProfiles).toEqual([]);
+  } finally { await app.stop(); }
+});
+
+test('JPEG uploads preserve bytes and apply oriented front and back images', async () => {
+  const { app, engine, origin, command } = start();
+  try {
+    const front=jpeg({orientation:6}),back=jpeg({progressive:true,orientation:8}),assets=[];
+    for(const bytes of [front,back]){
+      const response=await fetch(origin+'/api/assets',{method:'POST',headers:{Origin:origin,'Content-Type':'image/jpeg'},body:new Uint8Array(bytes)});
+      expect(response.status).toBe(201);
+      const asset=await response.json();assets.push(asset);
+      expect(asset).toMatchObject({width:16,height:32,mime:'image/jpeg',alphaBounds:[0,0,1,1],byteLength:bytes.length});
+      const saved=await fetch(origin+'/api/assets/'+asset.assetId);
+      expect(saved.headers.get('content-type')).toBe('image/jpeg');
+      expect(new Uint8Array(await saved.arrayBuffer())).toEqual(new Uint8Array(bytes));
+    }
+    const response=await command({type:'avatar-set',expectedRevision:0,requestId:'jpeg-avatar',profile:{
+      userId:engine.snapshot().participants[0]!.userId,assetId:assets[0].assetId,faceRect:[.25,.1,.5,.25],scale:1,offsetX:0,offsetY:0,
+      back:{assetId:assets[1].assetId,faceRect:[.25,.1,.5,.25]},
+    }});
+    expect(response.status).toBe(200);
+    expect(engine.snapshot().avatarProfiles[0]).toMatchObject({
+      image:{width:16,height:32,mime:'image/jpeg',alphaBounds:[0,0,1,1]},
+      back:{image:{width:16,height:32,mime:'image/jpeg',alphaBounds:[0,0,1,1]}},
+    });
+    const invalid=await fetch(origin+'/api/assets',{method:'POST',headers:{Origin:origin,'Content-Type':'image/jpeg'},body:new Uint8Array([0xff,0xd8,0xff,0xd9])});
+    expect(invalid.status).toBe(422);expect((await invalid.json()).error).toBe('INVALID_IMAGE');
+    expect(engine.snapshot().revision).toBe(1);
   } finally { await app.stop(); }
 });

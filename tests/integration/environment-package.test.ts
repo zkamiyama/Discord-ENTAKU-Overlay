@@ -15,6 +15,7 @@ import {collectEnvironmentPackage,exportEnvironmentPackage,inspectEnvironmentPac
 import type {EnvironmentConfiguration} from '../../src/environment/types.ts';
 import {gaussianFixture,gaussianSpz} from '../helpers/gaussian.ts';
 import {png} from '../helpers/png.ts';
+import {jpeg} from '../helpers/jpeg.ts';
 
 const json=(value:unknown)=>new TextEncoder().encode(JSON.stringify(value));
 function configuration():EnvironmentConfiguration {
@@ -76,6 +77,33 @@ test('export collects fresh icon bytes without modifying the source store and fa
   await expect(f.stores.avatars.get(f.iconId)).rejects.toThrow('ASSET_NOT_FOUND');
   await expect(collectEnvironmentPackage(f.config,f.stores)).rejects.toThrow('ASSET_NOT_FOUND');
   await expect(collectEnvironmentPackage(f.config,f.stores,new Map([[f.iconId,new Uint8Array([1])]]))).rejects.toThrow('ENVIRONMENT_BLOB_CORRUPT');
+});
+
+test('JPEG front and back images roundtrip through ZIP and a fresh disk store with displayed dimensions',async()=>{
+  const directory=await mkdtemp(join(tmpdir(),'entaku-jpeg-environment-'));
+  try{
+    const config=configuration(),source:EnvironmentStores={avatars:new AvatarStore(),studios:new StudioStore()};
+    const frontBytes=jpeg({orientation:6}),backBytes=jpeg({progressive:true,orientation:8});
+    const front=await source.avatars.importImage(frontBytes),back=await source.avatars.importImage(backBytes);
+    const profile=await source.avatars.validateDraft({userId:'101',assetId:front.assetId,faceRect:[.25,.1,.5,.25],scale:1,offsetX:.1,offsetY:0,
+      back:{assetId:back.assetId,faceRect:[.25,.1,.5,.25]}});
+    config.preset.avatarProfiles=[profile];
+    const content=await collectEnvironmentPackage(config,source);
+    const inspected=await inspectEnvironmentPackage(await exportEnvironmentPackage(content));
+    const target:EnvironmentStores={avatars:new AvatarStore(directory),studios:new StudioStore(directory)};
+    await target.avatars.initialize();await target.studios.initialize();
+    const restored=await publishEnvironmentPackage(inspected.content,target);
+    expect(restored.avatarProfiles).toEqual([profile]);
+    const restarted:EnvironmentStores={avatars:new AvatarStore(directory),studios:new StudioStore(directory)};
+    for(const [asset,bytes] of [[front,frontBytes],[back,backBytes]] as const){
+      const saved=await restarted.avatars.get(asset.assetId);
+      expect(saved.bytes).toEqual(new Uint8Array(bytes));
+      expect(saved.info).toEqual(asset);
+      expect(saved.info).toMatchObject({width:16,height:32,mime:'image/jpeg',alphaBounds:[0,0,1,1]});
+    }
+    expect(await restarted.avatars.validateDraft(restored.avatarProfiles[0]!)).toEqual(profile);
+    expect((await collectEnvironmentPackage({...config,preset:restored},restarted)).manifest).toEqual(content.manifest);
+  }finally{await rm(directory,{recursive:true,force:true});}
 });
 
 test('inspection rejects missing/extra references, corrupt hashes, forged bundle IDs and unexpected manifest fields',async()=>{

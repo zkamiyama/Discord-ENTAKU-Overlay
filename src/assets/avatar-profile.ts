@@ -28,7 +28,7 @@ export function validateProfile(input: unknown): AvatarProfile {
   const p = input as ImageAvatarProfile;
   if (p.kind !== undefined && p.kind !== 'image') throw new Error('INVALID_AVATAR_PROFILE');
   if (typeof p.userId !== 'string' || !/^\d{1,20}$/.test(p.userId) || typeof p.assetId !== 'string' || !/^[a-f0-9]{64}$/.test(p.assetId)) throw new Error('INVALID_AVATAR_PROFILE');
-  if (!p.image || !['image/png', 'image/webp'].includes(p.image.mime) || ![p.image.width, p.image.height].every(v => Number.isInteger(v) && v >= 1 && v <= 4096)) throw new Error('INVALID_AVATAR_PROFILE');
+  if (!p.image || !['image/png', 'image/webp', 'image/jpeg'].includes(p.image.mime) || ![p.image.width, p.image.height].every(v => Number.isInteger(v) && v >= 1 && v <= 4096)) throw new Error('INVALID_AVATAR_PROFILE');
   const r = p.faceRect;
   if (!Array.isArray(r) || r.length !== 4 || r.some(v => typeof v !== 'number' || !Number.isFinite(v)) || r[0] < 0 || r[1] < 0 || r[2] <= 0 || r[3] <= 0 || r[0] + r[2] > 1 + 1e-9 || r[1] + r[3] > 1 + 1e-9) throw new Error('INVALID_FACE_RECT');
   if (r[2] * p.image.width < 4 || r[3] * p.image.height < 4) throw new Error('FACE_RECT_TOO_SMALL');

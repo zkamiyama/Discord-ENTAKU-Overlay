@@ -68,7 +68,7 @@ export class MisskeyAvatarCache {
      size+=part.value.length;if(size>MISSKEY_AVATAR_MAX_BYTES)throw Error('MISSKEY_AVATAR_TOO_LARGE');chunks.push(part.value);}
    }finally{signal.removeEventListener('abort',abort);void reader.cancel().catch(()=>{});reader.releaseLock();}
    const bytes=Buffer.concat(chunks),info=inspectImage(bytes);
-   if(info.mime!==mime||info.width>MISSKEY_AVATAR_MAX_SIDE||info.height>MISSKEY_AVATAR_MAX_SIDE)throw Error('MISSKEY_AVATAR_INVALID');
+   if((info.mime!=='image/png'&&info.mime!=='image/webp')||info.mime!==mime||info.width>MISSKEY_AVATAR_MAX_SIDE||info.height>MISSKEY_AVATAR_MAX_SIDE)throw Error('MISSKEY_AVATAR_INVALID');
    return {bytes,mime:info.mime};
   },DEADLINE,this.lifetime.signal);
  }

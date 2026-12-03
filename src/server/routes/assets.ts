@@ -77,7 +77,7 @@ export function assetRoutes(context:RouteContext):HttpRoute {
       }
       if (request.method === 'POST' && url.pathname === '/api/assets') {
         if (!validOrigin(request,port)) return json({error:'ORIGIN_REJECTED'},403);
-        if (!['image/png','image/webp'].includes(request.headers.get('content-type')??'')) return json({error:'IMAGE_FORMAT_REJECTED'},415);
+        if (!['image/png','image/jpeg','image/webp'].includes(request.headers.get('content-type')??'')) return json({error:'IMAGE_FORMAT_REJECTED'},415);
         if(Number(request.headers.get('content-length')??0)>MAX_IMAGE_BYTES)return json({error:'IMAGE_TOO_LARGE'},413);
         return serial(async()=>{
           try { const data=await boundedBytes(request,MAX_IMAGE_BYTES,'IMAGE_TOO_LARGE');return json(await customAssets.importImage(data),201); }
