@@ -279,6 +279,11 @@ test('pending lookup cannot restore a deleted forward or cross a VC session; new
    complete({id:'201',messages:[original()]});await settle();
    expect(introduction.snapshot().card?.id??null).toBe(stop==='newer'?'newer':null);
    expect(calls).toBe(stop==='newer'?1:0);
+   if(stop==='dismiss'||stop==='newer'){
+    f.send('MESSAGE_UPDATE',{id:'1',content:'',edited_timestamp:'2023-11-14T22:13:30.000Z'});await settle();
+    expect(calls).toBe(stop==='newer'?1:0);
+    expect(introduction.snapshot().card?.id??null).toBe(stop==='newer'?'newer':null);
+   }
    if(stop==='delete'||stop==='move')expect(f.feed.snapshot().messages.some(m=>m.id==='1')).toBe(false);
   }finally{introduction.dispose();f.feed.disconnect();}
  }

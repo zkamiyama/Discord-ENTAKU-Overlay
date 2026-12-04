@@ -11,7 +11,7 @@ export function noteTargets(content:string):NoteTarget[] {
     if(!authority||/[:@%\\]/.test(authority)||/[\\\p{Cc}\p{Cf}]/u.test(raw))continue;
     try{
       const url=new URL(raw),note=/^\/notes\/([A-Za-z0-9_-]{1,128})$/.exec(raw.slice(8+authority.length));
-      if(url.protocol!=='https:' ||url.username||url.password||url.port||url.search||url.hash||!note)continue;
+      if(url.protocol!=='https:'||url.username||url.password||url.port||url.search||url.hash||!note)continue;
       found.push({id:note[1]!,instanceUrl:url.origin,url:`${url.origin}/notes/${note[1]}`});
     }catch{/* Unrelated or malformed text is not a request. */}
   }
@@ -20,5 +20,7 @@ export function noteTargets(content:string):NoteTarget[] {
 
 /** Select only configured origins. Discord-provided URLs are not themselves fetched. */
 export function lastNoteTarget(content:string,instances:readonly string[]):NoteTarget|null {
-  return noteTargets(content).findLast(target=>instances.includes(target.instanceUrl))??null;
+  const targets=noteTargets(content);
+  for(let i=targets.length-1;i>=0;i--)if(instances.includes(targets[i]!.instanceUrl))return targets[i]!;
+  return null;
 }

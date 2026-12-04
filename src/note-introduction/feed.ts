@@ -92,7 +92,7 @@ export class NoteIntroductionFeed {
       if(!source)return;
       const target=typeof change.content==='string'?lastNoteTarget(change.content,this.configuration.instances):null;
       this.remember(key,target?.url??null);
-      if(target){this.pendingForward=null;this.reserve(target,source);}else this.removeSource(change.channelId,change.messageId);return;
+      if(target)this.reserve(target,source);else this.removeSource(change.channelId,change.messageId);return;
     }
     const source=this.source(change.message);if(!source)return;
     const key=sourceKey(source.sourceChannelId,source.sourceMessageId);if(this.deleted.has(key))return;
@@ -101,8 +101,11 @@ export class NoteIntroductionFeed {
       this.pendingForward=key;this.remember(key,null);return;
     }
     if(change.type==='forward-resolved'){
+      // Even ignored results establish the URL baseline so a subsequent
+      // metadata-only edit cannot reopen a dismissed/superseded card.
+      this.remember(key,target?.url??null);
       if(this.pendingForward!==key)return;
-      this.pendingForward=null;this.remember(key,target?.url??null);
+      this.pendingForward=null;
       if(target)this.reserve(target,source);return;
     }
     const retained=this.pending&&sameSource(this.pending.source,source.sourceChannelId,source.sourceMessageId)?this.pending.target.url:
@@ -112,8 +115,9 @@ export class NoteIntroductionFeed {
     // An edit after both bounded histories evict its source has no trustworthy
     // previous URL. Establish a baseline without reviving a dismissed card.
     if(change.type==='update'&&previous===undefined)return;
+    if(change.type==='update'&&change.message.forwarded&&change.previous?.content===change.message.content)return;
     if(previous===(target?.url??null))return;
-    if(target){this.pendingForward=null;this.reserve(target,source);}else this.removeSource(source.sourceChannelId,source.sourceMessageId);
+    if(target)this.reserve(target,source);else this.removeSource(source.sourceChannelId,source.sourceMessageId);
   }
   private removeSource(channelId:string,messageId:string):void {
     let changed=false;
@@ -124,7 +128,10 @@ export class NoteIntroductionFeed {
     this.publish();
   }
   private reserve(target:NoteTarget,source:Source):void {
-    if(this.pending?.target.url===target.url){this.pending.source=copySource(source);return;}
+    if(this.pending?.target.url===target.url){
+      if(!sameSource(this.pending.source,source.sourceChannelId,source.sourceMessageId))this.pendingForward=null;
+      this.pending.source=copySource(source);return;
+    }
     if(this.state.card?.url===target.url&&sameSource(this.state.card,source.sourceChannelId,source.sourceMessageId)){
       // Reverting this source to its displayed URL invalidates its in-flight
       // edit, but must not cancel another message's newer introduction.
@@ -133,6 +140,7 @@ export class NoteIntroductionFeed {
       }
       return;
     }
+    this.pendingForward=null;
     this.cancel();const pending:Pending={target,source:copySource(source),generation:this.generation,attempts:0};this.pending=pending;
     const startAt=Math.max(this.deps.now(),this.nextRequestAt,this.cooldowns.get(target.instanceUrl)??0);
     this.state.status='loading';this.state.pendingUrl=target.url;this.state.errorCode=null;this.state.retryAt=startAt>this.deps.now()?Math.ceil(startAt):null;this.publish();

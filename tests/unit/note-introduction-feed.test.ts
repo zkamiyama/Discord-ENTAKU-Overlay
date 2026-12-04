@@ -175,3 +175,11 @@ test('only newest unresolved forward can introduce a card; unrelated chat does n
  f.feed.dismiss();pending('4');f.feed.configure({...settings(),includeHome:true});resolved('4');await f.clock.advance(2000);
  expect(f.calls).toHaveLength(1);expect(f.feed.snapshot().card).toBeNull();f.feed.dispose();
 });
+
+test('ignored forward resolution establishes a baseline and cannot reopen on metadata-only update',async()=>{
+ const f=setup(),pending={...message('1',''),forwarded:true as const},resolved={...pending,content:url('note1')};
+ f.feed.accept({type:'forward-pending',message:pending});f.feed.dismiss();
+ f.feed.accept({type:'forward-resolved',message:resolved});
+ f.feed.accept({type:'update',message:{...resolved,editedTimestamp:new Date(BASE+1000).toISOString()},previous:resolved});
+ await f.clock.advance(2000);expect(f.calls).toHaveLength(0);expect(f.feed.snapshot().card).toBeNull();f.feed.dispose();
+});

@@ -58,7 +58,7 @@ export class VcChatFeed {
       if(next.content!==previous.content){
         this.replace(this.state.messages.map(m=>m.id===message.id?next:m));this.publish();
       }
-      this.change({type:'forward-resolved',message:next});
+      if(this.generation===job.generation&&!this.deleted.has(message.id))this.change({type:'forward-resolved',message:next});
     })();
   }
   // Live changes win over GET_CHANNEL responses already in flight.
@@ -143,7 +143,7 @@ export class VcChatFeed {
     if(channel!==this.state.channelId||(outer!=null&&inner!=null&&outer!==inner))return;
     if(this.deleted.has(m.id))return;
     const previous=this.state.messages.find(p=>p.id===m.id);
-    if(packet.evt==='MESSAGE_CREATE'&&previous&&(!isForward(m)||this.touched.has(m.id)))return;
+    if(packet.evt==='MESSAGE_CREATE'&&(this.touched.has(m.id)&&isForward(m)||previous&&!isForward(m)))return;
     const remove=packet.evt==='MESSAGE_DELETE'||m.blocked===true;
     const forward=this.forwardedIds.has(m.id)||previous?.forwarded===true||isForward(m);
     const forwardedText=forward?snapshotContent(m):undefined;
@@ -162,11 +162,24 @@ export class VcChatFeed {
     if(remove){this.forwardJobs.delete(m.id);this.deleted.add(m.id);if(this.deleted.size>1000)this.deleted.delete(this.deleted.values().next().value!);if(previous){this.state.messages=this.state.messages.filter(p=>p.id!==m.id);this.publish();}this.change({type:'delete',messageId:m.id,channelId:this.state.channelId});return;}
     this.rememberForward(next!);
     // A late snapshot is preferable to an in-flight live source lookup.
-    if(packet.evt==='MESSAGE_UPDATE'&&forwardedText!==undefined)this.forwardJobs.delete(m.id);
+    const job=this.forwardJobs.get(m.id);
+    if(packet.evt==='MESSAGE_UPDATE'&&job){
+      if(forwardedText!==undefined)this.forwardJobs.delete(m.id);
+      else if(m.message_reference!=null){
+        const updatedRef=forwardReference(m);
+        if(!updatedRef||updatedRef.channelId!==job.ref.channelId||updatedRef.messageId!==job.ref.messageId||
+          updatedRef.guildId!==job.ref.guildId){
+          this.forwardJobs.delete(m.id);this.reportForward({status:'invalid-response'});
+          if(previous)this.change({type:'forward-resolved',message:previous});
+        }
+      }
+    }
     const ref=packet.evt==='MESSAGE_CREATE'&&forward&&forwardedText===undefined&&!next!.content?forwardReference(m):null;
     if(previous&&JSON.stringify(next)===JSON.stringify(previous)&&!ref)return;
+    const generation=this.generation;
     this.replace([...this.state.messages.filter(p=>p.id!==m.id),next!]);this.publish();
+    if(generation!==this.generation)return;
     this.change({type:packet.evt==='MESSAGE_CREATE'?'create':'update',message:next!,...(previous?{previous}:{})});
-    if(ref&&this.state.messages.some(p=>p.id===m.id))this.beginForward(next!,ref);
+    if(ref&&generation===this.generation&&this.state.messages.some(p=>p.id===m.id))this.beginForward(next!,ref);
   }
 }
