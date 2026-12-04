@@ -22,7 +22,9 @@ async function mock(rejectFirst:boolean){
     // A real JSON DISPATCH arriving BEFORE the SUBSCRIBE response must not be lost.
     socket.write(encodeJson(Op.FRAME,{cmd:'DISPATCH',evt:'MESSAGE_CREATE',data:{channel_id:channel,message:{id:String(number*100),author:{id:'102',username:'test-user'},content:'TEST_MESSAGE',timestamp:new Date().toISOString()}}}));
    }
-   const data=['GET_SELECTED_VOICE_CHANNEL','GET_CHANNEL'].includes(String(request.cmd))?
+   const sourceChannel=request.cmd==='GET_CHANNEL'&&(request.args as {channel_id?:string})?.channel_id==='999';
+   const data=sourceChannel?{id:'999',type:0,guild_id:'300',messages:[{id:'888',channel_id:'999',timestamp:'2020-01-01T00:00:00.000Z',edited_timestamp:null,blocked:false,content:'https://otomad.site/notes/forwarded'}]}:
+    ['GET_SELECTED_VOICE_CHANNEL','GET_CHANNEL'].includes(String(request.cmd))?
     {id:channel,type:2,guild_id:'300',name:'Fixture VC',messages:[{content:'PRIVATE_HISTORY_BODY'}],voice_states:[{user:{id:'101',username:'voice-user'},voice_state:{}}]}:
     request.cmd==='SUBSCRIBE'?{evt:request.evt}:{};
    socket.write(encodeJson(Op.FRAME,{cmd:request.cmd,nonce:request.nonce,data}));
@@ -72,9 +74,11 @@ test('default production chat and redacted probe share IPC posts independently o
   await until(()=>p.vcChat.snapshot().messages[0]?.content==='EDITED');
   peer.dispatch('MESSAGE_DELETE',{channel_id:'200',message:{id:'100'}});await until(()=>p.vcChat.snapshot().messages.length===0);
   peer.dispatch('MESSAGE_CREATE',{channel_id:'200',message:{id:'101',author:{id:'102',username:'test-user'},content:'',timestamp:new Date().toISOString(),
-    flags:1<<14,message_reference:{type:1,channel_id:'999',message_id:'888'},
-    message_snapshots:[{message:{content:'https://otomad.site/notes/forwarded',type:0}}]}});
+    flags:1<<14,message_reference:{type:1,channel_id:'999',message_id:'888',guild_id:'300'}}});
   await until(()=>p.vcChat.snapshot().messages.some(m=>m.id==='101'&&m.content==='https://otomad.site/notes/forwarded'&&m.forwarded===true));
+  expect(peer.requests.filter(r=>r.cmd==='GET_CHANNEL'&&(r.args as {channel_id?:string})?.channel_id==='999')).toHaveLength(1);
+  expect(lines.join('\n')).toContain('FORWARD_LOOKUP result=resolved');
+  expect(lines.join('\n')).not.toContain('https://otomad.site');
   peer.dispatch('MESSAGE_UPDATE',{channel_id:'200',message:{id:'101',content:'',edited_timestamp:new Date().toISOString()}});
   await until(()=>p.vcChat.snapshot().messages.some(m=>m.id==='101'&&m.editedTimestamp!==null));
   expect(p.vcChat.snapshot().messages.find(m=>m.id==='101')?.content).toBe('https://otomad.site/notes/forwarded');

@@ -25,6 +25,9 @@ export class NoteIntroductionFeed {
   private seen=new Map<string,string|null>();
   private deleted=new Set<string>();
   private pending:Pending|null=null;
+  // Only the latest unresolved live forward may introduce a note. This is
+  // independent of the HTTP reservation and is cleared by manual dismissal.
+  private pendingForward:string|null=null;
   private controller:AbortController|null=null;
   private timer:unknown=null;
   private generation=0;
@@ -49,7 +52,7 @@ export class NoteIntroductionFeed {
     this.controller?.abort();this.controller=null;this.pending=null;
   }
   private clear(forget:boolean):void {
-    this.cancel();this.currentAvatar=undefined;if(forget){this.seen.clear();this.deleted.clear();}
+    this.cancel();this.pendingForward=null;this.currentAvatar=undefined;if(forget){this.seen.clear();this.deleted.clear();}
     const revision=this.state.revision;this.state={...emptyNoteIntroduction(this.configuration.enabled),revision};this.publish();
   }
   configure(settings:NoteIntroductionSettings):void {
@@ -60,7 +63,7 @@ export class NoteIntroductionFeed {
   }
   dismiss():void {if(!this.stopped)this.clear(false);}
   dispose():void {
-    if(this.stopped)return;this.stopped=true;this.cancel();this.currentAvatar=undefined;this.seen.clear();this.deleted.clear();this.cooldowns.clear();this.listeners.clear();
+    if(this.stopped)return;this.stopped=true;this.cancel();this.pendingForward=null;this.currentAvatar=undefined;this.seen.clear();this.deleted.clear();this.cooldowns.clear();this.listeners.clear();
     this.state={...emptyNoteIntroduction(false),revision:this.state.revision+1};
   }
   private remember(key:string,url:string|null):void {
@@ -78,6 +81,7 @@ export class NoteIntroductionFeed {
     if(change.type==='delete'){
       if(!validId(change.channelId)||!validId(change.messageId))return;
       const key=sourceKey(change.channelId,change.messageId);this.deleted.add(key);if(this.deleted.size>1000)this.deleted.delete(this.deleted.values().next().value!);
+      if(this.pendingForward===key)this.pendingForward=null;
       this.removeSource(change.channelId,change.messageId);return;
     }
     if(change.type==='invalidate'){
@@ -88,11 +92,19 @@ export class NoteIntroductionFeed {
       if(!source)return;
       const target=typeof change.content==='string'?lastNoteTarget(change.content,this.configuration.instances):null;
       this.remember(key,target?.url??null);
-      if(target)this.reserve(target,source);else this.removeSource(change.channelId,change.messageId);return;
+      if(target){this.pendingForward=null;this.reserve(target,source);}else this.removeSource(change.channelId,change.messageId);return;
     }
     const source=this.source(change.message);if(!source)return;
     const key=sourceKey(source.sourceChannelId,source.sourceMessageId);if(this.deleted.has(key))return;
     const target=lastNoteTarget(change.message.content,this.configuration.instances);
+    if(change.type==='forward-pending'){
+      this.pendingForward=key;this.remember(key,null);return;
+    }
+    if(change.type==='forward-resolved'){
+      if(this.pendingForward!==key)return;
+      this.pendingForward=null;this.remember(key,target?.url??null);
+      if(target)this.reserve(target,source);return;
+    }
     const retained=this.pending&&sameSource(this.pending.source,source.sourceChannelId,source.sourceMessageId)?this.pending.target.url:
       this.state.card&&sameSource(this.state.card,source.sourceChannelId,source.sourceMessageId)?this.state.card.url:undefined;
     const previous=this.seen.has(key)?this.seen.get(key):change.previous?lastNoteTarget(change.previous.content,this.configuration.instances)?.url??null:retained;
@@ -101,7 +113,7 @@ export class NoteIntroductionFeed {
     // previous URL. Establish a baseline without reviving a dismissed card.
     if(change.type==='update'&&previous===undefined)return;
     if(previous===(target?.url??null))return;
-    if(target)this.reserve(target,source);else this.removeSource(source.sourceChannelId,source.sourceMessageId);
+    if(target){this.pendingForward=null;this.reserve(target,source);}else this.removeSource(source.sourceChannelId,source.sourceMessageId);
   }
   private removeSource(channelId:string,messageId:string):void {
     let changed=false;

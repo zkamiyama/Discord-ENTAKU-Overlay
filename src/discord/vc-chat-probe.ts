@@ -1,6 +1,7 @@
 import {DiscordError} from './errors.ts';
 import type {AuthProbeInfo} from './auth-provider.ts';
 import type {RpcClient} from './rpc-client.ts';
+import type {ForwardLookupResult} from '../chat/forward-reference.ts';
 
 type Packet=Record<string,unknown>;
 type ProbeRpc=Pick<RpcClient,'request'|'onEvent'>;
@@ -74,6 +75,9 @@ export class VcChatProbe {
   if(options.shape)this.line('SHAPE enabled; new message schema only, no content, URLs, identities or tokens');
  }
  summary():VcChatProbeSummary{return structuredClone(this.state);}
+ forwardResult(result:ForwardLookupResult):void {
+  this.line(`FORWARD_LOOKUP result=${result.status} rpc_code=${result.rpcCode??'unavailable'}`);
+ }
  private line(text:string):void {try{(this.options.log??console.log)(`[VC-CHAT-PROBE] ${text}`);}catch{/* Diagnostic output cannot interrupt voice handling. */}}
  authorizing(info?:AuthProbeInfo):void{
   this.state.requestedScopes=[...(info?.requestedScopes??[])];this.state.grantedScopes=null;this.userId=undefined;
