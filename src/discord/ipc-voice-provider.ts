@@ -94,7 +94,7 @@ export class IpcVoiceProvider {
       if(snapshot.channel?.kind==='guild-voice') {
         for(const event of CHANNEL_EVENTS)await client.request('SUBSCRIBE',{channel_id:channelId},event);
         this.status('syncing');const raw=await client.request('GET_CHANNEL',{channel_id:channelId});
-        const subscription=this.vcChat.start(client,selected,raw);
+        const subscription=this.vcChat.start(client,selected,raw,result=>this.chat?.forwardResult(result));
         this.chat?.start(client,selected,raw,subscription);snapshot=normalizeSnapshot(raw);
         if(snapshot.channel?.channelId!==channelId)throw new DiscordError('SOURCE_CHANGED');
       }

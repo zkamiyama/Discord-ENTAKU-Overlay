@@ -1,30 +1,13 @@
 import {CHAT_LIMIT,CHAT_BYTE_LIMIT,emptyVcChat,type ChatChange,type VcChatMessage,type VcChatState,type VcChatStatus} from '../contracts/vc-chat.ts';
 import type {RpcClient} from '../discord/rpc-client.ts';
 import {DiscordError} from '../discord/errors.ts';
+import {isForward,snapshotContent,forwardReference,resolveForwardReference,FORWARD_LOOKUP_LIMITS,type ForwardReference,type ForwardLookupResult} from './forward-reference.ts';
 type Packet=Record<string,unknown>;
 type ChatRpc=Pick<RpcClient,'request'|'onEvent'>;
 const record=(value:unknown):Packet|null=>value!==null&&typeof value==='object'&&!Array.isArray(value)?value as Packet:null;
 const id=(value:unknown):value is string=>typeof value==='string'&&/^\d{1,20}$/.test(value);
 const text=(value:string,limit:number)=>value.slice(0,limit).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,'');
 const date=(value:unknown):string|null=>typeof value==='string'&&value.length<80&&Number.isFinite(Date.parse(value))?new Date(value).toISOString():null;
-// Discord forwards carry an immutable copy, not the live referenced_message used by replies.
-const HAS_SNAPSHOT=1<<14;
-function isForward(m:Packet):boolean {
-  const type=record(m.message_reference)?.type;
-  if(typeof type==='number')return type===1;
-  return (typeof m.flags==='number'&&(m.flags&HAS_SNAPSHOT)!==0)||
-    (Array.isArray(m.message_snapshots)&&m.message_snapshots.length>0);
-}
-function snapshotContent(m:Packet,depth=0):string|undefined {
-  // Discord currently sends one snapshot. Bound even malformed/nested payloads.
-  if(depth>=4||!Array.isArray(m.message_snapshots))return undefined;
-  const snapshot=record(record(m.message_snapshots[0])?.message);
-  if(!snapshot||snapshot.blocked===true)return undefined;
-  if(isForward(snapshot)){
-    const nested=snapshotContent(snapshot,depth+1);if(nested!==undefined)return nested;
-  }
-  return typeof snapshot.content==='string'?snapshot.content:undefined;
-}
 function normalize(raw:unknown,channelId:string,previous?:VcChatMessage,knownForward=false):VcChatMessage|null {
   const m=record(raw);if(!m||!id(m.id)||m.blocked===true||(m.channel_id!=null&&m.channel_id!==channelId))return null;
   const a=record(m.author),member=record(m.member),authorId=a?.id??previous?.authorId;
@@ -49,6 +32,35 @@ export class VcChatFeed {
   private listeners=new Set<(state:VcChatState)=>void>();
   private changes=new Set<(change:ChatChange)=>void>();
   private off:(()=>void)|null=null;private generation=0;
+  private client:ChatRpc|null=null;
+  private forwardLog:((result:ForwardLookupResult)=>void)|undefined;
+  private forwardJobs=new Map<string,{ref:ForwardReference;generation:number}>();
+  private activeLookups=0;
+  private reportForward(result:ForwardLookupResult):void {
+    try{this.forwardLog?.({status:result.status,...(result.rpcCode!==undefined?{rpcCode:result.rpcCode}:{})});}catch{/* Diagnostics cannot interrupt chat. */}
+  }
+  private beginForward(message:VcChatMessage,ref:ForwardReference):void {
+    const client=this.client;if(!client)return;
+    if(this.activeLookups>=FORWARD_LOOKUP_LIMITS.concurrent){this.reportForward({status:'busy'});return;}
+    const job={ref,generation:this.generation};this.forwardJobs.set(message.id,job);this.activeLookups++;
+    const current=()=>this.generation===job.generation&&this.forwardJobs.get(message.id)===job&&!this.deleted.has(message.id);
+    this.change({type:'forward-pending',message});
+    void (async()=>{
+      let result:ForwardLookupResult;
+      try{result=await resolveForwardReference(client,ref,message.timestamp,{channelId:message.channelId,messageId:message.id},current);}
+      catch{result={status:'invalid-response'};}
+      finally{this.activeLookups--;}
+      if(!current())return;
+      this.forwardJobs.delete(message.id);this.reportForward(result);
+      const previous=this.state.messages.find(m=>m.id===message.id);
+      if(!previous)return; // A bounded-away row cannot resurrect a card.
+      const next={...previous,content:result.content??''};
+      if(next.content!==previous.content){
+        this.replace(this.state.messages.map(m=>m.id===message.id?next:m));this.publish();
+      }
+      if(this.generation===job.generation&&!this.deleted.has(message.id))this.change({type:'forward-resolved',message:next});
+    })();
+  }
   // Live changes win over GET_CHANNEL responses already in flight.
   private touched=new Set<string>();private deleted=new Set<string>();
   // Keep only bounded forward IDs after chat rows are evicted. No source-channel history or raw payloads.
@@ -70,15 +82,15 @@ export class VcChatFeed {
     for(const listener of this.listeners)try{listener(this.snapshot());}catch{/* A UI consumer must not close RPC. */}
   }
   disconnect(status:VcChatStatus='disconnected'):void {
-    ++this.generation;this.off?.();this.off=null;this.touched.clear();this.deleted.clear();this.forwardedIds.clear();
+    ++this.generation;this.off?.();this.off=null;this.touched.clear();this.deleted.clear();this.forwardedIds.clear();this.forwardJobs.clear();this.client=null;this.forwardLog=undefined;
     const revision=this.state.revision;this.state={...emptyVcChat(status),revision};this.publish();this.change({type:'reset'});
   }
   /** Returns the CREATE subscription so the optional terminal probe shares it. */
-  start(client:ChatRpc,selection:unknown,rawChannel?:unknown):Promise<unknown>|undefined {
+  start(client:ChatRpc,selection:unknown,rawChannel?:unknown,forwardLog?:(result:ForwardLookupResult)=>void):Promise<unknown>|undefined {
     this.disconnect('subscribing');const channel=record(selection);
     if(selection===null){this.state.status='no-channel';this.publish();return;}
     if(!channel||channel.type!==2||!id(channel.id)){this.state.status='unsupported';this.publish();return;}
-    const generation=this.generation;
+    const generation=this.generation;this.client=client;this.forwardLog=forwardLog;
     this.state.channelId=channel.id;this.state.channelName=typeof channel.name==='string'?text(channel.name,100):'VC';
     this.mergeHistory(rawChannel);
     this.off=client.onEvent(packet=>{if(generation!==this.generation)return;try{this.receive(packet);}catch{/* Reject malformed chat without affecting voice. */}});
@@ -102,7 +114,7 @@ export class VcChatFeed {
       this.state.rpcCode=error instanceof DiscordError&&Number.isSafeInteger(error.rpcCode)?error.rpcCode!:null;
       // Without the primary subscription, source edits/deletions are no longer
       // reliable. Withdraw dependent content and invalidate queued callbacks.
-      ++this.generation;this.off?.();this.off=null;this.change({type:'reset'});this.publish();
+      ++this.generation;this.off?.();this.off=null;this.forwardJobs.clear();this.client=null;this.change({type:'reset'});this.publish();
     });
     return subscribed;
   }
@@ -131,7 +143,7 @@ export class VcChatFeed {
     if(channel!==this.state.channelId||(outer!=null&&inner!=null&&outer!==inner))return;
     if(this.deleted.has(m.id))return;
     const previous=this.state.messages.find(p=>p.id===m.id);
-    if(packet.evt==='MESSAGE_CREATE'&&previous)return;
+    if(packet.evt==='MESSAGE_CREATE'&&(this.touched.has(m.id)&&isForward(m)||previous&&!isForward(m)))return;
     const remove=packet.evt==='MESSAGE_DELETE'||m.blocked===true;
     const forward=this.forwardedIds.has(m.id)||previous?.forwarded===true||isForward(m);
     const forwardedText=forward?snapshotContent(m):undefined;
@@ -147,10 +159,27 @@ export class VcChatFeed {
       return;
     }
     this.touched.add(m.id);if(this.touched.size>1000)this.touched.delete(this.touched.values().next().value!);
-    if(remove){this.deleted.add(m.id);if(this.deleted.size>1000)this.deleted.delete(this.deleted.values().next().value!);if(previous){this.state.messages=this.state.messages.filter(p=>p.id!==m.id);this.publish();}this.change({type:'delete',messageId:m.id,channelId:this.state.channelId});return;}
+    if(remove){this.forwardJobs.delete(m.id);this.deleted.add(m.id);if(this.deleted.size>1000)this.deleted.delete(this.deleted.values().next().value!);if(previous){this.state.messages=this.state.messages.filter(p=>p.id!==m.id);this.publish();}this.change({type:'delete',messageId:m.id,channelId:this.state.channelId});return;}
     this.rememberForward(next!);
-    if(previous&&JSON.stringify(next)===JSON.stringify(previous))return;
+    // A late snapshot is preferable to an in-flight live source lookup.
+    const job=this.forwardJobs.get(m.id);
+    if(packet.evt==='MESSAGE_UPDATE'&&job){
+      if(forwardedText!==undefined)this.forwardJobs.delete(m.id);
+      else if(m.message_reference!=null){
+        const updatedRef=forwardReference(m);
+        if(!updatedRef||updatedRef.channelId!==job.ref.channelId||updatedRef.messageId!==job.ref.messageId||
+          updatedRef.guildId!==job.ref.guildId){
+          this.forwardJobs.delete(m.id);this.reportForward({status:'invalid-response'});
+          if(previous)this.change({type:'forward-resolved',message:previous});
+        }
+      }
+    }
+    const ref=packet.evt==='MESSAGE_CREATE'&&forward&&forwardedText===undefined&&!next!.content?forwardReference(m):null;
+    if(previous&&JSON.stringify(next)===JSON.stringify(previous)&&!ref)return;
+    const generation=this.generation;
     this.replace([...this.state.messages.filter(p=>p.id!==m.id),next!]);this.publish();
+    if(generation!==this.generation)return;
     this.change({type:packet.evt==='MESSAGE_CREATE'?'create':'update',message:next!,...(previous?{previous}:{})});
+    if(ref&&generation===this.generation&&this.state.messages.some(p=>p.id===m.id))this.beginForward(next!,ref);
   }
 }

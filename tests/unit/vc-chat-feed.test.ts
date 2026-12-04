@@ -199,3 +199,92 @@ test('forwarded history is normalized without replaying introductions; nested sn
  f.send('MESSAGE_UPDATE',{id:'3',content:''});expect(f.feed.snapshot().messages.at(-1)?.truncated).toBe(true);
  f.feed.disconnect();
 });
+
+const forwardedReference=(messageId='1',channelId='201',sourceId='990')=>({
+ ...message(messageId,''),flags:16384,message_reference:{type:1,channel_id:channelId,message_id:sourceId,guild_id:'300'}
+});
+const original=(id='990',content='prefix https://otomad.site/notes/note1 suffix',channel_id='201')=>({
+ id,content,channel_id,guild_id:'300',timestamp:'2020-01-01T00:00:00.000Z',edited_timestamp:null,blocked:false
+});
+function lookupSetup(reply:(channelId:string)=>unknown|Promise<unknown>){
+ const f=setup(),lookups:string[]=[],diagnostics:string[]=[];
+ const rpc={...f.rpc,request:async(cmd:string,args:unknown,evt?:string)=>{
+  if(cmd!=='GET_CHANNEL')return f.rpc.request(cmd,args,evt);
+  const channelId=(args as {channel_id:string}).channel_id;lookups.push(channelId);return await reply(channelId);
+ }};
+ const start=()=>f.feed.start(rpc,selected,undefined,result=>diagnostics.push(result.status));
+ return {...f,rpc,lookups,diagnostics,start};
+}
+test('real IPC forward shape follows exact channel and message IDs and introduces only note URLs',async()=>{
+ const f=lookupSetup(channelId=>({id:channelId,guild_id:'300',type:0,messages:[
+  original('989','https://otomad.site/notes/wrong'),original()
+ ]}));let calls=0;
+ const introduction=new NoteIntroductionFeed({schemaVersion:1,enabled:true,instances:['https://otomad.site'],includeHome:false},{
+  fetch:(async()=>{calls++;return Response.json({id:'note1',createdAt:new Date().toISOString(),visibility:'public',text:'Forwarded note',user:{id:'u1',username:'synthetic'},files:[]});}) as unknown as typeof fetch,
+ });
+ f.feed.observeChanges(change=>introduction.accept(change));
+ try{
+  await f.start();f.send('MESSAGE_CREATE',forwardedReference());f.send('MESSAGE_CREATE',forwardedReference());
+  await settle();
+  expect(f.lookups).toEqual(['201']);expect(f.diagnostics).toEqual(['resolved']);
+  expect(f.feed.snapshot().messages[0]).toMatchObject({id:'1',channelId:'200',authorId:'42',forwarded:true,content:'https://otomad.site/notes/note1'});
+  expect(JSON.stringify(f.feed.snapshot())).not.toContain('prefix');
+  expect(introduction.snapshot().card).toMatchObject({id:'note1',sourceMessageId:'1',sourceChannelId:'200',introducedBy:'Synthetic author'});expect(calls).toBe(1);
+  f.send('MESSAGE_UPDATE',{id:'1',content:''});await settle();expect(calls).toBe(1);
+  f.send('MESSAGE_DELETE',{id:'1'});expect(introduction.snapshot().card).toBeNull();
+ }finally{introduction.dispose();f.feed.disconnect();}
+});
+test('forward lookup follows nested references, but never replies, startup history or an included snapshot',async()=>{
+ const f=lookupSetup(channelId=>({id:channelId,guild_id:'300',messages:channelId==='201'?
+  [{...original(),flags:16384,message_reference:{type:1,channel_id:'202',message_id:'991',guild_id:'300'},content:''}]:
+  [original('991','https://otomad.site/notes/note1','202')]}));
+ await f.feed.start(f.rpc,selected,{...selected,messages:[forwardedReference()]});
+ f.send('MESSAGE_CREATE',{...message('2',''),message_reference:{type:0,channel_id:'201',message_id:'990'}});
+ f.send('MESSAGE_CREATE',forwardMessage('3','https://otomad.site/notes/snapshot'));
+ expect(f.lookups).toEqual([]);
+ f.send('MESSAGE_CREATE',forwardedReference('4'));await settle();
+ expect(f.lookups).toEqual(['201','202']);expect(f.feed.snapshot().messages.at(-1)?.content).toBe('https://otomad.site/notes/note1');
+ f.feed.disconnect();
+});
+test('forward fallback refuses wrong, blocked, edited, missing or cyclic sources and reports RPC errors without text',async()=>{
+ const cases:[string,(channelId:string)=>unknown][]=[
+  ['invalid-response',()=>({id:'999',messages:[original()]})],
+  ['not-found',channelId=>({id:channelId,messages:[original('989')]})],
+  ['blocked',channelId=>({id:channelId,messages:[{...original(),blocked:true}]})],
+  ['edited-after-forward',channelId=>({id:channelId,messages:[{...original(),edited_timestamp:'2025-01-01T00:00:00.000Z'}]})],
+  ['cycle',channelId=>({id:channelId,messages:[{...original(),flags:16384,message_reference:{type:1,channel_id:'201',message_id:'990'}}]})],
+  ['rpc-error',()=>{throw new DiscordError('RPC_REJECTED',5001);}],
+ ];
+ for(const [status,response] of cases){
+  const f=lookupSetup(response);await f.start();f.send('MESSAGE_CREATE',forwardedReference());await settle();
+  expect(f.diagnostics).toEqual([status]);expect(f.feed.snapshot().messages[0]?.content).toBe('');
+  f.feed.disconnect();
+ }
+});
+test('pending lookup cannot restore a deleted forward or cross a VC session; newer direct URL wins',async()=>{
+ for(const stop of ['delete','move','dismiss','newer'] as const){
+  let complete!:(value:unknown)=>void;
+  const f=lookupSetup(()=>new Promise(resolve=>{complete=resolve;}));let calls=0;
+  const introduction=new NoteIntroductionFeed({schemaVersion:1,enabled:true,instances:['https://otomad.site'],includeHome:false},{
+   fetch:(async(_url:string|URL|Request,opts?:RequestInit)=>{calls++;const id=JSON.parse(opts!.body as string).noteId;
+    return Response.json({id,createdAt:new Date().toISOString(),visibility:'public',text:'Synthetic',user:{id:'u1',username:'synthetic'},files:[]});}) as unknown as typeof fetch,
+  });
+  f.feed.observeChanges(change=>introduction.accept(change));
+  try{
+   await f.start();f.send('MESSAGE_CREATE',forwardedReference());
+   if(stop==='delete')f.send('MESSAGE_DELETE',{id:'1'});
+   if(stop==='move')await f.feed.start(f.rpc,{...selected,id:'202'});
+   if(stop==='dismiss')introduction.dismiss();
+   if(stop==='newer')f.send('MESSAGE_CREATE',message('2','https://otomad.site/notes/newer'));
+   complete({id:'201',messages:[original()]});await settle();
+   expect(introduction.snapshot().card?.id??null).toBe(stop==='newer'?'newer':null);
+   expect(calls).toBe(stop==='newer'?1:0);
+   if(stop==='dismiss'||stop==='newer'){
+    f.send('MESSAGE_UPDATE',{id:'1',content:'',edited_timestamp:'2023-11-14T22:13:30.000Z'});await settle();
+    expect(calls).toBe(stop==='newer'?1:0);
+    expect(introduction.snapshot().card?.id??null).toBe(stop==='newer'?'newer':null);
+   }
+   if(stop==='delete'||stop==='move')expect(f.feed.snapshot().messages.some(m=>m.id==='1')).toBe(false);
+  }finally{introduction.dispose();f.feed.disconnect();}
+ }
+});

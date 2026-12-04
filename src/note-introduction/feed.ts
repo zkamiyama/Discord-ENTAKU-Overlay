@@ -25,6 +25,9 @@ export class NoteIntroductionFeed {
   private seen=new Map<string,string|null>();
   private deleted=new Set<string>();
   private pending:Pending|null=null;
+  // Only the latest unresolved live forward may introduce a note. This is
+  // independent of the HTTP reservation and is cleared by manual dismissal.
+  private pendingForward:string|null=null;
   private controller:AbortController|null=null;
   private timer:unknown=null;
   private generation=0;
@@ -49,7 +52,7 @@ export class NoteIntroductionFeed {
     this.controller?.abort();this.controller=null;this.pending=null;
   }
   private clear(forget:boolean):void {
-    this.cancel();this.currentAvatar=undefined;if(forget){this.seen.clear();this.deleted.clear();}
+    this.cancel();this.pendingForward=null;this.currentAvatar=undefined;if(forget){this.seen.clear();this.deleted.clear();}
     const revision=this.state.revision;this.state={...emptyNoteIntroduction(this.configuration.enabled),revision};this.publish();
   }
   configure(settings:NoteIntroductionSettings):void {
@@ -60,7 +63,7 @@ export class NoteIntroductionFeed {
   }
   dismiss():void {if(!this.stopped)this.clear(false);}
   dispose():void {
-    if(this.stopped)return;this.stopped=true;this.cancel();this.currentAvatar=undefined;this.seen.clear();this.deleted.clear();this.cooldowns.clear();this.listeners.clear();
+    if(this.stopped)return;this.stopped=true;this.cancel();this.pendingForward=null;this.currentAvatar=undefined;this.seen.clear();this.deleted.clear();this.cooldowns.clear();this.listeners.clear();
     this.state={...emptyNoteIntroduction(false),revision:this.state.revision+1};
   }
   private remember(key:string,url:string|null):void {
@@ -78,6 +81,7 @@ export class NoteIntroductionFeed {
     if(change.type==='delete'){
       if(!validId(change.channelId)||!validId(change.messageId))return;
       const key=sourceKey(change.channelId,change.messageId);this.deleted.add(key);if(this.deleted.size>1000)this.deleted.delete(this.deleted.values().next().value!);
+      if(this.pendingForward===key)this.pendingForward=null;
       this.removeSource(change.channelId,change.messageId);return;
     }
     if(change.type==='invalidate'){
@@ -93,6 +97,17 @@ export class NoteIntroductionFeed {
     const source=this.source(change.message);if(!source)return;
     const key=sourceKey(source.sourceChannelId,source.sourceMessageId);if(this.deleted.has(key))return;
     const target=lastNoteTarget(change.message.content,this.configuration.instances);
+    if(change.type==='forward-pending'){
+      this.pendingForward=key;this.remember(key,null);return;
+    }
+    if(change.type==='forward-resolved'){
+      // Even ignored results establish the URL baseline so a subsequent
+      // metadata-only edit cannot reopen a dismissed/superseded card.
+      this.remember(key,target?.url??null);
+      if(this.pendingForward!==key)return;
+      this.pendingForward=null;
+      if(target)this.reserve(target,source);return;
+    }
     const retained=this.pending&&sameSource(this.pending.source,source.sourceChannelId,source.sourceMessageId)?this.pending.target.url:
       this.state.card&&sameSource(this.state.card,source.sourceChannelId,source.sourceMessageId)?this.state.card.url:undefined;
     const previous=this.seen.has(key)?this.seen.get(key):change.previous?lastNoteTarget(change.previous.content,this.configuration.instances)?.url??null:retained;
@@ -100,6 +115,7 @@ export class NoteIntroductionFeed {
     // An edit after both bounded histories evict its source has no trustworthy
     // previous URL. Establish a baseline without reviving a dismissed card.
     if(change.type==='update'&&previous===undefined)return;
+    if(change.type==='update'&&change.message.forwarded&&change.previous?.content===change.message.content)return;
     if(previous===(target?.url??null))return;
     if(target)this.reserve(target,source);else this.removeSource(source.sourceChannelId,source.sourceMessageId);
   }
@@ -112,7 +128,10 @@ export class NoteIntroductionFeed {
     this.publish();
   }
   private reserve(target:NoteTarget,source:Source):void {
-    if(this.pending?.target.url===target.url){this.pending.source=copySource(source);return;}
+    if(this.pending?.target.url===target.url){
+      if(!sameSource(this.pending.source,source.sourceChannelId,source.sourceMessageId))this.pendingForward=null;
+      this.pending.source=copySource(source);return;
+    }
     if(this.state.card?.url===target.url&&sameSource(this.state.card,source.sourceChannelId,source.sourceMessageId)){
       // Reverting this source to its displayed URL invalidates its in-flight
       // edit, but must not cancel another message's newer introduction.
@@ -121,6 +140,7 @@ export class NoteIntroductionFeed {
       }
       return;
     }
+    this.pendingForward=null;
     this.cancel();const pending:Pending={target,source:copySource(source),generation:this.generation,attempts:0};this.pending=pending;
     const startAt=Math.max(this.deps.now(),this.nextRequestAt,this.cooldowns.get(target.instanceUrl)??0);
     this.state.status='loading';this.state.pendingUrl=target.url;this.state.errorCode=null;this.state.retryAt=startAt>this.deps.now()?Math.ceil(startAt):null;this.publish();

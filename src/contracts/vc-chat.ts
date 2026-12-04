@@ -4,13 +4,15 @@ export interface VcChatMessage {
   id: string; channelId: string; authorId: string; authorName: string;
   content: string; timestamp: string; editedTimestamp: string | null;
   attachmentCount: number; truncated: boolean;
-  /** Content is resolved from the Discord forward snapshot; author/id remain the VC sharer. */
+  /** Snapshot content or note URLs resolved from the forward reference; identity remains the VC sharer. */
   forwarded?: true;
 }
 /** Live dispatches only; history hydration never starts an introduction. An
  * unretained partial edit can invalidate an already tracked source message. */
 export type ChatChange=
   | {type:'create'|'update';message:VcChatMessage;previous?:VcChatMessage}
+  | {type:'forward-pending';message:VcChatMessage}
+  | {type:'forward-resolved';message:VcChatMessage}
   | {type:'delete';messageId:string;channelId:string}
   | {type:'invalidate';messageId:string;channelId:string;content?:string}
   | {type:'reset'};
