@@ -9,12 +9,12 @@
 ```powershell
 bun install --frozen-lockfile
 bun run build:web
-Remove-Item Env:ENTAKU_PROBE_VC_CHAT -ErrorAction SilentlyContinue
+$env:ENTAKU_PROBE_VC_CHAT = '0' # 診断出力も不要な場合だけ
 Remove-Item Env:ENTAKU_RPC_TRACE -ErrorAction SilentlyContinue
 bun run start --live --compat-auth --accept-streamkit-compat
 ```
 
-環境変数の削除は以前の診断出力を止めるためで、チャット受信の必須手順ではありません。exe版は新しいexeへ入れ替え、Start-Live.cmdで起動してください。OBSのDockと映像ソースは再読み込みします。URLは変わりません。
+診断出力は匿名化構造を既定で表示します。上記の無効化はチャット受信の必須手順ではありません。exe版は新しいexeへ入れ替え、Start-Live.cmdで起動してください。OBSのDockと映像ソースは再読み込みします。URLは変わりません。
 
 ## Dockの表示
 
@@ -30,7 +30,7 @@ URLはクリックできるテキストとして表示します。画像、リ�
 
 保持するのは現在のVCの最大100件です。容量はメッセージJSON合計256KiBまで、1投稿は先頭4000文字までとし、省略した場合は表示します。VC移動、退出、IPC切断、アプリ終了でメモリ上の内容を消します。再接続後はDiscordが返す履歴から再構成します。Dockだけの再読み込みなら、サーバーのメモリにある内容を再表示します。
 
-本文や投稿者名は、data、プリセット、診断JSON、匿名化された発話記録へ保存しません。チャットはカメラのAppSnapshotと別に配信し、通常のOverlayには送らず、配信映像にも追加しません。通常起動では端末に本文を出しません。従来のProbeを明示的に有効にした場合だけ、診断の端末出力も動作します。
+本文や投稿者名は、data、プリセット、診断JSON、匿名化された発話記録へ保存しません。チャットはカメラのAppSnapshotと別に配信し、通常のOverlayには送らず、配信映像にも追加しません。通常起動では端末に本文を出しません。既定のProbeは匿名化した構造だけを出力します。本文出力は明示的なテスト用設定に限定します。
 
 同じPCから現在の表示内容を取り出す場合は、読み取り専用のGET /api/vc-chatを使えます。
 

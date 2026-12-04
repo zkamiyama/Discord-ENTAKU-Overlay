@@ -27,7 +27,8 @@ export async function runProbe(args=process.argv.slice(2),sourceCommit='working-
  console.log('[VC-CHAT-PROBE] Existing StreamKit compatibility authentication only; no extra scopes requested.');
  console.log('[VC-CHAT-PROBE] After SUBSCRIBE success, post this exact text from ANOTHER account in the selected server VC chat:');
  console.log(testMessage);
- if(!options.metadataOnly)console.log('[VC-CHAT-PROBE] New chat author/content appears only in this terminal. Use a test VC; do not redirect terminal output to a log.');
+ const shape=process.env.ENTAKU_PROBE_VC_CHAT_SHAPE==='1';
+ if(!options.metadataOnly&&!shape)console.log('[VC-CHAT-PROBE] New chat author/content appears only in this terminal. Use a test VC; do not redirect terminal output to a log.');
  let voiceReady=false,voiceStatus='not-started';
  const auth=new StreamKitCompatAuth(true);
  const provider=new IpcVoiceProvider(auth,event=>{
@@ -35,7 +36,7 @@ export async function runProbe(args=process.argv.slice(2),sourceCommit='working-
    voiceStatus=event.status;if(event.status==='ready')voiceReady=true;
    console.log(`[VC-CHAT-PROBE] voice_status=${event.status}${event.errorCode?' error='+event.errorCode:''}`);
   }
- },undefined,undefined,{metadataOnly:options.metadataOnly,testMessage});
+ },undefined,undefined,{metadataOnly:options.metadataOnly,shape,testMessage});
  let finish!:()=>void;const finished=new Promise<void>(resolve=>{finish=resolve;});
  const timeout=setTimeout(finish,options.seconds*1000),signal=()=>finish();
  const check=setInterval(()=>{const result=provider.chatProbeSummary();if(result?.subscription==='success'&&result.verifiedTestEvents>0)finish();},100);

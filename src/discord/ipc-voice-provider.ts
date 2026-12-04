@@ -115,7 +115,7 @@ export class IpcVoiceProvider {
             for(const [userId,participant] of refreshChanges){if(participant)participants.set(userId,participant);else participants.delete(userId);}
             next.participants=[...participants.values()];refreshChanges=null;
           }
-          this.vcChat.mergeHistory(raw);send({type:'snapshot',...next});
+          this.chat?.inspectLiveHistory(raw);this.vcChat.mergeHistory(raw);send({type:'snapshot',...next});
         },error=>client.close(error),{onRequest:()=>{refreshChanges=new Map();}});
         await refresher.refresh(); // Reconcile after subscription; a timeout is not a broken IPC pipe.
         refresher.start();
