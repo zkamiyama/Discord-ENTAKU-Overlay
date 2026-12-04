@@ -1,15 +1,25 @@
-import {ENVIRONMENT_LIMITS,type EnvironmentInspection,type EnvironmentPackageSummary,type EnvironmentPeople} from '../../environment/types.ts';
+import type {EnvironmentInspection,EnvironmentPackageSummary,EnvironmentPeople} from '../../environment/types.ts';
 import type {Theme} from '../../presets/schema.ts';
 import type {StudioClient} from '../shared/client.ts';
 import {SETTINGS_ERROR_MESSAGES} from './settings-errors.ts';
 const get=<T extends HTMLElement>(id:string)=>document.getElementById('environment-package-'+id) as T;
+const environmentFilename='entaku-environment.entaku.zip';
+type SavePickerWindow=Window & {showSaveFilePicker?:(options:{suggestedName:string;types:{description:string;accept:Record<string,string[]>}[]})=>Promise<FileSystemFileHandle>};
+const pickerWindow=window as SavePickerWindow;
 const errors:Record<string,string>={
  ...SETTINGS_ERROR_MESSAGES,
  SETTINGS_CONFLICT:'確認後に保存内容が変更されました。現在の設定を確認して、もう一度操作してください。',
  REVISION_CONFLICT:'確認後に設定が変更されました。ZIPを選び直し、内容を確認してから適用してください。',
  ENVIRONMENT_CONTEXT_CHANGED:'確認後に環境が変わりました。ZIPを選び直し、内容を確認してから適用してください。',
  ENVIRONMENT_INSPECTION_REQUIRED:'ZIPを選び直し、内容を確認してから適用してください。',
- ENVIRONMENT_ARCHIVE_TOO_LARGE:`ZIPは${ENVIRONMENT_LIMITS.archiveBytes/1024**2} MiB以下、展開後の合計は${ENVIRONMENT_LIMITS.unpackedBytes/1024**2} MiB以下にしてください。`,
+ ENVIRONMENT_READ_FAILED:'ZIPを最後まで読み込めませんでした。ディスクの状態を確認して、もう一度お試しください。',
+ ENVIRONMENT_BUSY:'別の環境パッケージを処理しています。完了してからもう一度お試しください。',
+ ENVIRONMENT_SAVE_DIALOG_UNAVAILABLE:'保存ダイアログを開けません。「ブラウザーの設定でダウンロード」から保存できます。',
+ ENVIRONMENT_SAVE_PATH_REJECTED:'保存先を選び直し、拡張子が .zip のファイル名を指定してください。',
+ ENVIRONMENT_SAVE_DESTINATION_CHANGED:'選んだ保存先が変更されました。ファイル名と保存先を確認して選び直してください。',
+ ENVIRONMENT_STORAGE_UNAVAILABLE:'一時フォルダーと保存先の空き容量や書き込み権限を確認してください。',
+ ENVIRONMENT_DISK_FULL:'一時フォルダーまたは保存先の空き容量が不足しています。空き容量を増やすか、別のドライブを選んでください。',
+ ENVIRONMENT_WRITE_FAILED:'保存先の空き容量と書き込み権限を確認してください。',
  ENVIRONMENT_ARCHIVE_INVALID:'ENTAKUの環境パッケージとして読み込めないZIPです。書き出し元で作り直してください。',
  ENVIRONMENT_ARCHIVE_CORRUPT:'ZIPが破損しています。ファイルをコピーし直してください。',
  ENVIRONMENT_BLOB_CORRUPT:'素材ファイルが破損しています。書き出し元でパッケージを作り直してください。',
@@ -18,7 +28,7 @@ const errors:Record<string,string>={
  ENVIRONMENT_PACKAGE_CHANGED:'確認時からファイルが変わりました。ZIPを選び直してください。',
  ENVIRONMENT_FILE_LIMIT:'パッケージに含まれる素材の数が上限を超えています。',
  ENVIRONMENT_FILE_TOO_LARGE:'1つの素材ファイルの容量が上限を超えています。',
- ENVIRONMENT_EXPANSION_LIMIT:'展開後の容量が上限を超えています。',
+ ENVIRONMENT_EXPANSION_LIMIT:'展開した素材の容量がZIPに記録された値を超えています。書き出し元でZIPを作り直してください。',
  ENVIRONMENT_ICON_UNAVAILABLE:'Discordの標準アイコンを取得できませんでした。接続を確認してから書き出してください。',
  ENVIRONMENT_HASH_MISMATCH:'ファイルの内容を確認できませんでした。ZIPをコピーし直してください。',
  ENVIRONMENT_SCHEMA_UNSUPPORTED:'このパッケージの形式に対応していません。ENTAKUのバージョンを確認してください。',
@@ -30,7 +40,11 @@ const errors:Record<string,string>={
  AVATAR_UNAVAILABLE:'Discordの標準アイコンを取得できませんでした。接続を確認してから書き出してください。',
  IMAGE_TOO_LARGE:'画像の容量が上限を超えています。',
  IMAGE_DIMENSIONS_REJECTED:'画像の大きさが上限を超えています。',
- ASSET_STORE_FULL:'素材の保存容量が上限に達しています。',
+ STUDIO_STORE_FULL:'スタジオ・Meshモデルの保存枠（合計1 GiB・32件）を超えます。使うモデルを減らすか、読み込み先に既存モデルが多い場合は新しいデータフォルダーを指定してください。',
+ GAUSSIAN_STORE_FULL:'3DGS素材の保存枠（合計1 GiB・128件）を超えます。使う3DGS素材を減らすか、読み込み先に既存素材が多い場合は新しいデータフォルダーを指定してください。',
+ ASSET_STORE_FULL:'人物画像と保存時アイコンの保存枠を超えます。画像の数や容量を減らすか、読み込み先に既存画像が多い場合は新しいデータフォルダーを指定してください。',
+ STUDIO_ARCHIVE_TOO_LARGE:'スタジオ・Meshモデルは、モデル本体と付属ファイルの合計が1モデルあたり640 MiBまでです。対象モデルのテクスチャやバッファを小さくして取り込み直してください。',
+ GAUSSIAN_ARCHIVE_TOO_LARGE:'3DGS素材は、SPZ・PLYと付属ファイルの合計が1素材あたり640 MiBまでです。対象素材の点数や代理メッシュを減らして取り込み直してください。',
  ENVIRONMENT_PATH_REJECTED:'別のPCで扱えない素材名が含まれています。素材の名前を確認してください。',
  ENVIRONMENT_DUPLICATE_PATH:'大文字小文字や文字の表記を含め、同じ保存先になる素材があります。',
  ENVIRONMENT_REFERENCE_MISMATCH:'環境設定とZIP内の素材が一致していません。ENTAKUから書き出し直してください。',
@@ -52,23 +66,33 @@ export class EnvironmentPackagePanel {
  private request=0;private stopped=false;
  private controller?:AbortController;
  private statusController?:AbortController;
- private downloadUrl?:string;
+ private nativeSaveAvailable:boolean|undefined;
  private statusVersion='';
  constructor(private readonly client:StudioClient,private readonly onApplied:()=>void,private readonly onPeople?:(people:EnvironmentPeople|null)=>void){
   get('open').onclick=()=>this.open();
   get('close').onclick=()=>this.dialog.close();
-  get('export').onclick=()=>void this.export();
+  get('export').onclick=()=>void this.export(false);
+  get('download').onclick=()=>void this.export(true);
+  get('cancel').onclick=()=>{
+   const operation=this.operation;
+   if(operation!=='inspect'&&operation!=='export')return;
+   this.invalidate();if(operation==='inspect')this.clearSelection();
+   if(this.nativeSaveAvailable===undefined)void this.refreshStatus();
+   this.feedback(operation==='inspect'?'内容の確認を中止しました。':'書き出しの中止を要求しました。');
+  };
   get('apply').onclick=()=>void this.apply();
   this.input.onchange=()=>void this.inspect(this.input.files?.[0]??null);
   this.dialog.addEventListener('cancel',event=>{if(this.operation==='export'||this.operation==='import')event.preventDefault();});
   this.dialog.addEventListener('close',()=>{this.invalidate();this.clearSelection();get('open').focus();});
-  window.addEventListener('pagehide',()=>{this.stopped=true;this.invalidate();this.revokeDownload();},{once:true});
+  window.addEventListener('pagehide',()=>{this.stopped=true;this.invalidate();},{once:true});
   this.controls();
  }
  connectionChanged():void {
   this.controls();
-  if(!this.client.connected){this.clearSelection();this.statusVersion='';this.statusController?.abort();this.onPeople?.(null);}
-  else void this.refreshStatus();
+  if(this.client.connected){void this.refreshStatus();return;}
+  const interrupted=this.operation!==null;
+  this.invalidate();this.nativeSaveAvailable=undefined;this.clearSelection();this.statusVersion='';this.onPeople?.(null);
+  if(interrupted&&this.dialog.open)this.feedback('接続が切れました。再接続後に内容を確認してください。',true);
  }
  snapshotChanged():void {
   const state=this.client.state;if(!state||!this.client.connected)return;
@@ -85,10 +109,12 @@ export class EnvironmentPackagePanel {
   try{
    const status=await this.client.environmentStatus(controller.signal);
    if(this.stopped||controller!==this.statusController||controller.signal.aborted)return;
-   this.preview(status.previewAvailable);
+   this.nativeSaveAvailable=status.nativeSaveAvailable===true;
+   this.controls();this.preview(status.previewAvailable);
    this.onPeople?.(status.people??null);
   }catch(error){
    if(this.stopped||controller!==this.statusController||controller.signal.aborted||!this.dialog.open)return;
+   this.nativeSaveAvailable??=false;this.controls();
    if(!this.operation&&!get('feedback').textContent)this.report(error,'環境情報を取得できませんでした。');
   }
  }
@@ -113,14 +139,22 @@ export class EnvironmentPackagePanel {
  }
  private controls():void {
   const committed=this.operation==='export'||this.operation==='import';
-  get<HTMLButtonElement>('export').disabled=!!this.operation||!this.client.connected;
+  const canChoose=this.nativeSaveAvailable||typeof pickerWindow.showSaveFilePicker==='function';
+  const exportButton=get<HTMLButtonElement>('export');
+  exportButton.hidden=this.nativeSaveAvailable!==undefined&&!canChoose;
+  exportButton.disabled=!!this.operation||!this.client.connected||this.nativeSaveAvailable===undefined;
+  get('save-hint').hidden=this.nativeSaveAvailable===undefined||!!canChoose;
+  get<HTMLButtonElement>('download').disabled=!!this.operation||!this.client.connected;
   get<HTMLButtonElement>('apply').disabled=!!this.operation||!this.inspection||!this.file||!this.client.connected;
+  get('cancel').hidden=this.operation!=='inspect'&&this.operation!=='export';
   this.input.disabled=committed;get<HTMLButtonElement>('close').disabled=committed;
   this.dialog.setAttribute('aria-busy',String(!!this.operation));
  }
  private feedback(message:string,error=false):void {const element=get('feedback');element.textContent=message;element.dataset.error=String(error);}
  private report(error:unknown,action:string):void {
-  const code=error instanceof Error?error.message:'ENVIRONMENT_REQUEST_FAILED';
+  const code=error instanceof DOMException&&error.name==='QuotaExceededError'?'ENVIRONMENT_DISK_FULL':
+   error instanceof DOMException&&['NotAllowedError','NoModificationAllowedError'].includes(error.name)?'ENVIRONMENT_WRITE_FAILED':
+   error instanceof Error?error.message:'ENVIRONMENT_REQUEST_FAILED';
   this.feedback(action+(errors[code]??(/^[A-Z][A-Z_]+$/.test(code)?`ファイルと保存先を確認してください。（${code}）`:code)),true);
  }
  private preview(available:boolean):void {get('preview').hidden=!available;}
@@ -137,7 +171,6 @@ export class EnvironmentPackagePanel {
   if(!file){this.feedback('');this.finish(request,controller);return;}
   this.feedback('パッケージの内容と素材を確認しています…');
   try{
-   if(file.size>ENVIRONMENT_LIMITS.archiveBytes)throw new Error('ENVIRONMENT_ARCHIVE_TOO_LARGE');
    const inspection=await this.client.inspectEnvironment(file,controller.signal);
    if(!this.current(request,controller)||this.file!==file)return;
    this.inspection=inspection;get('filename').textContent=file.name;this.summary(inspection.summary);get('review').hidden=false;
@@ -145,20 +178,46 @@ export class EnvironmentPackagePanel {
   }catch(error){if(this.current(request,controller)){this.clearSelection();this.report(error,'読み込めませんでした。');}}
   finally{this.finish(request,controller);}
  }
- private revokeDownload():void {if(this.downloadUrl){URL.revokeObjectURL(this.downloadUrl);this.downloadUrl=undefined;}}
- private async export():Promise<void> {
-  if(this.operation)return;const {request,controller}=this.begin('export');this.feedback('設定と必要な素材をまとめています…');
+ private async export(download:boolean):Promise<void> {
+  if(this.operation)return;
+  const {request,controller}=this.begin('export');
   try{
+   let file:FileSystemFileHandle|undefined;
+   const native=!download&&this.nativeSaveAvailable===true;
+   if(!download&&!native){
+    this.feedback('ZIPの保存先を選んでください。');
+    // Browsers require a live user gesture, so open the picker before requesting status.
+    try{
+     if(!pickerWindow.showSaveFilePicker)throw new Error('ENVIRONMENT_SAVE_DIALOG_UNAVAILABLE');
+     file=await pickerWindow.showSaveFilePicker({suggestedName:environmentFilename,types:[{description:'環境パッケージ（ZIP）',accept:{'application/zip':['.zip']}}]});
+    }catch(error){
+     if(error instanceof DOMException&&error.name==='AbortError'){
+      if(this.current(request,controller))this.feedback('書き出しをキャンセルしました。');
+      return;
+     }
+     throw new Error('ENVIRONMENT_SAVE_DIALOG_UNAVAILABLE');
+    }
+    if(!this.current(request,controller))return;
+   }
+   this.feedback(native?'保存先を選ぶと、ZIPの書き出しを開始します。':'設定と必要な素材をまとめています…');
    const status=await this.client.environmentStatus(controller.signal);
    if(!this.current(request,controller)||!this.client.state)return;
-   this.preview(status.previewAvailable);
-   const blob=await this.client.exportEnvironment({theme:(document.getElementById('theme') as HTMLSelectElement).value as Theme,
-    expectedRevision:this.client.state.revision,expectedGeneration:status.generation},controller.signal);
-   if(!this.current(request,controller))return;
-   this.revokeDownload();const url=URL.createObjectURL(blob);this.downloadUrl=url;
-   const link=document.createElement('a');link.href=url;link.download='entaku-environment.entaku.zip';document.body.append(link);link.click();link.remove();
-   setTimeout(()=>{if(this.downloadUrl===url)this.revokeDownload();},1000);
-   this.feedback(`環境パッケージを書き出しました。（${size(blob.size)}）`);
+   this.nativeSaveAvailable=status.nativeSaveAvailable===true;
+   this.controls();this.preview(status.previewAvailable);
+   const input={theme:(document.getElementById('theme') as HTMLSelectElement).value as Theme,
+    expectedRevision:this.client.state.revision,expectedGeneration:status.generation};
+   if(native){
+    const {saved}=await this.client.saveEnvironment(input,controller.signal);
+    if(this.current(request,controller))this.feedback(saved?'選んだ保存先に環境パッケージを書き出しました。':'書き出しをキャンセルしました。');
+   }else if(file){
+    await this.client.exportEnvironmentToFile(input,file,controller.signal);
+    if(this.current(request,controller))this.feedback(`${file.name} に環境パッケージを書き出しました。`);
+   }else{
+    const url=await this.client.prepareEnvironmentDownload(input,controller.signal);
+    if(!this.current(request,controller))return;
+    const link=document.createElement('a');link.href=url;link.download=environmentFilename;document.body.append(link);link.click();link.remove();
+    this.feedback('ブラウザーでダウンロードを開始しました。');
+   }
   }catch(error){if(this.current(request,controller))this.report(error,'書き出せませんでした。');}
   finally{this.finish(request,controller);}
  }

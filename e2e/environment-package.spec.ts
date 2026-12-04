@@ -16,10 +16,62 @@ async function snapshot(page:Page,preview=false):Promise<AppSnapshot>{
  }),preview);
 }
 async function downloadEnvironment(page:Page):Promise<Buffer>{
- const download=page.waitForEvent('download');await page.locator('#environment-package-export').click();
+ const download=page.waitForEvent('download');await page.locator('#environment-package-download').click();
  const file=await download;expect(file.suggestedFilename()).toBe('entaku-environment.entaku.zip');
  const path=await file.path();expect(path).not.toBeNull();return readFile(path!);
 }
+
+test('save picker cancellation never downloads, and the chosen file receives the ZIP',async({page})=>{
+ const requests:string[]=[],downloads:string[]=[];
+ page.on('request',request=>{if(new URL(request.url()).pathname==='/api/environment/export')requests.push(request.url());});
+ page.on('download',download=>downloads.push(download.suggestedFilename()));
+ await page.route('**/api/environment',async route=>{
+  const response=await route.fetch();
+  await route.fulfill({response,json:{...await response.json(),nativeSaveAvailable:false}});
+ });
+ await page.addInitScript(()=>{
+  Object.defineProperty(window,'showSaveFilePicker',{configurable:true,value:async()=>{
+   if(!navigator.userActivation.isActive)throw new Error('missing user activation');
+   throw new DOMException('cancelled','AbortError');
+  }});
+ });
+ await page.goto('/dock');await expect(page.locator('#transport')).toHaveText('接続済み');await page.locator('#environment-package-open').click();
+ await page.locator('#environment-package-export').click();
+ await expect(page.locator('#environment-package-feedback')).toContainText('キャンセルしました');
+ expect(requests).toHaveLength(0);expect(downloads).toHaveLength(0);
+ await page.evaluate(()=>{
+  Object.defineProperty(window,'showSaveFilePicker',{configurable:true,value:async({suggestedName}:{suggestedName:string})=>{
+   if(!navigator.userActivation.isActive||suggestedName!=='entaku-environment.entaku.zip')throw new Error('incorrect picker invocation');
+   return (await navigator.storage.getDirectory()).getFileHandle('選んだ環境.zip',{create:true});
+  }});
+ });
+ await page.locator('#environment-package-export').click();
+ await expect(page.locator('#environment-package-feedback')).toContainText('選んだ環境.zip に環境パッケージを書き出しました');
+ const signature=await page.evaluate(async()=>{
+  const handle=await (await navigator.storage.getDirectory()).getFileHandle('選んだ環境.zip');
+  return [...new Uint8Array(await (await handle.getFile()).slice(0,4).arrayBuffer())];
+ });
+ expect(signature).toEqual([0x50,0x4b,3,4]);expect(requests).toHaveLength(1);expect(downloads).toHaveLength(0);
+});
+
+test('Windows Dock uses the application save dialog and treats cancel as a normal result',async({page})=>{
+ let saves=0;const downloads:string[]=[],exports:string[]=[];
+ page.on('download',download=>downloads.push(download.suggestedFilename()));
+ page.on('request',request=>{if(new URL(request.url()).pathname==='/api/environment/export')exports.push(request.url());});
+ await page.route('**/api/environment',async route=>{
+  const response=await route.fetch();
+  await route.fulfill({response,json:{...await response.json(),nativeSaveAvailable:true}});
+ });
+ await page.route('**/api/environment/export/save',async route=>{
+  expect(route.request().method()).toBe('POST');
+  expect(Object.keys(route.request().postDataJSON()).sort()).toEqual(['expectedGeneration','expectedRevision','theme']);
+  saves++;await route.fulfill({json:{saved:saves===2}});
+ });
+ await page.goto('/dock');await expect(page.locator('#transport')).toHaveText('接続済み');await page.locator('#environment-package-open').click();
+ await page.locator('#environment-package-export').click();await expect(page.locator('#environment-package-feedback')).toContainText('キャンセルしました');
+ await page.locator('#environment-package-export').click();await expect(page.locator('#environment-package-feedback')).toContainText('選んだ保存先');
+ expect(saves).toBe(2);expect(downloads).toHaveLength(0);expect(exports).toHaveLength(0);
+});
 
 test('environment ZIP restores settings and assets while saved cast stays in its own preview',async({page,context})=>{
  test.setTimeout(150000);const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
@@ -33,7 +85,7 @@ test('environment ZIP restores settings and assets while saved cast stays in its
  await page.locator('#preset-select').selectOption('__new__');await page.locator('#preset-name').fill('保存した環境');await page.locator('#preset-save').click();
  await expect(page.locator('#preset-dialog')).not.toBeVisible();await expect(page.locator('#preset-select')).toHaveValue('保存した環境.json');
  await page.locator('#environment-package-open').click();const archive=await downloadEnvironment(page);
- await expect(page.locator('#environment-package-feedback')).toContainText('書き出しました');await page.locator('#environment-package-close').click();
+ await expect(page.locator('#environment-package-feedback')).toContainText('ダウンロードを開始しました');await page.locator('#environment-package-close').click();
  await page.locator('#camera-fov').fill('29');await page.locator('#camera-fov').press('Tab');await page.locator('#theme').selectOption('light');
  await page.locator('#studio-reset').click();await expect(page.locator('#studio-current')).toHaveText('標準セット');
  await page.locator('#misskey-tag').fill('変更後');await page.locator('#misskey-save').click();await expect(page.locator('#misskey-feedback')).toContainText('保存しました');
@@ -82,7 +134,7 @@ test('an imported absent person keeps an editable original avatar without joinin
  await expect(page.locator('#avatar-apply')).toBeEnabled();await page.locator('#avatar-apply').click();
  await expect(page.locator('#avatar-editor')).not.toBeVisible();
  await page.locator('#environment-package-open').click();const archive=await downloadEnvironment(page);
- await expect(page.locator('#environment-package-feedback')).toContainText('書き出しました');await page.locator('#environment-package-close').click();
+ await expect(page.locator('#environment-package-feedback')).toContainText('ダウンロードを開始しました');await page.locator('#environment-package-close').click();
  const members=unzipSync(archive),manifest=JSON.parse(new TextDecoder().decode(members['entaku.json'])) as EnvironmentPackageManifest;
  expect(manifest.schemaVersion).toBe(2);
  expect(manifest.people.identities.find(person=>person.userId===userId)?.displayName).toBe(displayName);

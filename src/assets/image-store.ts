@@ -1,3 +1,4 @@
+import {prepareImportBatch,type ImportInput} from './import-batch.ts';
 import {createHash,randomUUID} from 'node:crypto';
 import {constants} from 'node:fs';
 import {mkdir,open,lstat,readdir,writeFile,rename,rm} from 'node:fs/promises';
@@ -7,6 +8,7 @@ import {inspectImageSilhouette} from './image-silhouette.ts';
 import {publishContentFile} from './content-files.ts';
 import {checkedDirectory,pathInfo,validateRawPaths} from '../studio/raw-files.ts';
 
+export const IMAGE_STORE_BYTES=512*1024*1024;
 export interface StoredImage extends ImageInfo {
   assetId:string;byteLength:number;contentHash:string;filename:string;originalFilename:boolean;
 }
@@ -115,7 +117,7 @@ export class EditableImageStore {
     changes.sort((a,b)=>(a.index.byteLength-this.indexes.get(a.index.assetId)!.byteLength)-(b.index.byteLength-this.indexes.get(b.index.assetId)!.byteLength));
     for(const item of changes){
       const previous=this.indexes.get(item.index.assetId)!,delta=item.index.byteLength-previous.byteLength;
-      if(delta>0&&total+delta>512*1024*1024){console.warn('ASSET_STORE_FULL: '+item.index.assetId);continue;}
+      if(delta>0&&total+delta>IMAGE_STORE_BYTES){console.warn('ASSET_STORE_FULL: '+item.index.assetId);continue;}
       try{
         // Check again before committing an edit examined earlier in this scan.
         const bytes=await this.readRaw(item.index);if(hash(bytes)!==item.index.contentHash)return fail();
@@ -145,14 +147,13 @@ export class EditableImageStore {
     const identity={contentHash,filename,originalFilename},assetId=imageContentId(identity);
     return {index:{schemaVersion:1,layout:'raw-v1',assetId,byteLength:bytes.length,...identity},bytes,info};
   }
-  async importImages(input:readonly ImageImport[]):Promise<StoredImage[]>{
+  async importImages(input:readonly ImportInput<ImageImport>[]):Promise<StoredImage[]>{
     return this.serial(async()=>{
       if(input.length>256)return fail('ASSET_STORE_FULL');if(!input.length)return [];
-      const prepared:PreparedImage[]=[];for(const image of input)prepared.push(await this.prepare(image));
-      const incoming=new Map(prepared.map(item=>[item.index.assetId,item]));
-      const existing=await this.occupancy(),unique=new Map<string,PreparedImage>(),assigned=new Map<string,string>();
+      const {order,items}=await prepareImportBatch(input,image=>this.prepare(image),({info,index})=>({info,index}),item=>item.index.assetId);
+      const existing=await this.occupancy(),unique=new Map<string,Omit<PreparedImage,'bytes'>>(),assigned=new Map<string,string>();
       let retainedBytes=0;
-      for(const [canonical,item] of incoming){
+      for(const [canonical,{meta:item}] of items){
         let id=canonical;
         for(let attempt=0;existing.has(id);attempt++){
           if(attempt>256)return fail('ASSET_STORE_FULL');
@@ -160,7 +161,7 @@ export class EditableImageStore {
           const sameIdentity=!saved.index||imageContentId(saved.index)===canonical;
           if(sameIdentity&&(!this.dataDirectory||await this.repairable(id,item)))break;
           id=hash('entaku-image-local:'+canonical+':'+(attempt+1));
-          if(incoming.has(id)||unique.has(id))return fail('ASSET_STORE_FULL');
+          if(items.has(id)||unique.has(id))return fail('ASSET_STORE_FULL');
         }
         const previous=existing.get(id);
         if(this.dataDirectory&&previous){
@@ -174,10 +175,13 @@ export class EditableImageStore {
         }
         existing.delete(id);unique.set(id,{...item,index:{...item.index,assetId:id}});assigned.set(canonical,id);
       }
-      const limit=(this.dataDirectory?512:128)*1024*1024;
+      const limit=this.dataDirectory?IMAGE_STORE_BYTES:128*1024*1024;
       if(existing.size+unique.size>256||retainedBytes+[...existing.values()].reduce((sum,item)=>sum+item.size,0)+[...unique.values()].reduce((sum,item)=>sum+item.index.byteLength,0)>limit)return fail('ASSET_STORE_FULL');
-      for(const item of unique.values())await this.publish(item);
-      return prepared.map(item=>{const saved=unique.get(assigned.get(item.index.assetId)!)!;return {...saved.info,...this.publicIndex(saved.index)};});
+      for(const [contentId,localId] of assigned){
+        const {bytes}=await items.get(contentId)!.load();
+        await this.publish({...unique.get(localId)!,bytes});
+      }
+      return order.map(id=>{const saved=unique.get(assigned.get(id)!)!;return {...saved.info,...this.publicIndex(saved.index)};});
     });
   }
   private publicIndex(index:ImageIndex):Omit<StoredImage,keyof ImageInfo>{
@@ -208,7 +212,7 @@ export class EditableImageStore {
   }
   /** A damaged index may be repaired, but never overwrite a valid image whose
    * ownership cannot be established from that index. */
-  private async repairable(id:string,incoming:PreparedImage):Promise<boolean>{
+  private async repairable(id:string,incoming:Pick<PreparedImage,'index'>):Promise<boolean>{
     if(!this.dataDirectory)return false;
     const target=join(this.root(),id);
     if(!await pathInfo(target)){

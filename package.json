@@ -38,6 +38,7 @@
   },
   "dependencies": {
     "@sparkjsdev/spark": "2.4.0",
+    "busboy": "1.6.0",
     "fflate": "0.8.3",
     "imagescript": "4.2.1",
     "mfm-js": "0.28.0",
@@ -47,6 +48,7 @@
     "@phosphor-icons/core": "2.1.1",
     "@playwright/test": "1.65.0",
     "@types/bun": "1.4.4",
+    "@types/busboy": "1.5.4",
     "@types/three": "0.187.0",
     "typescript": "7.0.2"
   }

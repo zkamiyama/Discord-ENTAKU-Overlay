@@ -123,3 +123,16 @@ test('a Studio batch rejects an obstructed destination before publishing and suc
   for(const bundle of expected)for(const file of bundle.files)expect((await restarted.file(bundle.bundleId,file.path)).bytes.length).toBe(file.byteLength);
  }finally{await rm(dir,{recursive:true,force:true});}
 });
+
+test('a staged bundle must still match its admitted identity when reopened for publication',async()=>{
+ const store=new StudioStore();
+ let reads=0;
+ const load=async()=>{
+  const bundle=files();
+  bundle[1]!.bytes[0]=reads++;
+  return {files:bundle};
+ };
+ await expect(store.importBatch([load])).rejects.toThrow('ASSET_SOURCE_CHANGED');
+ expect(reads).toBe(2);
+ expect(await store.list()).toEqual([]);
+});

@@ -114,8 +114,8 @@ test('a timed-out command releases its caller, requests resync, and never resend
  }finally{globalThis.fetch=original;client.disconnect();}
 });
 
-test('request deadlines cover an incomplete response body and transfers use a separate budget',async()=>{
- const {client,sockets}=fixture(10_000,true,10,80),original=globalThis.fetch;
+test('request deadlines cover an incomplete response body while environment transfers remain cancellable',async()=>{
+ const {client,sockets}=fixture(10_000,true,10,20),original=globalThis.fetch;
  let cancelled=false;
  const body=new ReadableStream<Uint8Array>({start(controller){controller.enqueue(new TextEncoder().encode('{'));},cancel(){cancelled=true;}});
  let result='pending';globalThis.fetch=(async()=>new Response(body,{headers:{'Content-Type':'application/json'}})) as unknown as typeof fetch;
@@ -127,7 +127,7 @@ test('request deadlines cover an incomplete response body and transfers use a se
   expect(client.connected).toBe(true);
   let complete!:(response:Response)=>void;globalThis.fetch=(()=>new Promise<Response>(resolve=>{complete=resolve;})) as unknown as typeof fetch;
   let transfer='pending';const imported=client.inspectEnvironment(new File(['zip'],'environment.zip')).then(()=>{transfer='done';});
-  await Bun.sleep(20);expect(transfer).toBe('pending');complete(Response.json({summary:{},revision:1,generation:1}));await imported;
+  await Bun.sleep(45);expect(transfer).toBe('pending');complete(Response.json({summary:{},revision:1,generation:1}));await imported;
   expect(transfer).toBe('done');
  }finally{globalThis.fetch=original;client.disconnect();}
 });
@@ -313,12 +313,32 @@ test('saved environment preview connects to its own stream and never sends comma
   await expect(client.dismissNoteIntroduction(1)).rejects.toThrow('ENVIRONMENT_PREVIEW_READ_ONLY');
   await expect(client.setNoteIntroductionSettings(noteIntroductionSettings,1)).rejects.toThrow('ENVIRONMENT_PREVIEW_READ_ONLY');
   await expect(client.importImage(new Blob())).rejects.toThrow('ENVIRONMENT_PREVIEW_READ_ONLY');
-  await expect(client.exportEnvironment({theme:'dark',expectedRevision:0,expectedGeneration:0})).rejects.toThrow('ENVIRONMENT_PREVIEW_READ_ONLY');
+  await expect(client.prepareEnvironmentDownload({theme:'dark',expectedRevision:0,expectedGeneration:0})).rejects.toThrow('ENVIRONMENT_PREVIEW_READ_ONLY');
   expect(fetches).toBe(0);
  }finally{
   globalThis.fetch=originalFetch;client.disconnect();
   if(originalLocation)Object.defineProperty(globalThis,'location',originalLocation);else Reflect.deleteProperty(globalThis,'location');
  }
+});
+
+test('failed export streams abort the chosen file without committing partial bytes',async()=>{
+ const {client,sockets}=fixture(),originalFetch=globalThis.fetch;
+ let opened=0,closed=0,aborted=0;
+ const output=new WritableStream<Uint8Array>({close(){closed++;},abort(){aborted++;}});
+ const handle={createWritable:async()=>{opened++;return output;}} as unknown as FileSystemFileHandle;
+ const input={theme:'dark' as const,expectedRevision:0,expectedGeneration:0},signal=new AbortController().signal;
+ try{
+  client.connect();synchronize(sockets[0]!);
+  globalThis.fetch=(async()=>Response.json({error:'ENVIRONMENT_BUSY'},{status:503})) as unknown as typeof fetch;
+  await expect(client.exportEnvironmentToFile(input,handle,signal)).rejects.toThrow('ENVIRONMENT_BUSY');
+  expect(opened).toBe(0);
+  globalThis.fetch=(async()=>new Response(new ReadableStream<Uint8Array>({
+   start(controller){controller.enqueue(new Uint8Array([80,75]));},
+   pull(controller){controller.error(new Error('connection lost'));}
+  }))) as unknown as typeof fetch;
+  await expect(client.exportEnvironmentToFile(input,handle,signal)).rejects.toThrow('connection lost');
+  expect(opened).toBe(1);expect(closed).toBe(0);expect(aborted).toBe(1);
+ }finally{globalThis.fetch=originalFetch;client.disconnect();}
 });
 
 test('environment replies cannot outlive their connection or the selected archive',async()=>{

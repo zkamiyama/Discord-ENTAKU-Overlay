@@ -22,4 +22,4 @@ export interface RouteContext {
  misskeyAvatars:MisskeyAvatarCache;
  serial:(work:()=>Promise<Response>,signal?:AbortSignal)=>Promise<Response>;
 }
-export type HttpRoute=(request:Request,url:URL,port:number)=>Promise<Response|undefined>;
+export type HttpRoute=(request:Request,url:URL,port:number,setIdleTimeout?:(seconds:number)=>void)=>Promise<Response|undefined>;

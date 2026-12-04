@@ -6,13 +6,15 @@
       <h3 id="environment-export-title">現在の環境を渡す</h3>
       <p class="hint">この環境の再現に必要な素材をまとめます。出演者名とDiscordのユーザーIDも含みます。標準アイコンは再現プレビュー用で、通常接続ではDiscordの最新画像を使用します。</p>
       <p class="hint">素材は元の名前とフォルダ構成で収録します。旧画像で元の名前が記録されていない場合も、形式に合う拡張子を付けて復元します。</p>
-      <button id="environment-package-export" type="button" data-icon="download-simple" data-label="true" aria-label="現在の環境を書き出す">現在の環境を書き出す</button>
+      <button id="environment-package-export" type="button" data-icon="download-simple" data-label="true" aria-label="保存先を選んで書き出す">保存先を選んで書き出す</button>
+      <button id="environment-package-download" type="button">ブラウザーの設定でダウンロード</button>
+      <p id="environment-package-save-hint" class="hint" hidden>この画面では保存先を選べません。ZIPの保存先はブラウザーのダウンロード設定に従います。</p>
     </section>
     <section aria-labelledby="environment-import-title">
       <h3 id="environment-import-title">環境を読み込む</h3>
       <label for="environment-package-file">環境パッケージのZIP</label>
       <input id="environment-package-file" type="file" accept=".zip,application/zip"/>
-      <p class="hint">内容を確認してから適用できます。ZIPは最大641 MiBです。</p>
+      <p class="hint">内容を確認してから適用できます。大きなZIPを扱うときは、一時フォルダーと保存先の空き容量を確認してください。素材ごとの容量とファイル数は読み込み時に検査します。</p>
     </section>
   </div>
   <section id="environment-package-review" hidden aria-labelledby="environment-review-title">
@@ -22,6 +24,7 @@
     <p class="hint">適用すると、現在の設定と出演者への関連付けを置き換えます。</p>
     <button id="environment-package-apply" type="button" disabled>この環境を適用</button>
   </section>
+  <button id="environment-package-cancel" type="button" hidden>処理を中止</button>
   <p id="environment-package-feedback" role="status" aria-live="polite"></p>
   <section id="environment-package-preview" hidden>
     <h3>適用済みの環境</h3>

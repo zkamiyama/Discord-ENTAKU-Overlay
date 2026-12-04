@@ -1,3 +1,4 @@
+import {prepareImportBatch,type ImportInput} from '../assets/import-batch.ts';
 import { createHash, randomUUID } from 'node:crypto';
 import {constants} from 'node:fs';
 import { mkdir, open, writeFile, rename, rm, lstat, readdir } from 'node:fs/promises';
@@ -143,8 +144,8 @@ export class StudioStore {
   /** A valid newer raw model must survive even if initialize has not accepted
    * it yet. Unknown indexes allow repair only when every surviving file is an
    * exact subset of the incoming snapshot; uncertain ownership fails closed. */
-  private async importSnapshot(id:string,incoming:PreparedBundle,saved:StudioBundle|null):Promise<StudioBundle|null>{
-    if(!this.directory||saved&&studioContentId(saved)!==incoming.bundle.bundleId)return saved;
+  private async importSnapshot(id:string,incoming:StudioBundle,saved:StudioBundle|null):Promise<StudioBundle|null>{
+    if(!this.directory||saved&&studioContentId(saved)!==incoming.bundleId)return saved;
     const target=join(this.root(),id),present=await pathInfo(target);if(!present)return null;
     await checkedDirectory(this.root());await checkedDirectory(target);
     const root=join(target,'files');if(!await pathInfo(root))return saved;
@@ -164,7 +165,7 @@ export class StudioStore {
       }
     };
     await walk('');validateRawPaths(files.map(file=>file.path));
-    const expected=new Map(incoming.bundle.files.map(file=>[file.path,file]));
+    const expected=new Map(incoming.files.map(file=>[file.path,file]));
     const unchanged=files.every(file=>{const match=expected.get(file.path);return match&&match.byteLength===file.bytes.length&&match.hash===hash(file.bytes);});
     if(unchanged)return saved;
     if(!saved)throw new Error('STUDIO_FILE_CORRUPT');
@@ -177,19 +178,18 @@ export class StudioStore {
   }
   /** Import snapshots without overwriting an accepted offline edit. If the
    * canonical ID now belongs to different bytes, reserve a separate local ID. */
-  async importBatch(input:readonly {files:readonly StudioFile[];entry?:string}[]):Promise<StudioBundle[]> {
+  async importBatch(input:readonly ImportInput<{files:readonly StudioFile[];entry?:string}>[]):Promise<StudioBundle[]> {
     if(!input.length)return [];
     if(input.length>32)throw new Error('STUDIO_STORE_FULL');
-    const prepared=input.map(item=>this.prepareFiles(item.files,item.entry));
-    const byContent=new Map(prepared.map(item=>[item.bundle.bundleId,item]));
-    const canonical=new Set(byContent.keys());
+    const {order,items}=await prepareImportBatch(input,item=>this.prepareFiles(item.files,item.entry),item=>item.bundle,bundle=>bundle.bundleId);
+    const canonical=new Set(items.keys());
     const existing=new Map((await this.stored(canonical)).map(b=>[b.bundleId,b]));
-    const unique=new Map<string,PreparedBundle>(),assigned=new Map<string,string>();
-    for(const [contentId,item] of byContent){
+    const unique=new Map<string,StudioBundle>(),assigned=new Map<string,string>();
+    for(const [contentId,{meta:bundle}] of items){
       let localId=contentId;
       for(let attempt=1;;attempt++){
         const saved=existing.get(localId)??await this.bundle(localId).catch(()=>null);
-        const current=await this.importSnapshot(localId,item,saved);
+        const current=await this.importSnapshot(localId,bundle,saved);
         if(!current||studioContentId(current)===contentId)break;
         existing.set(localId,current);
         // Alias IDs are still 64 hex digits, but are independent of the bytes.
@@ -198,11 +198,14 @@ export class StudioStore {
         if(canonical.has(localId)||unique.has(localId))throw new Error('STUDIO_STORE_FULL');
       }
       existing.delete(localId);
-      unique.set(localId,{bundle:{...item.bundle,bundleId:localId},files:item.files});assigned.set(contentId,localId);
+      unique.set(localId,{...bundle,bundleId:localId});assigned.set(contentId,localId);
     }
-    if(existing.size+unique.size>32||[...existing.values()].reduce((sum,bundle)=>sum+bundle.byteLength,0)+[...unique.values()].reduce((sum,item)=>sum+item.bundle.byteLength,0)>MAX_STUDIO_STORE_BYTES)throw new Error('STUDIO_STORE_FULL');
-    for(const item of unique.values())await this.publish(item);
-    return prepared.map(item=>structuredClone(unique.get(assigned.get(item.bundle.bundleId)!)!.bundle));
+    if(existing.size+unique.size>32||[...existing.values()].reduce((sum,bundle)=>sum+bundle.byteLength,0)+[...unique.values()].reduce((sum,item)=>sum+item.byteLength,0)>MAX_STUDIO_STORE_BYTES)throw new Error('STUDIO_STORE_FULL');
+    for(const [contentId,localId] of assigned){
+      const {files}=await items.get(contentId)!.load();
+      await this.publish({bundle:unique.get(localId)!,files});
+    }
+    return order.map(id=>structuredClone(unique.get(assigned.get(id)!)!));
   }
   private prepareFiles(input:readonly StudioFile[],requested?:string):PreparedBundle {
     if (!input.length || input.length > 256) throw new Error('STUDIO_FILE_LIMIT');

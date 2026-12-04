@@ -2,7 +2,6 @@ import {parseRenderReport} from './render-report.ts';
 import {StatePublisher} from '../contracts/state-stream.ts';
 import {WorkQueue} from './work-queue.ts';
 import {MAX_SOCKET_BACKPRESSURE_BYTES} from './payload-limits.ts';
-import {GAUSSIAN_LIMITS} from '../assets/gaussian-profile.ts';
 import {headers,json} from './http.ts';
 import {statusRoutes} from './routes/status.ts';
 import {assetRoutes} from './routes/assets.ts';
@@ -15,15 +14,13 @@ import {MisskeyStream} from '../misskey/stream.ts';
 import {NoteIntroductionFeed} from '../note-introduction/feed.ts';
 import {noteIntroductionRoutes} from './routes/note-introduction.ts';
 import {misskeyRoutes} from './routes/misskey.ts';
-import {environmentRoutes} from './routes/environment.ts';
+import {environmentRoutes,type EnvironmentNativeSave} from './routes/environment.ts';
 import {EnvironmentService} from './environment-service.ts';
-import {ENVIRONMENT_LIMITS} from '../environment/types.ts';
 import {PresetStore} from '../presets/store.ts';
 import { DiagnosticJournal } from '../diagnostics/journal.ts';
 import { ProviderRecording } from '../diagnostics/recording.ts';
 import type { RenderReport,ReplayControl,ReplayStatus,RuntimeDiagnostics } from '../contracts/diagnostics.ts';
 import { StudioStore } from '../studio/store.ts';
-import { MAX_STUDIO_UNPACKED_BYTES } from '../studio/manifest.ts';
 import { VERSION } from '../version.ts';
 import { AvatarStore } from '../assets/store.ts';
 import type { ServerWebSocket } from 'bun';
@@ -46,6 +43,7 @@ export interface ServerOptions {
   noteIntroduction?:NoteIntroductionFeed;
   misskeyAvatarFetch?:typeof fetch;
   avatarStore?: AvatarStore;
+  environmentNativeSave?:EnvironmentNativeSave;
   studioStore?: StudioStore;
   presets?: PresetStore;
   settingsStore?: SettingsStore;
@@ -143,9 +141,10 @@ export function startServer(options: ServerOptions) {
     socket.data.frame=sendEncoded(socket,packet.full())?packet.frame:undefined;
   };
   const context={options,now,settings,environment,studioStore,customAssets,presets,avatars,recording,vcChat,misskey,misskeyStream,noteIntroduction,misskeyAvatars,diagnostic,broadcast,serial};
-  const routes=[statusRoutes(context),misskeyRoutes(context),noteIntroductionRoutes(context),environmentRoutes(context),assetRoutes(context),commandRoute(context)];
+  const packageShutdown=new AbortController();
+  const routes=[statusRoutes(context),misskeyRoutes(context),noteIntroductionRoutes(context),environmentRoutes(context,packageShutdown.signal,options.environmentNativeSave),assetRoutes(context),commandRoute(context)];
   const server = Bun.serve<SocketData>({
-    hostname: '127.0.0.1', port: options.port, maxRequestBodySize: Math.max(MAX_STUDIO_UNPACKED_BYTES,GAUSSIAN_LIMITS.archiveBytes,GAUSSIAN_LIMITS.unpackedBytes,ENVIRONMENT_LIMITS.archiveBytes) + 1024*1024,
+    hostname: '127.0.0.1', port: options.port, maxRequestBodySize: Number.MAX_SAFE_INTEGER,
     async fetch(request, server) {
       if(stopping)return json({error:'SERVER_STOPPING'},503);
       if (!validHost(request, server.port!)) return json({ error: 'HOST_REJECTED' }, 403);
@@ -157,7 +156,7 @@ export function startServer(options: ServerOptions) {
         if(environmentPreview&&!environment.status().previewAvailable)return json({error:'ENVIRONMENT_PREVIEW_UNAVAILABLE'},409);
         return server.upgrade(request, { data: { environmentPreview,messages: 0, windowStart: performance.now() } }) ? undefined : json({ error: 'UPGRADE_REQUIRED' }, 400);
       }
-      for(const route of routes){const response=await route(request,url,server.port!);if(response)return response;}
+      for(const route of routes){const response=await route(request,url,server.port!,seconds=>server.timeout(request,seconds));if(response)return response;}
       if (request.method === 'GET' && url.pathname === '/favicon.ico') return new Response(null, { status: 204 });
       if (request.method === 'GET' && url.pathname === '/') return Response.redirect(`http://127.0.0.1:${server.port}/dock`, 302);
       const asset = options.assets[url.pathname];
@@ -209,7 +208,7 @@ export function startServer(options: ServerOptions) {
     urls: { overlay: `http://127.0.0.1:${server.port}/overlay`, dock: `http://127.0.0.1:${server.port}/dock` },
     stop():Promise<void> {
       return stopped??=(async()=>{
-        stopping=true;offEvents();offChat();offChatChanges();offMisskey();offIntroduction();misskeyAvatars.dispose();noteIntroduction.dispose();misskeyStream?.stop();clearInterval(timer);
+        stopping=true;packageShutdown.abort();offEvents();offChat();offChatChanges();offMisskey();offIntroduction();misskeyAvatars.dispose();noteIntroduction.dispose();misskeyStream?.stop();clearInterval(timer);
         const drained=mutations.close();
         for(const socket of clients)closeSocket(socket,1001,'SHUTDOWN');
         try{await server.stop(true);}finally{await drained;misskeyStream?.dispose();misskey.dispose();}

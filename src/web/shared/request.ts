@@ -4,9 +4,9 @@ export class RequestTimeoutError extends Error {
 
 /** A deadline releases the caller even when work ignores cancellation. Resources
  * returned after ownership expires are disposed instead of being published. */
-export async function runWithDeadline<T>(operation:(signal:AbortSignal)=>Promise<T>,timeoutMs:number,parent?:AbortSignal,discard?:(value:T)=>void):Promise<T>{
+export async function runWithDeadline<T>(operation:(signal:AbortSignal)=>Promise<T>,timeoutMs:number|null,parent?:AbortSignal,discard?:(value:T)=>void):Promise<T>{
  const timeout=new AbortController(),signal=parent?AbortSignal.any([parent,timeout.signal]):timeout.signal;
- const timer=setTimeout(()=>timeout.abort(new RequestTimeoutError()),timeoutMs);
+ const timer=timeoutMs===null?undefined:setTimeout(()=>timeout.abort(new RequestTimeoutError()),timeoutMs);
  let owned:{value:T}|undefined,delivered=false;
  let onAbort!:()=>void;
  const cancelled=new Promise<never>((_,reject)=>{
@@ -33,7 +33,7 @@ export async function runWithDeadline<T>(operation:(signal:AbortSignal)=>Promise
 }
 
 /** Bound fetching and body consumption together. No request is retried here. */
-export function readWithDeadline<T>(url:string,init:RequestInit,read:(response:Response,signal:AbortSignal)=>Promise<T>,timeoutMs:number,discard?:(value:T)=>void):Promise<T>{
+export function readWithDeadline<T>(url:string,init:RequestInit,read:(response:Response,signal:AbortSignal)=>Promise<T>,timeoutMs:number|null,discard?:(value:T)=>void):Promise<T>{
  return runWithDeadline(async signal=>{
   const response=await fetch(url,{...init,signal});
   if(signal.aborted){void response.body?.cancel().catch(()=>{});signal.throwIfAborted();}

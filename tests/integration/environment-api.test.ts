@@ -8,6 +8,7 @@ import type {EnvironmentInspection} from '../../src/environment/types.ts';
 import {capturePreset} from '../../src/presets/schema.ts';
 import {demoEvents} from '../../src/replay/demo.ts';
 import {startServer} from '../../src/server/app.ts';
+import type {EnvironmentNativeSave} from '../../src/server/routes/environment.ts';
 import {SettingsStore} from '../../src/storage/settings-store.ts';
 import {defaultSettings} from '../../src/storage/settings-schema.ts';
 import {StudioStore} from '../../src/studio/store.ts';
@@ -19,11 +20,11 @@ const turn=async(predicate:()=>boolean)=>{
  while(!predicate()&&performance.now()<end)await Bun.sleep(5);
  expect(predicate()).toBe(true);
 };
-function fixture(){
+function fixture(environmentNativeSave?:EnvironmentNativeSave){
  const engine=new AppEngine({source:'demo',serverEpoch:'environment-api'});
  for(const event of demoEvents())engine.apply(event);
  const settings=new SettingsStore(null,defaultSettings()),avatars=new AvatarStore(),studios=new StudioStore();
- const app=startServer({engine,settingsStore:settings,avatarStore:avatars,studioStore:studios,misskeyStream:null,assets:{},port:0,now:()=>3500});
+ const app=startServer({environmentNativeSave,engine,settingsStore:settings,avatarStore:avatars,studioStore:studios,misskeyStream:null,assets:{},port:0,now:()=>3500,tick:()=>{}});
  const origin=`http://127.0.0.1:${app.server.port}`;
  const post=(path:string,body:unknown)=>fetch(origin+path,{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
  const upload=(path:string,bytes:Uint8Array,fields:Record<string,string>={})=>{
@@ -173,4 +174,44 @@ test('only one environment operation is admitted while ordinary reads remain res
   release();expect((await exporting).status).toBe(200);
   expect((await f.post('/api/environment/export',request)).status).toBe(200);
  }finally{release();await exporting;await f.app.stop();}
+});
+
+test('a browser download ticket is single-use and the raw ZIP can be reviewed and applied',async()=>{
+ const f=fixture(),request={theme:'system',expectedRevision:f.engine.currentRevision,expectedGeneration:0};
+ try{
+  const result=await fetch(f.origin+'/api/environment/export',{method:'POST',headers:{Origin:f.origin,'Content-Type':'application/json','X-Entaku-Download':'browser'},body:JSON.stringify(request)});
+  expect(result.status).toBe(200);
+  const {url}=await result.json();expect(url).toMatch(/^\/api\/environment\/download\/[a-f0-9-]{36}$/);
+  expect((await f.post('/api/environment/export',request)).status).toBe(503);
+  expect((await fetch(f.origin+url,{headers:{'Sec-Fetch-Site':'cross-site'}})).status).toBe(403);
+  const download=await fetch(f.origin+url),bytes=await download.arrayBuffer();
+  expect(download.status).toBe(200);expect(download.headers.get('Content-Disposition')).toContain('attachment');
+  expect((await fetch(f.origin+url)).status).toBe(404);
+  const headers={Origin:f.origin,'Content-Type':'application/zip'};
+  const inspect=await fetch(f.origin+'/api/environment/inspect',{method:'POST',headers,body:bytes});
+  expect(inspect.status).toBe(200);const reviewed=await inspect.json() as EnvironmentInspection;
+  expect(reviewed.summary.archiveBytes).toBe(bytes.byteLength);
+  expect((await fetch(f.origin+'/api/environment/import',{method:'POST',headers,body:bytes})).status).toBe(422);
+  const applied=await fetch(f.origin+'/api/environment/import',{method:'POST',headers:{...headers,'X-Entaku-SHA256':reviewed.summary.sha256,
+   'X-Entaku-Revision':String(reviewed.revision),'X-Entaku-Generation':String(reviewed.generation)},body:bytes});
+  expect(applied.status).toBe(200);expect(f.settings.generation).toBe(1);
+ }finally{await f.app.stop();}
+});
+
+test('native save rejects caller paths, handles cancellation and rechecks after the chooser',async()=>{
+ let choice:'cancel'|'save'|'edit'='cancel',opened=0,saved=0;
+ const selected={path:'D:\\配信\\円卓.entaku.zip',overwrite:false} as const;
+ const f=fixture({available:true,
+  choose:async()=>{opened++;if(choice==='edit')f.engine.control({type:'mode',mode:'HOLD'},f.engine.currentRevision,3500);return choice==='cancel'?null:selected;},
+  save:async(destination,blob)=>{expect(destination).toBe(selected);expect(new Uint8Array(await blob.slice(0,2).arrayBuffer())).toEqual(new Uint8Array([80,75]));saved++;},
+ });
+ const route='/api/environment/export/save',request={theme:'dark',expectedRevision:f.engine.currentRevision,expectedGeneration:0};
+ try{
+  expect(await (await fetch(f.origin+'/api/environment')).json()).toMatchObject({nativeSaveAvailable:true});
+  expect((await fetch(f.origin+route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request)})).status).toBe(403);
+  expect((await f.post(route,{...request,path:'C:\\my.zip'})).status).toBe(422);expect(opened).toBe(0);
+  expect(await (await f.post(route,request)).json()).toEqual({saved:false});expect(saved).toBe(0);
+  choice='save';expect(await (await f.post(route,request)).json()).toEqual({saved:true});expect(saved).toBe(1);
+  choice='edit';expect((await f.post(route,request)).status).toBe(409);expect(saved).toBe(1);
+ }finally{await f.app.stop();}
 });
