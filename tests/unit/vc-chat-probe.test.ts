@@ -14,9 +14,9 @@ function fixture(response:unknown={evt:'MESSAGE_CREATE'},log?:(line:string)=>voi
  const dispatch=(p:any)=>{for(const f of listeners)f(p);};
  return {probe,rpc,lines,requests,dispatch,listeners};
 }
-test('probe is inert unless the environment flag is exactly 1',()=>{
- for(const flag of [undefined,'','0','true'])expect(createVcChatProbe({log:()=>{throw Error();}},{ENTAKU_PROBE_VC_CHAT:flag})).toBeUndefined();
- expect(createVcChatProbe({log:()=>{}},{ENTAKU_PROBE_VC_CHAT:'1'})).toBeInstanceOf(VcChatProbe);
+test('probe defaults to enabled; explicit disable and invalid flags remain inert',()=>{
+ for(const flag of ['','0','true'])expect(createVcChatProbe({log:()=>{throw Error();}},{ENTAKU_PROBE_VC_CHAT:flag})).toBeUndefined();
+ for(const env of [{},{ENTAKU_PROBE_VC_CHAT:'1'}])expect(createVcChatProbe({log:()=>{}},env)).toBeInstanceOf(VcChatProbe);
 });
 test('server VC selection only; history prints presence and count, never contents',async()=>{
  const f=fixture();f.probe.start(f.rpc,null);f.probe.start(f.rpc,{id:'200',type:3});expect(f.requests).toHaveLength(0);
@@ -106,12 +106,31 @@ test('shape mode exposes forward structures and correlates live history without 
  expect(lines.join('\n')).not.toMatch(/PRIVATE_|SECRET_|OLD_|private\.example|987654321012345678|123456789012345678|234567890123456789|345678901234567890/);
  p.dispose();p.inspectLiveHistory({...selection,messages:[raw]});expect(lines.filter(l=>l.includes(' SHAPE {'))).toHaveLength(4);
 });
-test('shape diagnostics are opt-in and reject foreign-channel messages',async()=>{
+test('shape diagnostics can be disabled explicitly and reject foreign-channel messages',async()=>{
  const f=fixture(),lines:string[]=[];
- const p=createVcChatProbe({utcNow:()=>1000,log:l=>lines.push(l),metadataOnly:true},{ENTAKU_PROBE_VC_CHAT:'1'})!;
+ const p=createVcChatProbe({utcNow:()=>1000,log:l=>lines.push(l),metadataOnly:true},{ENTAKU_PROBE_VC_CHAT:'1',ENTAKU_PROBE_VC_CHAT_SHAPE:'0'})!;
  p.start(f.rpc,selection);await Bun.sleep(0);f.dispatch(event());p.inspectLiveHistory({...selection,messages:[event().data.message]});
  expect(lines.some(l=>l.includes(' SHAPE '))).toBe(false);p.dispose();
  const shaped=createVcChatProbe({utcNow:()=>1000,log:l=>lines.push(l)},{ENTAKU_PROBE_VC_CHAT:'1',ENTAKU_PROBE_VC_CHAT_SHAPE:'1'})!;
  shaped.start(f.rpc,selection);await Bun.sleep(0);f.dispatch(event('201','foreign'));f.dispatch(event('200','conflict','101','201'));
  expect(lines.filter(l=>l.includes(' SHAPE {'))).toHaveLength(0);shaped.dispose();
+});
+
+test('default live probe emits redacted shape without environment variables; raw text requires opt-in',async()=>{
+ for(const [env,shape,text] of [
+  [{},true,false],
+  [{ENTAKU_PROBE_VC_CHAT:'1'},true,false],
+  [{ENTAKU_PROBE_VC_CHAT_SHAPE:'0'},false,false],
+  [{ENTAKU_PROBE_VC_CHAT_TEXT:'1'},false,true],
+  [{ENTAKU_PROBE_VC_CHAT_TEXT:'1',ENTAKU_PROBE_VC_CHAT_SHAPE:'1'},true,false],
+ ] as const){
+  const f=fixture(),lines:string[]=[];
+  const p=createVcChatProbe({utcNow:()=>1000,log:l=>lines.push(l)},env)!;
+  p.start(f.rpc,selection);await Bun.sleep(0);f.dispatch(event('200','PRIVATE_BODY'));
+  const output=lines.join('\n');
+  expect(output.includes(' SHAPE {')).toBe(shape);
+  expect(output.includes('PRIVATE_BODY')).toBe(text);
+  expect(output.includes('tester')).toBe(text);
+  p.dispose();
+ }
 });

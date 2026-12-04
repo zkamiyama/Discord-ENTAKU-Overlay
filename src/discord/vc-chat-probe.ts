@@ -183,5 +183,12 @@ export class VcChatProbe {
  dispose():void {++this.connection;this.off?.();this.off=null;this.channel=null;this.pendingVerified=0;this.seen.clear();this.shapeRows.clear();}
 }
 export function createVcChatProbe(options?:VcChatProbeOptions,env:Record<string,string|undefined>=process.env):VcChatProbe|undefined{
- return env.ENTAKU_PROBE_VC_CHAT==='1'?new VcChatProbe({...options,shape:options?.shape??env.ENTAKU_PROBE_VC_CHAT_SHAPE==='1',discordVersion:options?.discordVersion??env.ENTAKU_PROBE_DISCORD_VERSION}):undefined;
+ // Live diagnostics are on by default, but raw message text is never the default.
+ const enabled=env.ENTAKU_PROBE_VC_CHAT;
+ if(enabled!==undefined&&enabled!=='1')return undefined;
+ const rawText=env.ENTAKU_PROBE_VC_CHAT_TEXT==='1';
+ const shapeFlag=env.ENTAKU_PROBE_VC_CHAT_SHAPE;
+ const shape=options?.shape??(shapeFlag===undefined?!rawText:shapeFlag==='1');
+ return new VcChatProbe({...options,shape,metadataOnly:options?.metadataOnly??!rawText,
+  discordVersion:options?.discordVersion??env.ENTAKU_PROBE_DISCORD_VERSION});
 }

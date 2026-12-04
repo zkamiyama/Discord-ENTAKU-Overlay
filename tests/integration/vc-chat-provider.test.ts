@@ -58,13 +58,15 @@ test('rejected chat subscription does not stop voice; moving VC and reconnecting
  }finally{await p.stop();await peer.close();}
 });
 
-test('default production chat delivers IPC posts independently of camera events without probe or additional scopes',async()=>{
- const previous=process.env.ENTAKU_PROBE_VC_CHAT;delete process.env.ENTAKU_PROBE_VC_CHAT;
- const peer=await mock(false),events:ProviderEvent[]=[];
- const p=new IpcVoiceProvider({clientId:'123',authenticate:async()=>{},clear(){}},e=>events.push(e),undefined,[peer.path]);
+test('default production chat and redacted probe share IPC posts independently of camera events without additional scopes',async()=>{
+ const flags=['ENTAKU_PROBE_VC_CHAT','ENTAKU_PROBE_VC_CHAT_SHAPE','ENTAKU_PROBE_VC_CHAT_TEXT'] as const;
+ const previous=flags.map(flag=>process.env[flag]);for(const flag of flags)delete process.env[flag];
+ const peer=await mock(false),events:ProviderEvent[]=[],lines:string[]=[];
+ const p=new IpcVoiceProvider({clientId:'123',authenticate:async()=>{},clear(){}},e=>events.push(e),undefined,[peer.path],{log:l=>lines.push(l)});
  try{
   p.start();await until(()=>p.vcChat.snapshot().status==='live'&&p.vcChat.snapshot().deletions===true);
-  expect(p.chatProbeSummary()).toBeUndefined();expect(p.vcChat.snapshot().messages[0]?.content).toBe('TEST_MESSAGE');
+  expect(p.chatProbeSummary()).toMatchObject({enabled:true,subscription:'success'});expect(p.vcChat.snapshot().messages[0]?.content).toBe('TEST_MESSAGE');
+  expect(lines.some(l=>l.includes(' SHAPE {'))).toBe(true);expect(lines.join('\n')).not.toMatch(/TEST_MESSAGE|test-user|PRIVATE_HISTORY_BODY/);
   expect(peer.requests.filter(r=>r.evt==='MESSAGE_CREATE')).toHaveLength(1);
   peer.dispatch('MESSAGE_UPDATE',{channel_id:'200',message:{id:'100',content:'EDITED',edited_timestamp:new Date().toISOString()}});
   await until(()=>p.vcChat.snapshot().messages[0]?.content==='EDITED');
@@ -81,5 +83,5 @@ test('default production chat delivers IPC posts independently of camera events 
   expect(JSON.stringify(events)).not.toMatch(/TEST_MESSAGE|EDITED/);
   peer.move();await until(()=>p.vcChat.snapshot().channelId==='201'&&p.vcChat.snapshot().status==='live');
   expect(p.vcChat.snapshot().messages.every(m=>m.channelId==='201')).toBe(true);
- }finally{await p.stop();await peer.close();if(previous===undefined)delete process.env.ENTAKU_PROBE_VC_CHAT;else process.env.ENTAKU_PROBE_VC_CHAT=previous;}
+ }finally{await p.stop();await peer.close();flags.forEach((flag,i)=>{const value=previous[i];if(value===undefined)delete process.env[flag];else process.env[flag]=value;});}
 });
