@@ -7,8 +7,9 @@ import {capturePreset,validatePreset} from '../presets/schema.ts';
 import {presetPreferences,type SettingsSnapshot} from '../storage/settings-schema.ts';
 import type {SettingsStore} from '../storage/settings-store.ts';
 import {createEnvironmentPreview} from '../environment/preview.ts';
+import {withEnvironmentWorkspace} from '../environment/workspace.ts';
 import {environmentHash} from '../environment/archive.ts';
-import {collectEnvironmentPackage,inspectEnvironmentPackage,publishEnvironmentSnapshot,exportEnvironmentPackage} from '../environment/package.ts';
+import {collectEnvironmentPackage,inspectEnvironmentPackage,publishEnvironmentSnapshot,exportEnvironmentPackage,writeEnvironmentPackage} from '../environment/package.ts';
 import {ENVIRONMENT_LIMITS,validateEnvironmentPeople,type EnvironmentExportRequest,type EnvironmentImportRequest,
   type EnvironmentImportResult,type EnvironmentInspection,type EnvironmentPerson,type EnvironmentStatus,type EnvironmentVersion} from '../environment/types.ts';
 import {VERSION} from '../version.ts';
@@ -77,9 +78,13 @@ export class EnvironmentService {
     if(!engine)return null;
     engine.tick(now);return this.decorate(engine.snapshot(now));
   }
-  async export(request:EnvironmentExportRequest):Promise<Uint8Array> {
+  checkExport(request:EnvironmentExportRequest):()=>void {
     const check=this.guard(request);
     if(!['system','light','dark'].includes(request.theme))throw new Error('ENVIRONMENT_REQUEST_INVALID');
+    return check;
+  }
+  private async collectExport(request:EnvironmentExportRequest,check:()=>void,directory:string,signal?:AbortSignal) {
+    check();
     const snapshot=this.engine.snapshot(),settings=this.saved(),preset=capturePreset(snapshot,request.theme);
     // Before the first voice snapshot, AppEngine still owns its unbound default
     // allocator. Keep the saved seating when re-exporting an offline restart.
@@ -123,42 +128,61 @@ export class EnvironmentService {
     for(const result of fetched)if(result.status==='rejected')throw result.reason;
     check();
     const content=await collectEnvironmentPackage({appVersion:VERSION,createdAt:new Date().toISOString(),preset,misskey:settings.misskey,noteIntroduction:settings.noteIntroduction,people},
-      {studios:this.studios,avatars:this.avatars},extraImages);
+      {studios:this.studios,avatars:this.avatars},extraImages,directory,signal);
     check();
-    const bytes=await exportEnvironmentPackage(content);check();return bytes;
+    return content;
   }
-  async inspect(bytes:Uint8Array):Promise<EnvironmentInspection> {
-    const {summary}=await inspectEnvironmentPackage(bytes);
+  async export(request:EnvironmentExportRequest):Promise<Uint8Array> {
+    const check=this.checkExport(request);
+    return withEnvironmentWorkspace(async directory=>{
+      const bytes=await exportEnvironmentPackage(await this.collectExport(request,check,directory));check();return bytes;
+    });
+  }
+  async writeExport(request:EnvironmentExportRequest,write:(chunk:Uint8Array)=>Promise<void>,signal:AbortSignal):Promise<void> {
+    const version=this.checkExport(request);
+    const check=()=>{signal.throwIfAborted();version();};
+    await withEnvironmentWorkspace(async directory=>{
+      await writeEnvironmentPackage(await this.collectExport(request,check,directory,signal),write,signal);
+    });
+    check();
+  }
+  async inspect(bytes:Uint8Array|Blob,signal?:AbortSignal):Promise<EnvironmentInspection> {
+    const summary=await withEnvironmentWorkspace(async directory=>(await inspectEnvironmentPackage(bytes,directory,signal)).summary);
+    signal?.throwIfAborted();
     const record={revision:this.engine.currentRevision,generation:this.settings.generation,context:this.engine.settingsContextVersion};
     this.inspected.delete(summary.sha256);
     if(this.inspected.size>=8)this.inspected.delete(this.inspected.keys().next().value!);
     this.inspected.set(summary.sha256,record);
     return {summary,revision:record.revision,generation:record.generation};
   }
-  async import(bytes:Uint8Array,request:EnvironmentImportRequest):Promise<EnvironmentImportResult> {
-    const check=this.guard(request);
+  async import(bytes:Uint8Array|Blob,request:EnvironmentImportRequest,signal?:AbortSignal):Promise<EnvironmentImportResult> {
+    const version=this.guard(request);
+    const check=()=>{signal?.throwIfAborted();version();};
+    check();
     if(typeof request.sha256!=='string'||!/^[a-f0-9]{64}$/.test(request.sha256))throw new Error('ENVIRONMENT_REQUEST_INVALID');
-    if(await environmentHash(bytes)!==request.sha256)throw new Error('ENVIRONMENT_PACKAGE_CHANGED');
+    if(await environmentHash(bytes,signal)!==request.sha256)throw new Error('ENVIRONMENT_PACKAGE_CHANGED');
     check();
     const inspection=this.inspected.get(request.sha256);
     if(!inspection)throw new Error('ENVIRONMENT_INSPECTION_REQUIRED');
     if(inspection.context!==this.engine.settingsContextVersion)throw new Error('ENVIRONMENT_CONTEXT_CHANGED');
     if(inspection.revision!==request.expectedRevision)throw new Error('REVISION_CONFLICT');
     if(inspection.generation!==request.expectedGeneration)throw new Error('SETTINGS_CONFLICT');
-    const {content,summary}=await inspectEnvironmentPackage(bytes);
-    if(summary.sha256!==request.sha256)throw new Error('ENVIRONMENT_PACKAGE_CHANGED');
-    check();
-    const local=await publishEnvironmentSnapshot(content,{studios:this.studios,avatars:this.avatars});
-    check();
-    const before=this.saved(),preset=validatePreset(local.preset);
-    preset.studio.revision=before.studio.revision+1;
-    this.engine.applyPreset(preset,request.expectedRevision,this.now(),()=>{
-      const source=this.engine.source,session=this.engine.currentSession();
-      this.settings.commit({...before,studio:preset.studio,avatarProfiles:preset.avatarProfiles,preferences:presetPreferences(preset),
-        misskey:content.manifest.misskey,environment:local.people,noteIntroduction:content.manifest.noteIntroduction??before.noteIntroduction},
-      session&&source!=='replay'?{source,session}:undefined);
+    return withEnvironmentWorkspace(async directory=>{
+      const {content,summary}=await inspectEnvironmentPackage(bytes,directory,signal);
+      if(summary.sha256!==request.sha256)throw new Error('ENVIRONMENT_PACKAGE_CHANGED');
+      check();
+      const local=await publishEnvironmentSnapshot(content,{studios:this.studios,avatars:this.avatars},signal);
+      check();
+      const before=this.saved(),preset=validatePreset(local.preset);
+      preset.studio.revision=before.studio.revision+1;
+      this.engine.applyPreset(preset,request.expectedRevision,this.now(),()=>{
+        const source=this.engine.source,session=this.engine.currentSession();
+        this.settings.commit({...before,studio:preset.studio,avatarProfiles:preset.avatarProfiles,preferences:presetPreferences(preset),
+          misskey:content.manifest.misskey,environment:local.people,noteIntroduction:content.manifest.noteIntroduction??before.noteIntroduction},
+        session&&source!=='replay'?{source,session}:undefined);
+      });
+      this.inspected.delete(request.sha256);
+      return {summary,theme:preset.theme,generation:this.settings.generation,previewAvailable:true};
     });
-    this.inspected.delete(request.sha256);
-    return {summary,theme:preset.theme,generation:this.settings.generation,previewAvailable:true};
   }
 }

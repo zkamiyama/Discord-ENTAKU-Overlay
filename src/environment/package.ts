@@ -1,22 +1,28 @@
-import {mkdtemp,rm} from 'node:fs/promises';
+import {open,writeFile} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
+import {requireEnvironmentSpace,withEnvironmentWorkspace} from './workspace.ts';
 import {join} from 'node:path';
 import {AvatarStore,imageContentId,validateImageFilename} from '../assets/store.ts';
+import {IMAGE_STORE_BYTES} from '../assets/image-store.ts';
 import {inspectImage} from '../assets/image.ts';
 import {gaussianContentId} from '../assets/gaussian-store.ts';
 import {isGaussianProfile,isMeshProfile,isImageProfile} from '../assets/avatar-profile.ts';
-import {safeGaussianPath,gaussianFileByteLimit} from '../assets/gaussian-profile.ts';
+import {GAUSSIAN_LIMITS,safeGaussianPath,gaussianFileByteLimit} from '../assets/gaussian-profile.ts';
 import {StudioStore,studioContentId} from '../studio/store.ts';
-import {MAX_GLB_BYTES,safeStudioPath} from '../studio/manifest.ts';
+import {MAX_GLB_BYTES,MAX_STUDIO_UNPACKED_BYTES,MAX_STUDIO_STORE_BYTES,safeStudioPath} from '../studio/manifest.ts';
 import {validatePreset,type ParameterPreset} from '../presets/schema.ts';
 import {validateMisskeySettings} from '../misskey/settings.ts';
 import {validateNoteIntroductionSettings} from '../note-introduction/settings.ts';
-import {environmentHash,packEnvironmentArchive,unpackEnvironmentArchive} from './archive.ts';
+import {environmentByteLength,environmentHash,packEnvironmentArchive,openEnvironmentArchive,writeEnvironmentArchive,environmentArchiveSize} from './archive.ts';
 import {validateEnvironmentPaths} from './paths.ts';
 import {ENVIRONMENT_LIMITS as limits,validateEnvironmentPeople,type EnvironmentConfiguration,type EnvironmentFileReference,type EnvironmentImageReference,type EnvironmentPeople,type EnvironmentPackageManifest,type EnvironmentPackageSummary} from './types.ts';
 
 export interface EnvironmentStores {studios:StudioStore;avatars:AvatarStore}
-export interface EnvironmentContent {manifest:EnvironmentPackageManifest;blobs:Map<string,Uint8Array>}
+type Source=Uint8Array|Blob;
+export interface EnvironmentContent<T extends Source=Uint8Array> {manifest:EnvironmentPackageManifest;blobs:Map<string,T>}
+type Package=EnvironmentContent<Source>;
+const bytesOf=async(source:Source)=>source instanceof Uint8Array?source:new Uint8Array(await source.arrayBuffer());
 const encode=(value:unknown)=>new TextEncoder().encode(JSON.stringify(value,null,2));
 const validHash=(value:unknown):value is string=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 const fail=(code='MANIFEST_INVALID'):never=>{throw new Error(`ENVIRONMENT_${code}`);};
@@ -94,22 +100,29 @@ function manifest(value:unknown):EnvironmentPackageManifest {
   for(const asset of studios)for(const file of asset.files)addCap(file.blob,MAX_GLB_BYTES);
   for(const asset of gaussians)for(const file of asset.files)addCap(file.blob,gaussianFileByteLimit(file.path));
   const used=new Set(caps.keys());
-  let total=0;
   const blobs=v.blobs.map(item=>{
     const b=shape(item,['sha256','byteLength']);
     if(!validHash(b.sha256)||typeof b.byteLength!=='number'||!Number.isSafeInteger(b.byteLength)||b.byteLength<0||b.byteLength>(caps.get(b.sha256)??limits.ordinaryFileBytes))return fail('FILE_TOO_LARGE');
-    total+=b.byteLength;if(total>limits.unpackedBytes)return fail('ARCHIVE_TOO_LARGE');
     return {sha256:b.sha256,byteLength:b.byteLength};
   }).sort((a,b)=>a.sha256.localeCompare(b.sha256));
   sameSet(blobs.map(b=>b.sha256),used);
   const clean:EnvironmentPackageManifest={schemaVersion:v.schemaVersion,kind:'entaku-environment',...config,images,...(imageFiles?{imageFiles}:{}),studios,gaussians,blobs};
   const size=encode(clean).length;if(size>limits.manifestBytes)return fail('MANIFEST_TOO_LARGE');
-  if(total+size>limits.unpackedBytes)return fail('ARCHIVE_TOO_LARGE');
   const members=archiveReferences(clean),sizes=new Map(blobs.map(b=>[b.sha256,b.byteLength]));
   if(members.size+1>limits.files)return fail('FILE_LIMIT');
   validateEnvironmentPaths(['entaku.json',...members.keys()]);
-  // v2 includes every physical source path, even when several paths share bytes.
-  let physical=size;for(const hash of members.values()){physical+=sizes.get(hash)!;if(physical>limits.unpackedBytes)return fail('ARCHIVE_TOO_LARGE');}
+  // Each store validates one bundle in memory. Enforce its existing budget
+  // before materializing even the first file, counting repeated logical paths.
+  const bundleBytes=(files:EnvironmentFileReference[])=>files.reduce((sum,file)=>sum+sizes.get(file.blob)!,0);
+  const studioSizes=studios.map(studio=>bundleBytes(studio.files));
+  const gaussianSizes=gaussians.map(gaussian=>bundleBytes(gaussian.files));
+  if(studioSizes.some(size=>size>MAX_STUDIO_UNPACKED_BYTES))throw new Error('STUDIO_ARCHIVE_TOO_LARGE');
+  if(gaussianSizes.some(size=>size>GAUSSIAN_LIMITS.unpackedBytes))throw new Error('GAUSSIAN_ARCHIVE_TOO_LARGE');
+  // A package that cannot fit even an empty store cannot be applied.
+  const sum=(values:number[])=>values.reduce((total,n)=>total+n,0);
+  if(sum(studioSizes)>MAX_STUDIO_STORE_BYTES)throw new Error('STUDIO_STORE_FULL');
+  if(sum(gaussianSizes)>GAUSSIAN_LIMITS.storeBytes)throw new Error('GAUSSIAN_STORE_FULL');
+  if(sum((imageFiles?.map(file=>file.blob)??images).map(hash=>sizes.get(hash)!))>IMAGE_STORE_BYTES)throw new Error('ASSET_STORE_FULL');
   return clean;
 }
 /** The manifest alone declares the complete archive. No member is blindly
@@ -123,17 +136,25 @@ function archiveReferences(m:EnvironmentPackageManifest):Map<string,string>{
   return files;
 }
 /** Structural closure and actual hashes are checked again at each public boundary. */
-async function validateContent(input:EnvironmentContent):Promise<EnvironmentContent> {
+async function validateContent<T extends Source>(input:EnvironmentContent<T>,signal?:AbortSignal):Promise<EnvironmentContent<T>> {
   if(!input||!(input.blobs instanceof Map))return fail();
   const clean=manifest(input.manifest),blobs=new Map(input.blobs);
   sameSet([...blobs.keys()],new Set(clean.blobs.map(b=>b.sha256)));
   for(const b of clean.blobs){
     const bytes=blobs.get(b.sha256);
-    if(!(bytes instanceof Uint8Array)||bytes.length!==b.byteLength||await environmentHash(bytes)!==b.sha256)return fail('BLOB_CORRUPT');
+    if(!bytes||environmentByteLength(bytes)!==b.byteLength||await environmentHash(bytes,signal)!==b.sha256)return fail('BLOB_CORRUPT');
   }
   return {manifest:clean,blobs};
 }
-const assetFiles=(files:readonly EnvironmentFileReference[],content:EnvironmentContent)=>files.map(f=>({path:f.path,bytes:content.blobs.get(f.blob)!}));
+async function assetFiles(files:readonly EnvironmentFileReference[],content:Package,signal?:AbortSignal){
+  const result=[];
+  signal?.throwIfAborted();
+  for(const file of files){
+    result.push({path:file.path,bytes:await bytesOf(content.blobs.get(file.blob)!)});
+    signal?.throwIfAborted();
+  }
+  return result;
+}
 function verifyFileIds(actual:readonly {path:string;hash:string}[],expected:readonly EnvironmentFileReference[]):void {
   const byPath=new Map(actual.map(f=>[f.path,f.hash]));
   if(byPath.size!==expected.length||expected.some(f=>byPath.get(f.path)!==f.blob))return fail('ASSET_ID_MISMATCH');
@@ -153,29 +174,33 @@ function remapPreset(preset:ParameterPreset,ids:AssetIds):ParameterPreset{
 function remapPeople(people:EnvironmentPeople,ids:AssetIds):EnvironmentPeople{
   return {...people,identities:people.identities.map(person=>person.iconAssetId?{...person,iconAssetId:ids.images.get(person.iconAssetId)??person.iconAssetId}:person)};
 }
-async function importAssets(content:EnvironmentContent,stores:EnvironmentStores):Promise<AssetIds> {
+async function importAssets(content:Package,stores:EnvironmentStores,signal?:AbortSignal):Promise<AssetIds> {
   const m=content.manifest,ids=emptyIds();
   const imageFiles:Array<{assetId:string;blob:string;filename?:string;originalFilename?:boolean}>=m.imageFiles??m.images.map(assetId=>({assetId,blob:assetId}));
-  const images=await stores.avatars.importImages(imageFiles.map(file=>({bytes:content.blobs.get(file.blob)!,...(file.filename===undefined?{}:{filename:file.filename,originalFilename:file.originalFilename})})));
-  for(const [index,file] of imageFiles.entries()){
-    const actual=images[index]!;
+  const images=await stores.avatars.importImages(imageFiles.map(file=>async()=>{
+    signal?.throwIfAborted();
+    return {bytes:await bytesOf(content.blobs.get(file.blob)!),...(file.filename===undefined?{}:{filename:file.filename,originalFilename:file.originalFilename})};
+  }));
+  for(const [i,file] of imageFiles.entries()){
+    const actual=images[i]!;
     if(actual.contentHash!==file.blob||imageContentId(actual)!==file.assetId||(file.filename!==undefined&&(actual.filename!==file.filename||actual.originalFilename!==file.originalFilename)))return fail('ASSET_ID_MISMATCH');
     ids.images.set(file.assetId,actual.assetId);
   }
-  const studios=await stores.studios.importBatch(m.studios.map(s=>({files:assetFiles(s.files,content),entry:s.entry})));
-  for(const [index,s] of m.studios.entries()){
-    const actual=studios[index]!;
+  const studios=await stores.studios.importBatch(m.studios.map(s=>async()=>({files:await assetFiles(s.files,content,signal),entry:s.entry})));
+  for(const [i,s] of m.studios.entries()){
+    const actual=studios[i]!;
     if(studioContentId(actual)!==s.bundleId||actual.entry!==s.entry)return fail('ASSET_ID_MISMATCH');
     verifyFileIds(actual.files,s.files);ids.studios.set(s.bundleId,actual.bundleId);
   }
-  const gaussians=await stores.avatars.gaussian.importBatch(m.gaussians.map(g=>assetFiles(g.files,content)));
-  for(const [index,g] of m.gaussians.entries()){
-    const actual=gaussians[index]!;
-    if(gaussianContentId(actual)!==g.assetId)return fail('ASSET_ID_MISMATCH');verifyFileIds(actual.files,g.files);ids.gaussians.set(g.assetId,actual.assetId);
+  const gaussians=await stores.avatars.gaussian.importBatch(m.gaussians.map(g=>()=>assetFiles(g.files,content,signal)));
+  for(const [i,g] of m.gaussians.entries()){
+    const actual=gaussians[i]!;
+    if(gaussianContentId(actual)!==g.assetId)return fail('ASSET_ID_MISMATCH');
+    verifyFileIds(actual.files,g.files);ids.gaussians.set(g.assetId,actual.assetId);
   }
   return ids;
 }
-async function validateStored(content:EnvironmentContent,stores:EnvironmentStores,ids:AssetIds):Promise<ParameterPreset> {
+async function validateStored(content:Package,stores:EnvironmentStores,ids:AssetIds):Promise<ParameterPreset> {
   const m=content.manifest,preset=remapPreset(m.preset,ids);
   for(const id of m.images)await stores.avatars.get(ids.images.get(id)??id);
   for(const s of m.studios){
@@ -198,29 +223,40 @@ async function validateStored(content:EnvironmentContent,stores:EnvironmentStore
   await stores.avatars.validateProfiles(profiles,stores.studios);
   return {...preset,avatarProfiles:profiles};
 }
-async function validateDetached(content:EnvironmentContent):Promise<void> {
+async function validateDetached(content:Package,signal?:AbortSignal):Promise<void> {
   // Disk-backed validation uses the production quotas (the safe-mode memory
   // image store is intentionally smaller) and never writes to the live stores.
-  const directory=await mkdtemp(join(tmpdir(),'entaku-environment-check-'));
-  try{
+  await withEnvironmentWorkspace(async directory=>{
+    const sizes=new Map(content.manifest.blobs.map(b=>[b.sha256,b.byteLength]));
+    const m=content.manifest;
+    const refs=[...(m.imageFiles?.map(f=>f.blob)??m.images),...m.studios.flatMap(b=>b.files.map(f=>f.blob)),...m.gaussians.flatMap(b=>b.files.map(f=>f.blob))];
+    await requireEnvironmentSpace(directory,refs.reduce((sum,ref)=>sum+sizes.get(ref)!,0));
     const stores:EnvironmentStores={studios:new StudioStore(directory),avatars:new AvatarStore(directory)};
-    await stores.studios.initialize();await stores.avatars.initialize();const ids=await importAssets(content,stores);await validateStored(content,stores,ids);
-  }finally{await rm(directory,{recursive:true,force:true});}
+    await stores.studios.initialize();await stores.avatars.initialize();const ids=await importAssets(content,stores,signal);await validateStored(content,stores,ids);
+  });
 }
 
 /** Collect only active references, keeping each bundle's original paths and
  * immutable Gaussian manifest. Per-person calibration stays in the preset. */
-export async function collectEnvironmentPackage(input:EnvironmentConfiguration,stores:EnvironmentStores,extraImages:ReadonlyMap<string,Uint8Array>=new Map()):Promise<EnvironmentContent> {
+export function collectEnvironmentPackage(input:EnvironmentConfiguration,stores:EnvironmentStores,extraImages?:ReadonlyMap<string,Uint8Array>):Promise<EnvironmentContent>;
+export function collectEnvironmentPackage(input:EnvironmentConfiguration,stores:EnvironmentStores,extraImages:ReadonlyMap<string,Uint8Array>,directory:string,signal?:AbortSignal):Promise<Package>;
+export async function collectEnvironmentPackage(input:EnvironmentConfiguration,stores:EnvironmentStores,extraImages:ReadonlyMap<string,Uint8Array>=new Map(),directory?:string,signal?:AbortSignal):Promise<Package> {
   shape(input,['appVersion','createdAt','preset','misskey','people','noteIntroduction']);
-  const config=configuration(input),required=references(config),blobs=new Map<string,Uint8Array>();
+  const config=configuration(input),required=references(config),blobs=new Map<string,Source>();
   config.preset.avatarProfiles=await stores.avatars.validateProfiles(config.preset.avatarProfiles,stores.studios);
   if(required.images.size>256||required.studios.size>32||required.gaussians.size>128)return fail('FILE_LIMIT');
   if([...extraImages.keys()].some(id=>!required.images.has(id)))return fail('REFERENCE_MISMATCH');
-  let total=0;
   const add=async(id:string,bytes:Uint8Array)=>{
     if(!(bytes instanceof Uint8Array)||bytes.length>limits.fileBytes)return fail('FILE_TOO_LARGE');
-    if(!blobs.has(id)){if(blobs.size+2>limits.files)return fail('FILE_LIMIT');total+=bytes.length;if(total>limits.unpackedBytes)return fail('ARCHIVE_TOO_LARGE');}
-    if(!validHash(id)||await environmentHash(bytes)!==id)return fail('BLOB_CORRUPT');if(!blobs.has(id))blobs.set(id,bytes);
+    signal?.throwIfAborted();
+    if(!validHash(id)||await environmentHash(bytes,signal)!==id)return fail('BLOB_CORRUPT');
+    if(blobs.has(id))return;
+    if(blobs.size+2>limits.files)return fail('FILE_LIMIT');
+    if(directory){
+      await requireEnvironmentSpace(directory,bytes.byteLength);
+      const path=join(directory,id);
+      await writeFile(path,bytes,{flag:'wx',mode:0o600});blobs.set(id,Bun.file(path));
+    }else blobs.set(id,bytes);
   };
   const ids=emptyIds(),imagesByContent=new Map<string,EnvironmentImageReference>();
   for(const id of [...required.images].sort()){
@@ -250,33 +286,67 @@ export async function collectEnvironmentPackage(input:EnvironmentConfiguration,s
     const contentId=gaussianContentId(asset);ids.gaussians.set(id,contentId);gaussiansByContent.set(contentId,{assetId:contentId,files});
   }
   config.preset=remapPreset(config.preset,ids);config.people=remapPeople(config.people,ids);
-  const content=await validateContent({manifest:{schemaVersion:2,kind:'entaku-environment',...config,images,imageFiles,studios,gaussians:[...gaussiansByContent.values()],blobs:[...blobs].map(([sha256,bytes])=>({sha256,byteLength:bytes.length}))},blobs});
-  await validateDetached(content);return content;
+  const content=await validateContent({manifest:{schemaVersion:2,kind:'entaku-environment',...config,images,imageFiles,studios,gaussians:[...gaussiansByContent.values()],blobs:[...blobs].map(([sha256,bytes])=>({sha256,byteLength:environmentByteLength(bytes)}))},blobs},signal);
+  await validateDetached(content,signal);return content;
 }
 
-export async function exportEnvironmentPackage(input:EnvironmentContent):Promise<Uint8Array> {
-  const content=await validateContent(input),files=new Map<string,Uint8Array>([['entaku.json',encode(content.manifest)]]);
+async function environmentArchiveFiles(input:Package,signal?:AbortSignal):Promise<Map<string,Source>> {
+  const content=await validateContent(input,signal),files=new Map<string,Source>([['entaku.json',encode(content.manifest)]]);
   for(const [path,hash] of archiveReferences(content.manifest))files.set(path,content.blobs.get(hash)!);
-  return packEnvironmentArchive(files);
+  return files;
 }
 
-export async function inspectEnvironmentPackage(bytes:Uint8Array):Promise<{content:EnvironmentContent;summary:EnvironmentPackageSummary}> {
-  const files=await unpackEnvironmentArchive(bytes),raw=files.get('entaku.json');if(!raw)return fail('MANIFEST_MISSING');
+export async function exportEnvironmentPackage(input:Package):Promise<Uint8Array> {
+  return packEnvironmentArchive(await environmentArchiveFiles(input));
+}
+
+export async function writeEnvironmentPackage(input:Package,write:(chunk:Uint8Array)=>Promise<void>,signal?:AbortSignal):Promise<void> {
+  const files=await environmentArchiveFiles(input,signal);
+  await requireEnvironmentSpace(tmpdir(),environmentArchiveSize(files));
+  await writeEnvironmentArchive(files,write);
+}
+
+type Inspection<T extends Source>={content:EnvironmentContent<T>;summary:EnvironmentPackageSummary};
+export function inspectEnvironmentPackage(bytes:Source):Promise<Inspection<Uint8Array>>;
+export function inspectEnvironmentPackage(bytes:Source,directory:string,signal?:AbortSignal):Promise<Inspection<Source>>;
+export async function inspectEnvironmentPackage(bytes:Source,directory?:string,signal?:AbortSignal):Promise<Inspection<Source>> {
+  signal?.throwIfAborted();
+  const archive=await openEnvironmentArchive(bytes,signal);
+  if(!archive.sizes.has('entaku.json'))return fail('MANIFEST_MISSING');
+  const raw=await archive.read('entaku.json');
   let value:unknown;try{value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(raw));}catch{return fail();}
-  const clean=manifest(value),wanted=archiveReferences(clean),blobs=new Map<string,Uint8Array>();
-  sameSet([...files.keys()],new Set(['entaku.json',...wanted.keys()]));
+  const m=manifest(value),wanted=archiveReferences(m),blobs=new Map<string,Source>();
+  sameSet([...archive.sizes.keys()],new Set(['entaku.json',...wanted.keys()]));
+  const sizes=new Map(m.blobs.map(b=>[b.sha256,b.byteLength]));
+  for(const [path,hash] of wanted)if(archive.sizes.get(path)!==sizes.get(hash))return fail('BLOB_CORRUPT');
+  if(directory)await requireEnvironmentSpace(directory,m.blobs.reduce((sum,b)=>sum+b.byteLength,0));
   for(const [path,hash] of wanted){
-    const data=files.get(path)!;
-    // Check every physical copy, including duplicate logical references.
-    if(await environmentHash(data)!==hash)return fail('BLOB_CORRUPT');
-    if(!blobs.has(hash))blobs.set(hash,data);
+    signal?.throwIfAborted();
+    if(directory){
+      // Only a validated SHA-256 becomes a filename. Identical logical files
+      // still undergo independent length, CRC and digest verification.
+      const filename=join(directory,hash);
+      const output=blobs.has(hash)?undefined:await open(filename,'wx',0o600);
+      const digest=createHash('sha256');
+      try{
+        await archive.write(path,async chunk=>{
+          signal?.throwIfAborted();digest.update(chunk);
+          if(output)await output.writeFile(chunk);
+        });
+      }finally{await output?.close();}
+      if(digest.digest('hex')!==hash)return fail('BLOB_CORRUPT');
+      if(output)blobs.set(hash,Bun.file(filename));
+    }else{
+      const data=await archive.read(path);
+      if(await environmentHash(data)!==hash)return fail('BLOB_CORRUPT');
+      if(!blobs.has(hash))blobs.set(hash,data);
+    }
   }
-  const content=await validateContent({manifest:clean,blobs});
-  await validateDetached(content);
-  const m=content.manifest;
-  return {content,summary:{appVersion:m.appVersion,createdAt:m.createdAt,sha256:await environmentHash(bytes),archiveBytes:bytes.length,
-    unpackedBytes:[...files.values()].reduce((total,data)=>total+data.length,0),
-    counts:{studioBundles:m.studios.length,images:m.images.length,gaussians:m.gaussians.length,people:m.people.identities.length,files:files.size},theme:m.preset.theme}};
+  const content={manifest:m,blobs};
+  await validateDetached(content,signal);
+  return {content,summary:{appVersion:m.appVersion,createdAt:m.createdAt,sha256:await environmentHash(bytes,signal),archiveBytes:environmentByteLength(bytes),
+    unpackedBytes:[...archive.sizes.values()].reduce((total,size)=>total+size,0),
+    counts:{studioBundles:m.studios.length,images:m.images.length,gaussians:m.gaussians.length,people:m.people.identities.length,files:archive.sizes.size},theme:m.preset.theme}};
 }
 
 /** Publish validated snapshots without replacing edited shared assets. Return
@@ -284,8 +354,8 @@ export async function inspectEnvironmentPackage(bytes:Uint8Array):Promise<{conte
 export async function publishEnvironmentPackage(input:EnvironmentContent,stores:EnvironmentStores):Promise<ParameterPreset> {
   return (await publishEnvironmentSnapshot(input,stores)).preset;
 }
-export async function publishEnvironmentSnapshot(input:EnvironmentContent,stores:EnvironmentStores):Promise<{preset:ParameterPreset;people:EnvironmentPeople}> {
-  const content=await validateContent(input);await validateDetached(content);
-  const ids=await importAssets(content,stores),preset=await validateStored(content,stores,ids);
+export async function publishEnvironmentSnapshot(input:Package,stores:EnvironmentStores,signal?:AbortSignal):Promise<{preset:ParameterPreset;people:EnvironmentPeople}> {
+  const content=await validateContent(input,signal);await validateDetached(content,signal);
+  const ids=await importAssets(content,stores,signal),preset=await validateStored(content,stores,ids);
   return {preset,people:remapPeople(content.manifest.people,ids)};
 }

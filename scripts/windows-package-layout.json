@@ -11,6 +11,8 @@
     "licenses/three-LICENSE.txt": "node_modules/three/LICENSE",
     "licenses/Spark-LICENSE.txt": "node_modules/@sparkjsdev/spark/LICENSE",
     "licenses/Phosphor-LICENSE.txt": "node_modules/@phosphor-icons/core/LICENSE",
+    "licenses/busboy-LICENSE.txt": "node_modules/busboy/LICENSE",
+    "licenses/streamsearch-LICENSE.txt": "node_modules/streamsearch/LICENSE",
     "licenses/fflate-LICENSE.txt": "node_modules/fflate/LICENSE",
     "licenses/ImageScript/LICENSE": "node_modules/imagescript/LICENSE",
     "licenses/ImageScript/THIRD_PARTY_NOTICES.md": "node_modules/imagescript/THIRD_PARTY_NOTICES.md",

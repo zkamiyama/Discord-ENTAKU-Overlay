@@ -12,7 +12,7 @@ import type { StoredImage } from '../../assets/store.ts';
 import type {StoredGaussianAsset} from '../../assets/gaussian-store.ts';
 import {GAUSSIAN_LIMITS,validateGaussianFileSize,type GaussianAvatarManifest} from '../../assets/gaussian-profile.ts';
 import type { AppSnapshot } from '../../contracts/domain.ts';
-import {ENVIRONMENT_LIMITS,type EnvironmentStatus,type EnvironmentInspection,type EnvironmentImportResult,type EnvironmentExportRequest,type EnvironmentImportRequest} from '../../environment/types.ts';
+import type {EnvironmentStatus,EnvironmentInspection,EnvironmentImportResult,EnvironmentExportRequest,EnvironmentImportRequest} from '../../environment/types.ts';
 import {readWithDeadline,RequestTimeoutError} from './request.ts';
 import {validWebBuild} from '../../contracts/web-build.ts';
 import {loadedWebBuild} from './web-build.ts';
@@ -271,7 +271,7 @@ export class StudioClient {
       return result;
     },body!==undefined);
   }
-  private async request<T>(url:string,init:RequestInit,read:(response:Response)=>Promise<T>,mutation=false,timeoutMs=this.requestTimeoutMs):Promise<T>{
+  private async request<T>(url:string,init:RequestInit,read:(response:Response,signal:AbortSignal)=>Promise<T>,mutation=false,timeoutMs:number|null=this.requestTimeoutMs):Promise<T>{
     const lifetime=this.lifetime,signal=lifetime?(init.signal?AbortSignal.any([lifetime.signal,init.signal]):lifetime.signal):init.signal;
     try{
       const result=await readWithDeadline(url,{...init,signal},read,timeoutMs);
@@ -301,28 +301,48 @@ export class StudioClient {
   async environmentStatus(signal?:AbortSignal):Promise<EnvironmentStatus>{
     return this.environmentRequest('/api/environment',{signal},response=>response.json());
   }
-  async exportEnvironment(request:EnvironmentExportRequest,signal?:AbortSignal):Promise<Blob>{
-    return this.environmentRequest('/api/environment/export',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(request),signal},response=>response.blob());
+  private exportRequest(request:EnvironmentExportRequest,signal?:AbortSignal,headers?:Record<string,string>):RequestInit{
+    return {method:'POST',headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(request),signal};
+  }
+  async prepareEnvironmentDownload(request:EnvironmentExportRequest,signal?:AbortSignal):Promise<string>{
+    const init=this.exportRequest(request,signal,{'X-Entaku-Download':'browser'});
+    return this.environmentRequest('/api/environment/export',init,async response=>{
+      const {url}=await response.json();
+      if(typeof url!=='string'||!/^\/api\/environment\/download\/[a-f0-9-]{36}$/.test(url))throw new Error('ENVIRONMENT_REQUEST_INVALID');
+      return url;
+    });
+  }
+  async exportEnvironmentToFile(request:EnvironmentExportRequest,file:FileSystemFileHandle,signal:AbortSignal):Promise<void>{
+    return this.environmentRequest('/api/environment/export',this.exportRequest(request,signal),async (response,owned)=>{
+      if(!response.body)throw new Error('ENVIRONMENT_ARCHIVE_INVALID');
+      // Open the writer only after a successful response. pipeTo aborts the temporary
+      // write on a network or disk failure and closes it only after the final byte.
+      const output=await file.createWritable();
+      await response.body.pipeTo(output,{signal:owned});
+    });
+  }
+  async saveEnvironment(request:EnvironmentExportRequest,signal:AbortSignal):Promise<{saved:boolean}>{
+    return this.environmentRequest('/api/environment/export/save',this.exportRequest(request,signal),response=>response.json());
   }
   async inspectEnvironment(file:File,signal?:AbortSignal):Promise<EnvironmentInspection>{
-    if(file.size>ENVIRONMENT_LIMITS.archiveBytes)throw new Error('ENVIRONMENT_ARCHIVE_TOO_LARGE');
-    const form=new FormData();form.set('archive',file,file.name);
-    return this.environmentRequest('/api/environment/inspect',{method:'POST',body:form,signal},response=>response.json());
+    return this.environmentRequest('/api/environment/inspect',{method:'POST',headers:{'Content-Type':'application/zip'},body:file,signal},response=>response.json());
   }
   async importEnvironment(file:File,request:EnvironmentImportRequest,signal?:AbortSignal):Promise<EnvironmentImportResult>{
-    if(file.size>ENVIRONMENT_LIMITS.archiveBytes)throw new Error('ENVIRONMENT_ARCHIVE_TOO_LARGE');
-    const form=new FormData();form.set('archive',file,file.name);
-    form.set('sha256',request.sha256);form.set('expectedRevision',String(request.expectedRevision));form.set('expectedGeneration',String(request.expectedGeneration));
-    return this.environmentRequest('/api/environment/import',{method:'POST',body:form,signal},response=>response.json());
+    const headers={'Content-Type':'application/zip','X-Entaku-SHA256':request.sha256,
+      'X-Entaku-Revision':String(request.expectedRevision),'X-Entaku-Generation':String(request.expectedGeneration)};
+    return this.environmentRequest('/api/environment/import',{method:'POST',headers,body:file,signal},response=>response.json());
   }
-  private async environmentRequest<T>(url:string,init:RequestInit,read:(response:Response)=>Promise<T>):Promise<T>{
+  private async environmentRequest<T>(url:string,init:RequestInit,read:(response:Response,signal:AbortSignal)=>Promise<T>):Promise<T>{
     if(init.method&&init.method!=='GET')this.assertEditable();
     if(!this.connected||!this.state||!this.stream.ready||!this.lifetime)throw new Error('サーバーとの接続を確認してください');
-    return this.request(url,init,async response=>{
-      const result=response.ok?await read(response):await response.json().catch(()=>({error:'ENVIRONMENT_REQUEST_FAILED'}));
+    // Export can wait for a native dialog and large archives take variable time.
+    // Caller cancellation and the current connection still bound every transfer.
+    const timeoutMs=init.method==='POST'?null:this.requestTimeoutMs;
+    return this.request(url,init,async (response,owned)=>{
+      const result=response.ok?await read(response,owned):await response.json().catch(()=>({error:'ENVIRONMENT_REQUEST_FAILED'}));
       if(!response.ok)throw new Error((result as {error?:string}).error??'ENVIRONMENT_REQUEST_FAILED');
       return result as T;
-    },url.endsWith('/import'),init.method==='POST'?this.transferTimeoutMs:this.requestTimeoutMs);
+    },url.endsWith('/import'),timeoutMs);
   }
   async importStudio(files:readonly File[],entry?:string,signal?:AbortSignal):Promise<StudioBundle>{
     this.assertEditable();

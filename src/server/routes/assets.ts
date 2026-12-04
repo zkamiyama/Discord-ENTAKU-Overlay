@@ -1,8 +1,9 @@
 import {GaussianPlyDataError} from '../../contracts/gaussian-errors.ts';
 import {GAUSSIAN_LIMITS,validateGaussianFileSize} from '../../assets/gaussian-profile.ts';
+import {MAX_STUDIO_UNPACKED_BYTES} from '../../studio/manifest.ts';
 import {unpackStudioZip} from '../../studio/store.ts';
 import {inspectImage,MAX_IMAGE_BYTES} from '../../assets/image.ts';
-import {boundedBytes,boundedText} from '../bounded-body.ts';
+import {boundedBytes,boundedText,boundedFormData} from '../bounded-body.ts';
 import {validOrigin} from '../security.ts';
 import {json,headers,assetErrors} from '../http.ts';
 import type {RouteContext,HttpRoute} from './context.ts';
@@ -29,7 +30,7 @@ export function assetRoutes(context:RouteContext):HttpRoute {
         if(!validOrigin(request,port))return json({error:'ORIGIN_REJECTED'},403);
         if(Number(request.headers.get('content-length')??0)>GAUSSIAN_LIMITS.archiveBytes+1024*1024)return json({error:'GAUSSIAN_ARCHIVE_TOO_LARGE'},413);
         return serial(async()=>{try{
-          const form=await request.formData(),archive=form.get('archive');
+          const form=await boundedFormData(request,GAUSSIAN_LIMITS.archiveBytes+1024*1024,'GAUSSIAN_ARCHIVE_TOO_LARGE'),archive=form.get('archive');
           if(archive instanceof File){if(archive.size>GAUSSIAN_LIMITS.archiveBytes)throw new Error('GAUSSIAN_ARCHIVE_TOO_LARGE');return json(await gaussian.importZip(new Uint8Array(await archive.arrayBuffer())),201);}
           const splat=form.get('splat');if(!(splat instanceof File))throw new Error('GAUSSIAN_SOURCE_REQUIRED');
           validateGaussianFileSize(splat.name,splat.size);
@@ -57,7 +58,7 @@ export function assetRoutes(context:RouteContext):HttpRoute {
         if(!validOrigin(request,port))return json({error:'ORIGIN_REJECTED'},403);
         return serial(async()=>{
           try{
-            const form=await request.formData(),entry=form.get('entry');
+            const form=await boundedFormData(request,MAX_STUDIO_UNPACKED_BYTES+2*1024*1024,'STUDIO_ARCHIVE_TOO_LARGE'),entry=form.get('entry');
             if(entry!==null&&typeof entry!=='string')throw new Error('STUDIO_ENTRY_REQUIRED');
             const archive=form.get('archive');
             let files;
@@ -72,7 +73,7 @@ export function assetRoutes(context:RouteContext):HttpRoute {
               }));
             }
             return json(await studioStore.importFiles(files,entry||undefined),201);
-          }catch(e){const code=e instanceof Error&&/^STUDIO_[A-Z_]+$/.test(e.message)?e.message:'STUDIO_IMPORT_FAILED';return json({error:code},422);}
+          }catch(e){const code=e instanceof Error&&/^STUDIO_[A-Z_]+$/.test(e.message)?e.message:'STUDIO_IMPORT_FAILED';return json({error:code},/TOO_LARGE/.test(code)?413:422);}
         },request.signal);
       }
       if (request.method === 'POST' && url.pathname === '/api/assets') {

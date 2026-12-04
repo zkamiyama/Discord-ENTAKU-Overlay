@@ -1,3 +1,4 @@
+import {prepareImportBatch,type ImportInput} from './import-batch.ts';
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdir,open,writeFile,rename,rm,lstat,readdir} from 'node:fs/promises';
 import {constants} from 'node:fs';
@@ -223,12 +224,11 @@ export class GaussianStore {
   }
   /** Admit the entire batch before writing. A backup may repair damaged content,
    * but a local ID accepted with different bytes must be preserved. */
-  async importBatch(input:readonly (readonly GaussianFile[])[]):Promise<StoredGaussianAsset[]> {
+  async importBatch(input:readonly ImportInput<readonly GaussianFile[]>[]):Promise<StoredGaussianAsset[]> {
     if(!input.length)return [];
     if(input.length>GAUSSIAN_LIMITS.storeAssets)throw new Error('GAUSSIAN_STORE_FULL');
-    const prepared:PreparedGaussianAsset[]=[];
-    for(const files of input)prepared.push(await this.prepareFiles(files));
-    const byContent=new Map(prepared.map(item=>[item.asset.assetId,item])),canonical=new Set(byContent.keys());
+    const {order,items}=await prepareImportBatch(input,files=>this.prepareFiles(files),item=>item.asset,asset=>asset.assetId);
+    const canonical=new Set(items.keys());
     const existing=new Map((await this.stored(canonical)).map(asset=>[asset.assetId,asset]));
     const recovered=new Map<string,StoredGaussianAsset>();
     for(const id of canonical){
@@ -238,25 +238,28 @@ export class GaussianStore {
       if(!saved){saved=await this.recoverRaw(id);if(saved&&gaussianContentId(saved)!==id)recovered.set(id,saved);}
       if(saved&&gaussianContentId(saved)!==id)existing.set(id,saved);
     }
-    const unique=new Map<string,PreparedGaussianAsset>(),assigned=new Map<string,string>();
-    for(const [contentId,item] of byContent){
+    const unique=new Map<string,StoredGaussianAsset>(),assigned=new Map<string,string>();
+    for(const [contentId,{meta:asset}] of items){
       let localId=contentId;
       for(let attempt=1;existing.has(localId)&&gaussianContentId(existing.get(localId)!)!==contentId;attempt++){
         if(attempt>GAUSSIAN_LIMITS.storeAssets)throw new Error('GAUSSIAN_STORE_FULL');
         localId=hash('entaku-gaussian-local:'+contentId+':'+attempt);
         if(canonical.has(localId)||unique.has(localId))throw new Error('GAUSSIAN_STORE_FULL');
       }
-      existing.delete(localId);unique.set(localId,{asset:{...item.asset,assetId:localId},files:item.files});assigned.set(contentId,localId);
+      existing.delete(localId);unique.set(localId,{...asset,assetId:localId});assigned.set(contentId,localId);
     }
-    if(existing.size+unique.size>GAUSSIAN_LIMITS.storeAssets||[...existing.values()].reduce((sum,asset)=>sum+asset.byteLength,0)+[...unique.values()].reduce((sum,item)=>sum+item.asset.byteLength,0)>GAUSSIAN_LIMITS.storeBytes)throw new Error('GAUSSIAN_STORE_FULL');
+    if(existing.size+unique.size>GAUSSIAN_LIMITS.storeAssets||[...existing.values()].reduce((sum,asset)=>sum+asset.byteLength,0)+[...unique.values()].reduce((sum,item)=>sum+item.byteLength,0)>GAUSSIAN_LIMITS.storeBytes)throw new Error('GAUSSIAN_STORE_FULL');
     for(const [id] of unique){const saved=this.assets.get(id);if(saved)await this.assertNoPendingEdit(saved);}
     for(const asset of recovered.values()){
       const target=join(this.root(),asset.assetId);await directoryPath(target);
       for(const file of asset.files)verify(await bounded(await sourcePath(join(target,'files'),file.path),gaussianFileByteLimit(file.path)),file);
       await publishContentFile(join(target,'asset.json'),encodeIndex(asset));this.assets.set(asset.assetId,asset);this.raw.add(asset.assetId);
     }
-    for(const item of unique.values())await this.publish(item);
-    return prepared.map(item=>structuredClone(unique.get(assigned.get(item.asset.assetId)!)!.asset));
+    for(const [contentId,localId] of assigned){
+      const {files}=await items.get(contentId)!.load();
+      await this.publish({asset:unique.get(localId)!,files});
+    }
+    return order.map(id=>structuredClone(unique.get(assigned.get(id)!)!));
   }
   private async prepareFiles(input:readonly GaussianFile[]):Promise<PreparedGaussianAsset>{
     if(!input.length||input.length>GAUSSIAN_LIMITS.files)throw new Error('GAUSSIAN_FILE_LIMIT');

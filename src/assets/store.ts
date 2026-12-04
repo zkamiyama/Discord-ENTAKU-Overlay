@@ -1,3 +1,4 @@
+import type {ImportInput} from './import-batch.ts';
 import {type ImageInfo} from './image.ts';
 import {GaussianStore} from './gaussian-store.ts';
 import {GAUSSIAN_LIMITS,type GaussianAvatarProfile} from './gaussian-profile.ts';
@@ -12,7 +13,7 @@ export class AvatarStore {
   constructor(directory:string|null=null){this.images=new EditableImageStore(directory);this.gaussian=new GaussianStore(directory);}
   async initialize():Promise<void>{await this.images.initialize();await this.gaussian.initialize();}
   async importImage(input:Uint8Array,filename?:string):Promise<StoredImage>{return (await this.images.importImages([{bytes:input,...(filename===undefined?{}:{filename})}]))[0]!;}
-  async importImages(input:readonly ImageImport[]):Promise<StoredImage[]>{return this.images.importImages(input);}
+  async importImages(input:readonly ImportInput<ImageImport>[]):Promise<StoredImage[]>{return this.images.importImages(input);}
   async get(assetId:string):Promise<{info:StoredImage;bytes:Uint8Array}>{return this.images.get(assetId);}
   async validateDraft(draft: {kind:'gaussian'} & Record<string,unknown>, studios?:StudioStore): Promise<GaussianAvatarProfile>;
   async validateDraft(draft: {kind:'mesh'} & Record<string,unknown>, studios?:StudioStore): Promise<MeshAvatarProfile>;

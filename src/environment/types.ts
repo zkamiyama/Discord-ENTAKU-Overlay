@@ -4,7 +4,7 @@ import type {MisskeySettings} from '../contracts/misskey.ts';
 import type {NoteIntroductionSettings} from '../contracts/note-introduction.ts';
 
 export const ENVIRONMENT_LIMITS=Object.freeze({
-  archiveBytes:641*1024*1024,unpackedBytes:640*1024*1024,
+  archiveBytes:1025*1024*1024,unpackedBytes:1024*1024*1024,
   fileBytes:GAUSSIAN_LIMITS.sourceFileBytes,ordinaryFileBytes:128*1024*1024,manifestBytes:4*1024*1024,files:4096,
   identities:256,presentPeople:32,
 });
@@ -30,7 +30,7 @@ export interface EnvironmentPackageSummary {
   counts:{studioBundles:number;images:number;gaussians:number;people:number;files:number};
   theme:Theme;
 }
-export interface EnvironmentStatus {generation:number;previewAvailable:boolean;limits:typeof ENVIRONMENT_LIMITS;people?:EnvironmentPeople|null}
+export interface EnvironmentStatus {nativeSaveAvailable?:boolean;generation:number;previewAvailable:boolean;limits:typeof ENVIRONMENT_LIMITS;people?:EnvironmentPeople|null}
 export interface EnvironmentInspection {summary:EnvironmentPackageSummary;revision:number;generation:number}
 export interface EnvironmentImportResult {summary:EnvironmentPackageSummary;theme:Theme;generation:number;previewAvailable:boolean}
 export interface EnvironmentVersion {expectedRevision:number;expectedGeneration:number}
