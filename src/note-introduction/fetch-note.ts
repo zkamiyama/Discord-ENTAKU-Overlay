@@ -8,7 +8,7 @@ export interface NoteIntroductionDependencies {
   setTimeout(callback:()=>void,delay:number):unknown;
   clearTimeout(handle:unknown):void;
 }
-import type {NoteTarget} from './targets.ts';
+import {lastNoteTarget,type NoteTarget} from './targets.ts';
 export {lastNoteTarget,type NoteTarget} from './targets.ts';
 export type FetchedNote=Omit<IntroducedNote,'presentationId'|'sourceMessageId'|'sourceChannelId'|'introducedBy'>&{avatarSource?:MisskeyAvatarSource};
 export const NOTE_INTRODUCTION_FETCH_LIMITS=Object.freeze({responseBytes:1024*1024,timeoutMs:10_000,intervalMs:1000,maxAutomaticRetryMs:3_600_000,textUnits:32768});
