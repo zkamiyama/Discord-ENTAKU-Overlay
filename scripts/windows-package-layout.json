@@ -3,7 +3,6 @@
   "copied": {
     "Start-Demo.cmd": "scripts/Start-Demo.cmd",
     "Start-Live.cmd": "scripts/Start-Live.cmd",
-    "START-HERE.md": "docs/windows-start-here.md",
     "LICENSE": "LICENSE",
     "THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
     "licenses/Bun-LICENSE.md": "licenses/Bun-LICENSE.md",

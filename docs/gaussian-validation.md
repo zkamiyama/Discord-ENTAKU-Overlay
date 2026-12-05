@@ -134,7 +134,7 @@ bun run package:windows
 bun run verify:package
 ```
 
-現在の配布ZIPはWindows x64 baselineのexe、起動用CMD、起動案内、ライセンス、ビルド情報、SHA-256に限定します。検査ではファイルの一覧とハッシュを照合します。ソースとサンプルは配布ZIPに含めません。組込みWeb素材の配信は単独起動試験、合成素材の検査は3DGS試験で確認します。`BUILD-INFO.json`へ元コミットを記録します。配布ZIPはCIの`entaku-windows-development`に保存します。
+現在の配布ZIPはWindows x64 baselineのexe、起動用CMD、ライセンス、ビルド情報、SHA-256に限定します。検査ではファイルの一覧とハッシュを照合します。ソースとサンプルは配布ZIPに含めません。組込みWeb素材の配信は単独起動試験、合成素材の検査は3DGS試験で確認します。`BUILD-INFO.json`へ元コミットを記録します。配布ZIPはCIの`entaku-windows-development`に保存します。
 
 ## 実GPUとOBSでの確認手順
 

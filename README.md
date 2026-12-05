@@ -31,7 +31,7 @@ v0.1.7の正式版は[最新の正式版](https://github.com/zkamiyama/Discord-E
 2. ZIPをすべて展開します。
 3. 展開先に `ENTAKU-Overlay.exe`、`Start-Demo.cmd`、`Start-Live.cmd` があれば準備完了です。
 
-Windows用ZIPには実行ファイル、起動用CMD、短い起動案内、ライセンス、ビルド情報とハッシュだけを収録します。Web素材とランタイムはexeに内蔵しています。ソースコードと開発資料は同じReleaseのSource codeから取得できます。サンプル素材はソースから生成します。`data/`は配布ZIPに含めず、通常起動時に作成します。
+Windows用ZIPには実行ファイル、起動用CMD、ライセンス、ビルド情報とハッシュだけを収録します。Web素材とランタイムはexeに内蔵しています。ソースコードと開発資料は同じReleaseのSource codeから取得できます。サンプル素材はソースから生成します。`data/`は配布ZIPに含めず、通常起動時に作成します。
 
 公開済みのプレリリースがまだない場合は、[GitHub ActionsのCI一覧](https://github.com/zkamiyama/Discord-ENTAKU-Overlay/actions/workflows/ci.yml)からWindowsのcheckジョブが成功した実行の `entaku-windows-development` を取得できます。Artifactsは14日間保存され、GitHubへのサインインが必要な場合があります。外側のZIPの中に配布ZIPがあるので、さらに展開してください。CI全体に失敗がある実行は自動公開の対象になりません。
 

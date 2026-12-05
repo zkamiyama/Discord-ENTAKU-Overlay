@@ -50,7 +50,7 @@ class PublisherTests(unittest.TestCase):
         self.checksum.write_text(f'{p.digest(self.archive)}  {self.archive.name}\n')
 
     def test_extra_or_missing_file_even_with_valid_checksums(self):
-        for kwargs in ({'extra':'source/src/cli.ts'}, {'extra':'data/settings.sqlite'}, {'omit':'LICENSE'}):
+        for kwargs in ({'extra':'source/src/cli.ts'}, {'extra':'data/settings.sqlite'}, {'extra':'START-HERE.md'}, {'omit':'LICENSE'}):
             with self.subTest(kwargs=kwargs):
                 self.write_package(**kwargs)
                 with self.assertRaisesRegex(RuntimeError, 'PACKAGE_LAYOUT_INVALID'):
