@@ -29,6 +29,17 @@ test('missed frames and epoch changes require a full snapshot without corrupting
  expect(d.delta).toBeUndefined();expect(receiver.accept(JSON.parse(d.full()))?.serverEpoch).toBe('new-epoch');
  expect(receiver.accept(JSON.parse(c.full()))).toBeNull();
 });
+
+test('manual overview selection reaches connected and reconnecting clients',()=>{
+ const sender=new StatePublisher(),receiver=new StateReceiver(),state=make();
+ receiver.accept(JSON.parse(sender.publish(state).full()));
+ const selected={...state,mode:'HOLD' as const,decision:{...state.decision,manualOverview:true}};
+ const frame=sender.publish(selected),delta=JSON.parse(frame.delta!);
+ expect(receiver.accept({...delta,changes:{decision:{...selected.decision,manualOverview:'true'}}})).toBeNull();
+ expect(receiver.accept(delta)?.decision.manualOverview).toBe(true);
+ expect(new StateReceiver().accept(JSON.parse(frame.full()))?.decision.manualOverview).toBe(true);
+ expect(receiver.accept(JSON.parse(sender.publish(state).delta!))).toEqual(json(state));
+});
 test('configuration is sent only after revision changes; invalid field changes are rejected',()=>{
  const sender=new StatePublisher(),receiver=new StateReceiver(),state=make();
  receiver.accept(JSON.parse(sender.publish(state).full()));

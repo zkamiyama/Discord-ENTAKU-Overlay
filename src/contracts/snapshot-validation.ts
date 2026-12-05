@@ -45,7 +45,7 @@ function camera(v:unknown):boolean {
   optional(v.safetyReason,string)&&optional(v.foregroundUserId,id)&&optional(v.visibilityReason,string);
 }
 function decision(v:unknown):boolean {
- return record(v)&&shot(v.shot)&&string(v.reason)&&boolean(v.changed)&&nonnegative(v.holdRemainingMs)&&
+ return record(v)&&shot(v.shot)&&string(v.reason)&&boolean(v.changed)&&nonnegative(v.holdRemainingMs)&&optional(v.manualOverview,boolean)&&
   optional(v.phase,x=>oneOf(x,['STABLE','START_PENDING','END_CONFIRMING','END_GRACE','MANUAL','UNAVAILABLE']))&&
   optional(v.pendingShot,shot)&&optional(v.switchAtMs,number)&&optional(v.leaderUserId,id)&&optional(v.dialogue,d=>
    record(d)&&(d.pair===null||Array.isArray(d.pair)&&d.pair.length===2&&d.pair.every(id))&&

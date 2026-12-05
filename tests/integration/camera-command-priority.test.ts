@@ -20,7 +20,7 @@ function fixture(){
  return {engine,app,post,release,started};
 }
 
-for(const command of [{type:'mode',mode:'HOLD'},{type:'wide'},{type:'single',userId:'100'}] as const){
+for(const command of [{type:'mode',mode:'HOLD'},{type:'wide'},{type:'overview'},{type:'single',userId:'100'}] as const){
  test(`on-air ${command.type} takes effect while an older studio transaction is waiting`,async()=>{
   const f=fixture(),pending=f.post({type:'studio-reset',requestId:'slow-studio'});
   try{
@@ -30,6 +30,7 @@ for(const command of [{type:'mode',mode:'HOLD'},{type:'wide'},{type:'single',use
    expect(response.status).toBe(200);expect(await response.json()).toMatchObject({ok:true,revision:1});
    const state=f.engine.snapshot();
    if(command.type==='mode')expect(state.mode).toBe('HOLD');
+   else if(command.type==='overview')expect(state).toMatchObject({mode:'HOLD',decision:{manualOverview:true},camera:{shot:{kind:'WIDE',userIds:[]},transition:'MOVE'}});
    else expect(state.camera.shot).toEqual(command.type==='wide'?{kind:'WIDE',userIds:[]}:{kind:'SINGLE',userIds:['100']});
    // A duplicate acknowledges the same operation without renewing a manual lease.
    expect((await f.post(urgent)).status).toBe(200);expect(f.engine.currentRevision).toBe(1);

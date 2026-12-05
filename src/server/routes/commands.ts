@@ -63,6 +63,7 @@ export function commandRoute(context:RouteContext):HttpRoute {
           else if(c.type==='seat-move')engine.control({type:'seat-move',userId:c.userId,slotIndex:c.slotIndex},c.expectedRevision,current);
           else if(c.type==='moderators')engine.control({type:'moderators',userIds:c.userIds},c.expectedRevision,current);
           else if(c.type==='wide')engine.control({type:'shot',shot:{kind:'WIDE',userIds:[]}},c.expectedRevision,current);
+          else if(c.type==='overview')engine.control({type:'overview'},c.expectedRevision,current);
           else if(c.type==='single')engine.control({type:'shot',shot:{kind:'SINGLE',userIds:[c.userId]}},c.expectedRevision,current);
           else if(c.type==='release')engine.control({type:'release',userId:c.userId},c.expectedRevision,current);
           else if(c.type==='new-session')engine.control({type:'new-session'},c.expectedRevision,current);
@@ -98,7 +99,7 @@ export function commandRoute(context:RouteContext):HttpRoute {
         // uploads. Their revision change also invalidates an older settings draft.
         // Reserve the ID before admission, including while the writer is busy.
         // Each waiter gets its own body; failures and cancellations release the ID.
-        const result=Promise.resolve().then(()=>c.type==='mode'||c.type==='wide'||c.type==='single'?execute():serial(execute,request.signal));
+        const result=Promise.resolve().then(()=>c.type==='mode'||c.type==='wide'||c.type==='overview'||c.type==='single'?execute():serial(execute,request.signal));
         activeRequests.set(c.requestId,{digest,result});
         try{return (await result).clone();}finally{activeRequests.delete(c.requestId);}
       }
