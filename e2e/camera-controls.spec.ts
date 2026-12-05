@@ -20,6 +20,30 @@ test('default manual countdown survives Dock reload and returns to AUTO after te
  await page.locator('#auto').click();await expect(page.locator('#mode')).toHaveText('HOLD');await expect(page.locator('#auto-countdown')).toHaveText('手動固定');
  await page.locator('.person').nth(2).getByRole('button',{name:'この人を撮る',exact:true}).click();expect((await state(page)).autoResumeAtMs).toBeNull();
 });
+test('the Dock keeps the overview button selected across reload and clears it when another camera is chosen',async({page})=>{
+ await page.goto('/dock');
+ await expect(page.locator('#transport')).toHaveText('接続済み');
+ const controls=page.getByRole('group',{name:'カメラ操作'});
+ const overview=controls.getByRole('button',{name:'俯瞰',exact:true});
+ await expect(overview).toHaveAttribute('aria-pressed','false');
+ await overview.click();
+ await expect(overview).toHaveAttribute('aria-pressed','true');
+ await expect(page.locator('#auto-countdown')).toHaveText('手動固定');
+ await page.reload();
+ await expect(overview).toHaveAttribute('aria-pressed','true');
+ await expect(page.locator('#reason')).toHaveText('俯瞰固定');
+ await controls.getByRole('button',{name:'ワイド'}).click();
+ await expect(overview).toHaveAttribute('aria-pressed','false');
+ await overview.click();
+ await expect(overview).toHaveAttribute('aria-pressed','true');
+ await page.locator('.person').first().getByRole('button',{name:'この人を撮る'}).click();
+ await expect(overview).toHaveAttribute('aria-pressed','false');
+ await overview.click();
+ await expect(overview).toHaveAttribute('aria-pressed','true');
+ await controls.getByRole('button',{name:'自動をオン'}).click();
+ await expect(overview).toHaveAttribute('aria-pressed','false');
+ await expect(page.locator('#mode')).toHaveText('AUTO');
+});
 test('dense Dock has a range for every number and separate quality, post and studio menus',async({page,context})=>{
  const errors:string[]=[];page.on('pageerror',e=>errors.push(e.message));await page.goto('/dock');await expect(page.locator('#transport')).toHaveText('接続済み');
  const overlay=await context.newPage();await overlay.goto(await page.locator('#overlay-url').inputValue());

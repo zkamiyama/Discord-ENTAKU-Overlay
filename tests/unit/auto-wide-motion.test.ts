@@ -128,6 +128,77 @@ test('manual WIDE cancels a same-kind moving wide and remains frontal for its ma
  engine.tick(75000);expect(engine.snapshot().camera.reason).toBe('AUTO_WIDE_MOTION');
 });
 
+test('manual overview enters from a speaker immediately and stays on the sweep throughout speech',()=>{
+ const engine=fixture();
+ speak(engine,'active',3000);engine.tick(3500);
+ expect(engine.snapshot().camera.shot.kind).toBe('SINGLE');
+ engine.control({type:'overview'},engine.currentRevision,4000);
+ const pinned=engine.snapshot();
+ expect(pinned.decision.manualOverview).toBe(true);
+ expect(pinned.mode).toBe('HOLD');
+ expect(pinned.autoResumeAtMs).toBeNull();
+ expect(pinned.decision.shot.kind).toBe('WIDE');
+ expect(pinned.camera.reason).toBe('AUTO_WIDE_MOTION');
+ expect(pinned.camera.startMs).toBe(4000);
+ expect(pinned.camera.durationMs).toBe(8000);
+ engine.tick(12000);const sweep=engine.snapshot().camera;
+ expect(sweep.from).toEqual(pinned.camera.to);
+ engine.tick(42000);const returning=engine.snapshot().camera;
+ expect(returning.from).toEqual(sweep.to);
+ expect(returning.to).toEqual(sweep.from);
+ expect(engine.snapshot().decision.manualOverview).toBe(true);
+
+ engine.control({type:'mode',mode:'AUTO'},engine.currentRevision,43000);
+ engine.tick(45000);
+ expect(engine.snapshot().decision.manualOverview).toBeUndefined();
+ expect(engine.snapshot().mode).toBe('AUTO');
+ expect(engine.snapshot().camera.shot).toEqual({kind:'SINGLE',userIds:['101']});
+});
+
+test('pinning an automatic sweep or reselecting overview preserves the running plan',()=>{
+ const {engine}=begin();
+ engine.tick(40000);
+ const sweep=engine.snapshot().camera;
+ for(const at of [41000,45000]){
+  engine.control({type:'overview'},engine.currentRevision,at);
+  expect(engine.snapshot().camera).toEqual(sweep);
+  expect(engine.snapshot().decision.manualOverview).toBe(true);
+ }
+ engine.control({type:'shot',shot:{kind:'WIDE',userIds:[]}},engine.currentRevision,47000);
+ const wide=engine.snapshot();
+ expect(wide.decision.manualOverview).toBeUndefined();
+ expect(wide.mode).toBe('HOLD');
+ expect(wide.camera.to.position[0]).toBe(0);
+ engine.tick(100000);expect(engine.snapshot().camera).toEqual(wide.camera);
+});
+
+test('a pinned overview waits through layout changes and source loss, and a person button releases it',()=>{
+ const engine=fixture();
+ engine.control({type:'overview'},engine.currentRevision,3000);
+ const {session}=engine.snapshot();
+ engine.setSeatVisibility(session.channelId,session.sessionId,'100',false,engine.currentRevision,4000);
+ expect(engine.snapshot().decision.manualOverview).toBe(true);
+ expect(engine.snapshot().camera.reason).not.toBe('AUTO_WIDE_MOTION');
+ engine.tick(6000);
+ const entry=engine.snapshot().camera;
+ expect(entry.reason).toBe('AUTO_WIDE_MOTION');
+ expect(entry.startMs).toBe(6000);
+ engine.apply({type:'connection',status:'degraded',sourceGeneration:1,receivedAtMs:7000});
+ const frozen=engine.snapshot().camera;
+ expect(frozen.durationMs).toBe(0);
+ expect(frozen.to).toEqual(samplePlan(entry,7000));
+ for(const event of demoEvents(10000))engine.apply(event);
+ engine.tick(12000);
+ expect(engine.snapshot().decision.manualOverview).toBe(true);
+ expect(engine.snapshot().camera.reason).toBe('AUTO_WIDE_MOTION');
+
+ engine.control({type:'shot',shot:{kind:'SINGLE',userIds:['101']}},engine.currentRevision,13000);
+ const single=engine.snapshot();
+ expect(single.decision.manualOverview).toBeUndefined();
+ expect(single.mode).toBe('HOLD');
+ expect(single.camera.shot).toEqual({kind:'SINGLE',userIds:['101']});
+});
+
 test('source loss stops motion and a confirmed reconnection starts a fresh dwell',()=>{
  const {engine}=begin();
  engine.apply({type:'connection',status:'degraded',sourceGeneration:1,receivedAtMs:35000});
@@ -242,6 +313,12 @@ test('a studio blocker crossing the entry path suppresses motion without snappin
  engine.tick(34000);expect(engine.snapshot().camera.to).toEqual(fixed.to);
  expect(engine.snapshot().camera.reason).not.toBe('AUTO_WIDE_MOTION');
  engine.tick(100000);expect(engine.snapshot().camera.to).toEqual(fixed.to);
+ engine.control({type:'overview'},engine.currentRevision,100001);
+ expect(engine.snapshot().decision.manualOverview).toBe(true);
+ expect(engine.snapshot().camera).toEqual(fixed);
+ engine.setStudioScene({...engine.snapshot().studio,camera:{blockers:[]}},engine.currentRevision,100002);
+ engine.tick(102000);
+ expect(engine.snapshot().camera.reason).toBe('AUTO_WIDE_MOTION');
 });
 
 test('a blocker on only the later sweep prevents even a safe entry from starting',()=>{

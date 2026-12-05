@@ -66,3 +66,31 @@ test('automatic wide moves the rendered camera after its dwell, HOLD freezes it 
  await expect(page.locator('#reason')).not.toHaveText('俯瞰ループ');
  expect(errors).toEqual([]);
 });
+
+test('pinning the overview from a speaking close-up starts the rendered sweep and wide returns to center',async({page,context})=>{
+ await page.goto('/dock');
+ await expect(page.locator('#transport')).toHaveText('接続済み');
+ const overlay=await context.newPage();
+ await overlay.goto(await page.locator('#overlay-url').inputValue());
+ const scene=overlay.locator('#scene');
+ await expect(scene).toHaveAttribute('data-studio-status','READY');
+
+ const speaker=page.locator('.person').nth(1);
+ await speaker.getByRole('button',{name:'発話 ON',exact:true}).click();
+ await expect(page.locator('#shot')).toHaveText('SINGLE');
+ await page.getByRole('button',{name:'俯瞰',exact:true}).click();
+ await expect(page.locator('#mode')).toHaveText('HOLD');
+ const pinned=await snapshot(page);
+ expect(pinned.autoResumeAtMs).toBeNull();
+ expect(pinned.camera).toMatchObject({shot:{kind:'WIDE'},reason:'AUTO_WIDE_MOTION',transition:'MOVE'});
+ const center=pinned.camera.from.position;
+ await expect.poll(async()=>{
+  const current=await position(scene);
+  return Math.abs(current[0]!-center[0])>.03 && current[1]!>center[1]+.03;
+ },{timeout:12000}).toBe(true);
+
+ await page.getByRole('button',{name:'ワイド',exact:true}).click();
+ await expect.poll(()=>position(scene)).toEqual(center);
+ await page.locator('#auto').click();
+ await expect(page.locator('#shot')).toHaveText('SINGLE');
+});

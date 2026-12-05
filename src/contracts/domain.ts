@@ -38,7 +38,10 @@ export interface SeatSession {
 export interface SeatTransform { zone?: 'moderator' | 'left' | 'right' | 'front'; oppositeSlot?: number; row?: number; slotIndex: number; position: Vec3; inward: Vec3; baseYawRad: number; faceAnchor: Vec3 }
 export type Shot = { kind: 'WIDE'; userIds: [] } | { kind: 'SINGLE'; userIds: [string] } | { kind: 'TWO_SHOT'; userIds: [string, string] } | { kind: 'SPLIT'; userIds: [string, string] };
 export type DirectorMode = 'AUTO' | 'MANUAL' | 'HOLD';
-export interface Decision { phase?:DecisionPhase; shot: Shot; reason: string; changed: boolean; holdRemainingMs: number; pendingShot?: Shot; switchAtMs?: number; leaderUserId?:string; dialogue?:DialogueEvidence }
+export interface Decision { phase?:DecisionPhase; shot: Shot; reason: string; changed: boolean; holdRemainingMs: number; pendingShot?: Shot; switchAtMs?: number; leaderUserId?:string; dialogue?:DialogueEvidence;
+  /** The operator selected the overview, including while motion awaits a safe path. */
+  manualOverview?:boolean;
+}
 export interface CameraPose { position: Vec3; target: Vec3; fov: number }
 export type CameraSwitchStyle = 'CUT' | 'LEFT_IN' | 'RIGHT_IN' | 'ZOOM_IN';
 /** A temporary program cut; the conversational director still follows the speaker. */
